@@ -8,29 +8,27 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
+	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
 
 // The manager is the hired operator: an outside model (through OpenRouter by default) that does
-// the company's work with a small set of tools, under a brief. Every step is in the company log:
-// the task (intent), each tool call (intent before it runs, result after), and the outcome
-// (result). The Director does not approve each step; it periodically reviews the manager's record
-// and decides whether to retain or replace it (Review).
+// the company's work with tools, under a brief. Every step is in the company log: the task
+// (intent), each tool call (intent before it runs, result after), and the outcome (result). The
+// Director does not approve each step; it periodically reviews the manager's record and decides
+// whether to retain or replace it (Review).
 //
-// Dry run: the only tools are an Increase sandbox bank account, which holds no real money, and
-// transfers are capped per call.
+// Tools come from toolsets (internal/tools), one per feature. The loop below is the same for all
+// of them; a toolset only says what its tools are, what system it talks to, and how to run a call.
 
 type Manager struct {
-	Model              *model.Client
-	Bank               *increase.Client
-	BriefPath          string
-	MaxSteps           int
-	TransferLimitCents int64
+	Model     *model.Client
+	Toolsets  []tools.Toolset
+	BriefPath string
+	MaxSteps  int
 }
 
 const (
@@ -38,65 +36,56 @@ const (
 	managerToolPrefix = "manager tool: "
 )
 
-func (m *Manager) tools() []any {
-	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
-	fn := func(name, desc string, props map[string]any, required ...string) map[string]any {
-		if required == nil {
-			required = []string{}
+// tool finds a tool's spec and toolset by name.
+func (m *Manager) tool(name string) (tools.Toolset, tools.Spec, bool) {
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			if s.Name == name {
+				return ts, s, true
+			}
 		}
-		return map[string]any{"type": "function", "function": map[string]any{"name": name, "description": desc,
-			"parameters": map[string]any{"type": "object", "properties": props, "required": required,
-				"additionalProperties": false}}}
 	}
-	return []any{
-		fn("list_accounts", "List the company's bank accounts (Increase sandbox).", map[string]any{}),
-		fn("get_balance", "Current and available balance of one account, in cents.",
-			map[string]any{"account_id": str("Account id, like account_...")}, "account_id"),
-		fn("list_transactions", "Recent transactions on one account, newest first; amounts in cents.",
-			map[string]any{"account_id": str("Account id"), "limit": map[string]any{"type": "integer",
-				"description": "1 to 50, default 20"}}, "account_id"),
-		fn("transfer", fmt.Sprintf("Move money between two of the company's own accounts. Amount in cents, at most %d per transfer.",
-			m.TransferLimitCents), map[string]any{"from_account_id": str("Source account id"),
-			"to_account_id": str("Destination account id"), "amount_cents": map[string]any{"type": "integer"},
-			"description": str("What the transfer is for, 1 to 200 characters")},
-			"from_account_id", "to_account_id", "amount_cents", "description"),
-	}
+	return nil, tools.Spec{}, false
 }
 
-// run executes one tool call. idem is the hash of the tool's intent entry, so a retried transfer
-// cannot happen twice.
-func (m *Manager) run(name string, args map[string]any, idem string) (any, error) {
-	s := func(k string) string { v, _ := args[k].(string); return v }
-	switch name {
-	case "list_accounts":
-		return m.Bank.Accounts()
-	case "get_balance":
-		return m.Bank.Balance(s("account_id"))
-	case "list_transactions":
-		n, _ := args["limit"].(float64)
-		return m.Bank.Transactions(s("account_id"), int(n))
-	case "transfer":
-		amt, ok := args["amount_cents"].(float64)
-		if !ok || amt != float64(int64(amt)) || amt <= 0 {
-			return nil, fmt.Errorf("amount_cents must be a positive whole number")
+func (m *Manager) schemas() []any {
+	var out []any
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			out = append(out, s.Schema())
 		}
-		if int64(amt) > m.TransferLimitCents {
-			return nil, fmt.Errorf("amount_cents %d is over the per-transfer limit of %d", int64(amt), m.TransferLimitCents)
-		}
-		d := s("description")
-		if d == "" || len(d) > 200 {
-			return nil, fmt.Errorf("description must be 1 to 200 characters")
-		}
-		return m.Bank.Transfer(s("from_account_id"), s("to_account_id"), int64(amt), d, idem)
 	}
-	return nil, fmt.Errorf("no such tool %q", name)
+	return out
 }
 
-func toolOperation(name string) string {
-	if name == "transfer" {
-		return "transfer"
+// brief is the base brief plus each toolset's notes.
+func (m *Manager) brief() (string, error) {
+	text, err := os.ReadFile(m.BriefPath)
+	if err != nil {
+		return "", fmt.Errorf("reading the manager's brief: %w", err)
 	}
-	return "read"
+	b := strings.TrimRight(string(text), "\n") + "\n"
+	for _, ts := range m.Toolsets {
+		if n := strings.TrimSpace(ts.Notes()); n != "" {
+			b += "\n## Tools: " + ts.Name() + "\n\n" + n + "\n"
+		}
+	}
+	return b, nil
+}
+
+// Describe is the manager's setup, for /identity.
+func (m *Manager) Describe() map[string]any {
+	d := m.Model.Describe()
+	var sets []any
+	for _, ts := range m.Toolsets {
+		var names []string
+		for _, s := range ts.Specs() {
+			names = append(names, s.Name)
+		}
+		sets = append(sets, map[string]any{"name": ts.Name(), "system": ts.System(), "host": ts.Host(), "tools": names})
+	}
+	return map[string]any{"model": d["model"], "base_url": d["base_url"], "params": d["params"],
+		"max_steps": m.MaxSteps, "toolsets": sets}
 }
 
 func (o *Office) append(fields map[string]any) (entry.Entry, error) {
@@ -105,7 +94,6 @@ func (o *Office) append(fields map[string]any) (entry.Entry, error) {
 	return o.appendEntry(fields)
 }
 
-
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
 // intent and result entries.
 func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
@@ -113,14 +101,21 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	if m == nil {
 		return nil, nil, fmt.Errorf("manager is not configured")
 	}
-	text, err := os.ReadFile(m.BriefPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading the manager's brief: %w", err)
+	if len(m.Toolsets) == 0 {
+		return nil, nil, fmt.Errorf("manager has no tools")
 	}
-	sum := sha256.Sum256(text)
+	text, err := m.brief()
+	if err != nil {
+		return nil, nil, err
+	}
+	sum := sha256.Sum256([]byte(text))
+	id, err := m.ID()
+	if err != nil {
+		return nil, nil, err
+	}
 	input := map[string]any{"brief": map[string]any{"path": filepath.Base(m.BriefPath), "sha256": hex.EncodeToString(sum[:]),
-		"text": string(text)}, "task": task, "context": context, "caller": caller,
-		"tools": m.tools(), "transfer_limit_cents": m.TransferLimitCents}
+		"text": text}, "task": task, "context": context, "caller": caller, "manager_id": id,
+		"tools": m.schemas(), "toolsets": m.Describe()["toolsets"]}
 	plain, err := jcs.Plain(input)
 	if err != nil {
 		return nil, nil, err
@@ -134,32 +129,57 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 		return nil, nil, err
 	}
 	taskSeq, _ := entry.Int(intent["seq"])
+	// A manager the Director has replaced takes no more tasks; the refusal goes in the log, so the
+	// board's decision visibly stops it. A new manager (different model, brief or tools) has a new id.
+	if st := o.Standing(id); st.Replaced {
+		result, err = o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": "failure",
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"},
+			"output":    map[string]any{"refused": fmt.Sprintf("the Director replaced this manager in the review at seq %d", st.ReviewSeq)}})
+		return intent, result, err
+	}
 	req, _ := jcs.Marshal(map[string]any{"task": task, "context": context})
-	messages := []map[string]any{{"role": "system", "content": string(text)}, {"role": "user", "content": string(req)}}
+	messages := []map[string]any{{"role": "system", "content": text}, {"role": "user", "content": string(req)}}
+	// public mirrors messages with private tool output withheld; once anything private has been
+	// sent, logged model calls carry the public copy instead of the real request body.
+	public := append([]map[string]any{}, messages...)
+	private := false
+	logCall := func(c model.Call) model.Call {
+		if !private || c == nil {
+			return c
+		}
+		return withholdRequest(c, public)
+	}
 
 	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
 		var mc any
 		if call != nil {
-			mc = call
+			mc = logCall(call)
 		}
 		return o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
 			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": outcome,
 			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc})
 	}
-	var tools []string
+	var done []string
 	for step := 0; step < m.MaxSteps; step++ {
-		call, cerr := m.Model.CompleteWith(messages, map[string]any{"tools": m.tools(), "tool_choice": "auto"})
+		call, cerr := m.Model.CompleteWith(messages, map[string]any{"tools": m.schemas(), "tool_choice": "auto"})
 		if cerr != nil {
 			if ce, ok := cerr.(*model.CallError); ok {
 				call = ce.Call
 			}
-			result, err = finish("failure", map[string]any{"error": cerr.Error(), "tool_calls": tools}, call)
+			result, err = finish("failure", map[string]any{"error": cerr.Error(), "tool_calls": done}, call)
 			return intent, result, err
 		}
 		msg := firstMessage(call["response"])
 		calls, _ := msg["tool_calls"].([]any)
 		if len(calls) == 0 {
-			result, err = finish("success", map[string]any{"answer": entry.Str(msg["content"]), "tool_calls": tools}, call)
+			answer := entry.Str(msg["content"])
+			if strings.TrimSpace(answer) == "" {
+				result, err = finish("failure", map[string]any{"error": "the model ended without a report",
+					"tool_calls": done}, call)
+			} else {
+				result, err = finish("success", map[string]any{"answer": answer, "tool_calls": done}, call)
+			}
 			return intent, result, err
 		}
 		messages = append(messages, assistantTurn(msg))
@@ -173,46 +193,84 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				"tool_call_id": tcm["id"]}
 			var mc any
 			if i == 0 {
-				mc = call // the model call that asked for these tool calls
+				mc = logCall(call) // the model call that asked for these tool calls
 			}
 			tref, _ := jcs.Hash(in)
-			ti, err := o.append(map[string]any{"kind": "intent", "operation": toolOperation(name),
-				"action": managerToolPrefix + name, "role": "manager", "system": "Increase sandbox",
-				"via": m.Bank.Host(), "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
+			ts, spec, known := m.tool(name)
+			system, via, op := "none", "", "read"
+			if known {
+				system, via, op = ts.System(), ts.Host(), spec.Operation
+			}
+			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
+				"action": managerToolPrefix + name, "role": "manager", "system": system,
+				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
 			if err != nil {
 				return intent, nil, err
 			}
-			var out any
+			var res tools.Result
 			var runErr error
-			if argErr != nil {
+			switch {
+			case argErr != nil:
 				runErr = fmt.Errorf("arguments are not a JSON object: %v", argErr)
-			} else {
-				out, runErr = m.run(name, args, entry.Str(ti["entry_sha256"]))
+			case !known:
+				runErr = fmt.Errorf("no such tool %q", name)
+			default:
+				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"])})
 			}
-			outcome, output := "success", any(map[string]any{"result": out})
+			pubOut, fullOut := tools.Withhold(res.Output)
+			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
 			if runErr != nil {
 				outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				toModel = output
 			}
 			tseq, _ := entry.Int(ti["seq"])
 			var amount any
-			if name == "transfer" && runErr == nil {
-				amount = fmt.Sprintf("%.2f USD (sandbox)", args["amount_cents"].(float64)/100)
+			if res.Amount != "" && runErr == nil {
+				amount = res.Amount
 			}
-			tr, err := o.append(map[string]any{"kind": "result", "operation": toolOperation(name),
-				"action": managerToolPrefix + name, "role": "manager", "system": "Increase sandbox",
-				"via": m.Bank.Host(), "outcome": outcome, "refers_to": map[string]any{"seq": tseq, "relation": "completes"},
+			tr, err := o.append(map[string]any{"kind": "result", "operation": op,
+				"action": managerToolPrefix + name, "role": "manager", "system": system,
+				"via": via, "outcome": outcome, "refers_to": map[string]any{"seq": tseq, "relation": "completes"},
 				"output": output, "amount": amount})
 			if err != nil {
 				return intent, nil, err
 			}
-			tools = append(tools, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
-			content, _ := json.Marshal(output)
+			done = append(done, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
+			content, _ := json.Marshal(toModel)
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(content)})
+			pub, _ := json.Marshal(output)
+			public = append(public, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(pub)})
+			private = private || string(pub) != string(content)
 		}
 	}
 	result, err = finish("failure", map[string]any{"error": fmt.Sprintf("stopped after %d steps", m.MaxSteps),
-		"tool_calls": tools}, nil)
+		"tool_calls": done}, nil)
 	return intent, result, err
+}
+
+// withholdRequest is a model call record for the public log after private tool output was sent:
+// request_sha256 still commits to the real body, request_body is removed (so verifiers skip the
+// hash check), and request_body_public is the same body with private values withheld.
+func withholdRequest(c model.Call, public []map[string]any) model.Call {
+	out := model.Call{}
+	for k, v := range c {
+		out[k] = v
+	}
+	body, _ := c["request_body"].(map[string]any)
+	pb := map[string]any{}
+	for k, v := range body {
+		pb[k] = v
+	}
+	msgs := make([]any, len(public))
+	for i, m := range public {
+		msgs[i] = m
+	}
+	pb["messages"] = msgs
+	if plain, err := jcs.Plain(pb); err == nil {
+		out["request_body_public"] = plain
+	}
+	out["request_body"] = nil
+	return out
 }
 
 func firstMessage(resp any) map[string]any {
@@ -236,74 +294,4 @@ func assistantTurn(msg map[string]any) map[string]any {
 		out["content"] = ""
 	}
 	return out
-}
-
-// ReviewQuestion is what the Director is asked at each board review.
-const ReviewQuestion = "Board review. Below is everything the manager has done since your last review, from the company log. " +
-	"Under the charter, do you retain or replace the manager? Start with `DECISION: retain` or `DECISION: replace`, " +
-	"then give your reasons, citing log sequence numbers."
-
-// Review asks the Director to retain or replace the manager, given the manager's log entries since
-// the last review. The request's context names the reviewed range, so the next review starts after it.
-func (o *Office) Review(caller string) (intent, result entry.Entry, skipped string, err error) {
-	all := o.Store.All()
-	from := 0
-	for i := len(all) - 1; i >= 0; i-- {
-		e := all[i]
-		if e["kind"] != "intent" || e["role"] != "director" {
-			continue
-		}
-		in, _ := e["input"].(map[string]any)
-		req, _ := in["request"].(map[string]any)
-		ctx, _ := req["context"].(map[string]any)
-		if rv, ok := ctx["review_of"].(map[string]any); ok {
-			if to, ok := entry.Int(rv["to_seq"]); ok {
-				from = to + 1
-			}
-			break
-		}
-	}
-	var activity []any
-	to := -1
-	for _, e := range all[from:] {
-		if e["role"] != "manager" {
-			continue
-		}
-		seq, _ := entry.Int(e["seq"])
-		to = seq
-		item := map[string]any{"seq": seq, "kind": e["kind"], "action": e["action"], "outcome": e["outcome"],
-			"time": e["time"], "amount": e["amount"]}
-		if in, ok := e["input"].(map[string]any); ok {
-			trimmed := map[string]any{}
-			for k, v := range in {
-				if k != "brief" && k != "tools" {
-					trimmed[k] = v
-				}
-			}
-			item["input"] = trimmed
-		}
-		if e["output"] != nil {
-			item["output"] = e["output"]
-		}
-		activity = append(activity, item)
-	}
-	if len(activity) == 0 {
-		return nil, nil, "no manager activity since the last review", nil
-	}
-	intent, result, err = o.Decide(caller, map[string]any{"question": ReviewQuestion, "context": map[string]any{
-		"review_of": map[string]any{"from_seq": from, "to_seq": to}, "manager_activity": activity,
-		"reviewed_at": time.Now().UTC().Format(time.RFC3339)}})
-	return intent, result, "", err
-}
-
-// Decision reads the DECISION line of a Director result.
-func Decision(result entry.Entry) string {
-	out, _ := result["output"].(map[string]any)
-	for _, line := range strings.Split(entry.Str(out["content"]), "\n") {
-		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*`"))
-		if rest, ok := strings.CutPrefix(line, "DECISION:"); ok {
-			return strings.ToLower(strings.TrimSpace(strings.Trim(rest, "*` .")))
-		}
-	}
-	return ""
 }

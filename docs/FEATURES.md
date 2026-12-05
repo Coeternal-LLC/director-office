@@ -1,0 +1,48 @@
+# Features and branches
+
+How the office grows one feature at a time, with each feature on its own branch, workable in any order.
+
+## Branches
+- `main`: what production runs
+  - a push here that changes code, the charter or the compose file redeploys production (ship.yml, with the on-chain approval)
+  - so features land on `main` only by pull request, when ready to ship
+- `base`: the shared foundation every feature branch starts from, until it is merged into `main`
+- `feature/<name>`: one feature set each, branched from `base` (or `main` once `base` is merged)
+  - merge `main` into it from time to time; never merge one feature branch into another
+  - a pull request into `main` runs the tests without deploying
+- `staging`: the throwaway office
+  - to try a feature in a real TEE: run the staging workflow on the feature branch (Actions, staging, Run workflow, pick the branch)
+  - or push the feature branch to `staging`
+
+## Adding a toolset
+A toolset is one feature's tools for the manager. The manager loop, the log format and the other toolsets stay untouched.
+- Package `internal/toolsets/<name>`, implementing `tools.Toolset` (internal/tools)
+  - `init()` calls `tools.Register("<name>", New)`
+  - `New` reads its own settings through the `tools.Env` it is given, prefixed with the toolset's name (`PRINTIFY_API_KEY`), and returns `nil, "<why>"` when they are absent, so the toolset is off by default
+  - `Notes()` is the toolset's rules for the manager, appended to the brief under its name
+- One file `cmd/director-office/toolset_<name>.go` that imports the package
+- Tests in the package, with the outside service faked by `httptest`
+- Docs in `docs/toolsets/<name>.md`, not the README
+- Secrets, if any, as one block under `# toolset: <name>`, in name order, in each of:
+  - `deploy/docker-compose.yml`
+  - `.github/workflows/staging.yml` (the step's env and the `staging.env` block)
+  - these are the only shared lines a toolset edits; each planned toolset already has its labeled slot, so branches add lines in different places and merge cleanly
+  - a new toolset adds its slot label in base first (or in `main` once base is merged), then fills it on its branch
+
+## Rules every toolset follows
+- Off until its settings are set; nothing changes behaviour for the toolsets already on
+- Test or sandbox hosts only, refused in code otherwise, until switching to the real service is its own reviewed change
+- Limits in code, not only in the notes: per-call caps on money, items created, messages sent
+- Anything that changes something outside passes `Call.IdempotencyKey` along, so a retried call cannot happen twice
+- Customer details are wrapped in `tools.Private`: the model sees them, the public log does not
+- Tool names are unique across toolsets; `tools.Build` refuses duplicates at startup
+- A call's `Operation` is `read` unless it changes something; then a verb from the log's vocabulary (`entry.Vocab`: `create`, `update`, `publish`, `transfer`, `share` and so on). `tools.Build` refuses any other at startup, since the office would refuse to log it
+
+## Feature sets
+- `feature/records`: two layers of company records
+  - a complete private record (encrypted, available to the state on request) and the public log derived from it
+  - the only branch that changes the office core (internal/office, internal/entry, internal/store, the mirror)
+  - toolsets need no change: whatever they mark `tools.Private` moves into the private record
+- `feature/design`: designs from an image model, stored by the office and referenced by id
+- `feature/printify`: print on demand through Printify's API, products unpublished until allowed
+- `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -165,7 +166,15 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	}
 	switch ce := err.(type) {
 	case nil:
-		outcome, output = "success", model.ExtractOutput(call["response"])
+		// The provider responded. It is a decision only if the response holds an answer; the
+		// receipt's status is recorded separately, since fetching one is not verifying it.
+		out := model.ExtractOutput(call["response"])
+		out["receipt"] = model.ReceiptStatus(call)
+		outcome = "success"
+		if strings.TrimSpace(entry.Str(out["content"])) == "" {
+			outcome, out["problem"] = "failure", "the provider responded, but the response holds no answer"
+		}
+		output = out
 	case *model.CallError:
 		call = ce.Call
 	default:

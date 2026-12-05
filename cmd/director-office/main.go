@@ -16,28 +16,23 @@ package main
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/config"
 	"github.com/Coeternal-LLC/director-office/internal/dstack"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/office"
 	"github.com/Coeternal-LLC/director-office/internal/signing"
 	"github.com/Coeternal-LLC/director-office/internal/store"
+	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
 
 // Key derivation domain for the Ed25519 entry signing key. Changing it changes the key.
@@ -53,6 +48,8 @@ type server struct {
 	attestErr  string
 	anchorErr  string
 	managerErr string
+	// toolsetsOff: toolset name -> why it is off
+	toolsetsOff map[string]string
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -108,7 +105,7 @@ func newServer(cfg config.Config) (*server, error) {
 		return nil, fmt.Errorf("opening company log: %w", err)
 	}
 	dc := dstack.New(cfg.DstackSocket)
-	s := &server{cfg: cfg, model: model.New(cfg, nil), app: appInfo(dc)}
+	s := &server{cfg: cfg, model: directorModel(cfg), app: appInfo(dc)}
 	var signer *signing.Signer
 	if dc.Available() {
 		signer, err = func() (*signing.Signer, error) {
@@ -132,18 +129,7 @@ func newServer(cfg config.Config) (*server, error) {
 	}
 	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Signer: signer,
 		Service: map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}}
-	if cfg.ManagerAPIKey != "" && cfg.IncreaseAPIKey != "" {
-		bank, err := increase.New(cfg.IncreaseBaseURL, cfg.IncreaseAPIKey, nil)
-		if err != nil {
-			s.managerErr = err.Error()
-		} else {
-			s.office.Manager = &office.Manager{Bank: bank, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
-				TransferLimitCents: cfg.TransferLimitCents, Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL,
-					APIKey: cfg.ManagerAPIKey, Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
-		}
-	} else {
-		s.managerErr = "manager off: MANAGER_API_KEY and INCREASE_API_KEY are both needed"
-	}
+	s.setUpManager(cfg, os.Getenv)
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg); err != nil {
@@ -161,6 +147,43 @@ func newServer(cfg config.Config) (*server, error) {
 		}
 	}
 	return s, nil
+}
+
+// directorModel is the Director's model client, from the office settings.
+func directorModel(cfg config.Config) *model.Client {
+	params := map[string]any{
+		"reasoning_effort": cfg.ReasoningEffort,
+		"max_tokens":       float64(cfg.MaxTokens),
+		"temperature":      cfg.Temperature,
+		"seed":             float64(cfg.Seed),
+	}
+	if cfg.ModelProvider != nil {
+		params["provider"] = cfg.ModelProvider
+	}
+	return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ModelBaseURL, APIKey: cfg.ModelAPIKey, Model: cfg.ModelName,
+		Params: params, Timeout: cfg.ModelTimeout}, nil)
+}
+
+// setUpManager builds the toolsets that are on and, if there are any and a manager key is set,
+// the manager. Toolsets register themselves; the toolset_*.go files in this directory import them.
+func (s *server) setUpManager(cfg config.Config, env tools.Env) {
+	on, off, err := tools.Build(env)
+	s.toolsetsOff = off
+	switch {
+	case err != nil:
+		s.managerErr = err.Error()
+	case cfg.ManagerAPIKey == "":
+		s.managerErr = "manager off: MANAGER_API_KEY is not set"
+	case len(on) == 0:
+		s.managerErr = "manager off: no toolset is on"
+	default:
+		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
+			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
+				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
+	}
+	if s.managerErr != "" {
+		log.Print(s.managerErr)
+	}
 }
 
 // newAnchorer derives the anchor account inside the TEE. The key depends on the app's identity and
@@ -193,240 +216,6 @@ func (s *server) anchorLoop() {
 		}
 		time.Sleep(every)
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
-}
-
-func (s *server) health(w http.ResponseWriter, _ *http.Request) {
-	status, body := http.StatusOK, map[string]any{"ok": s.startupErr == "", "version": s.cfg.ServiceVersion,
-		"model": s.model.Describe(), "entries": s.office.Store.Len(), "signed": len(s.keys) > 0}
-	if s.startupErr != "" {
-		status, body["error"] = http.StatusServiceUnavailable, s.startupErr
-	}
-	writeJSON(w, status, body)
-}
-
-func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
-	var anchor any
-	if s.office.Anchorer != nil {
-		anchor = s.office.Anchorer.Status()
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
-		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager": s.managerInfo(),
-		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
-}
-
-func (s *server) entries(w http.ResponseWriter, r *http.Request) {
-	from, limit := 0, 1000
-	if v := r.URL.Query().Get("from"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			http.Error(w, "from must be a whole number", http.StatusBadRequest)
-			return
-		}
-		from = n
-	}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 10000 {
-			http.Error(w, "limit must be 1 to 10000", http.StatusBadRequest)
-			return
-		}
-		limit = n
-	}
-	w.Header().Set("Content-Type", "application/jsonl")
-	w.Header().Set("X-Entry-Count", strconv.Itoa(s.office.Store.Len()))
-	for _, line := range s.office.Store.Lines(from, limit) {
-		w.Write(append(line, '\n'))
-	}
-}
-
-func (s *server) latest(w http.ResponseWriter, _ *http.Request) {
-	n := s.office.Store.Len()
-	if n == 0 {
-		http.Error(w, `{"detail":"no entries yet"}`, http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(s.office.Store.Lines(n-1, 1)[0])
-}
-
-func (s *server) decide(w http.ResponseWriter, r *http.Request) {
-	if len(s.cfg.Callers) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "no callers configured"})
-		return
-	}
-	caller, ok := s.authenticate(r.Header.Get("Authorization"))
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
-		return
-	}
-	if s.startupErr != "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error()})
-		return
-	}
-	v, err := jcs.Decode(raw)
-	body, _ := v.(map[string]any)
-	q, qok := body["question"].(string)
-	ctx, cok := body["context"].(map[string]any)
-	if _, present := body["context"]; !present {
-		ctx, cok = map[string]any{}, true
-	}
-	if err != nil || !qok || !cok {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"detail": `body must be {"question": string, "context": object}`})
-		return
-	}
-	intent, result, err := s.office.Decide(caller, map[string]any{"question": q, "context": ctx})
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
-		return
-	}
-	mc, _ := result["model_call"].(map[string]any)
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "entry_sha256": result["entry_sha256"], "output": result["output"],
-		"receipt_id": mc["receipt_id"]})
-}
-
-// anchorNow anchors immediately (ignoring the interval, not the "nothing new" check), for a caller.
-func (s *server) anchorNow(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authenticate(r.Header.Get("Authorization")); !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
-		return
-	}
-	intent, result, why, err := s.office.Anchor(true)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
-		return
-	}
-	if why != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "output": result["output"]})
-}
-
-func (s *server) managerInfo() any {
-	m := s.office.Manager
-	if m == nil {
-		return map[string]any{"enabled": false, "why": s.managerErr}
-	}
-	d := m.Model.Describe()
-	return map[string]any{"enabled": true, "model": d["model"], "base_url": d["base_url"], "params": d["params"],
-		"bank": m.Bank.Host(), "max_steps": m.MaxSteps, "transfer_limit_cents": m.TransferLimitCents}
-}
-
-// managerTask: POST /manager/task {"task": "...", "context": {...}} by a named caller.
-func (s *server) managerTask(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.authenticate(r.Header.Get("Authorization"))
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
-		return
-	}
-	if s.startupErr != "" || s.office.Manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "manager is not available: " + s.managerErr + s.startupErr})
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	v, derr := jcs.Decode(raw)
-	body, _ := v.(map[string]any)
-	task, tok := body["task"].(string)
-	ctx, cok := body["context"].(map[string]any)
-	if _, present := body["context"]; !present {
-		ctx, cok = map[string]any{}, true
-	}
-	if err != nil || derr != nil || !tok || strings.TrimSpace(task) == "" || !cok {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": `body must be {"task": string, "context": object}`})
-		return
-	}
-	intent, result, err := s.office.ManagerTask(caller, task, ctx)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "output": result["output"]})
-}
-
-// review: POST /review by a named caller; the Director retains or replaces the manager.
-func (s *server) review(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.authenticate(r.Header.Get("Authorization"))
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
-		return
-	}
-	if s.startupErr != "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
-		return
-	}
-	intent, result, why, err := s.office.Review(caller)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
-		return
-	}
-	if why != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "decision": office.Decision(result), "output": result["output"]})
-}
-
-// authenticate returns the caller whose token hash matches. Every configured hash is compared, in
-// constant time, so timing reveals neither which callers exist nor how close a guess was.
-func (s *server) authenticate(header string) (string, bool) {
-	supplied, found := strings.CutPrefix(header, "Bearer ")
-	if !found || strings.TrimSpace(supplied) == "" {
-		return "", false
-	}
-	h := sha256.Sum256([]byte(strings.TrimSpace(supplied)))
-	match := ""
-	for name, want := range s.cfg.Callers {
-		if subtle.ConstantTimeCompare(h[:], want[:]) == 1 {
-			match = name
-		}
-	}
-	return match, match != ""
-}
-
-func callerNames(m map[string][32]byte) []string {
-	out := make([]string, 0, len(m))
-	for name := range m {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func nilIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func (s *server) routes() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", s.health)
-	mux.HandleFunc("GET /identity", s.identity)
-	mux.HandleFunc("GET /entries", s.entries)
-	mux.HandleFunc("GET /entries/latest", s.latest)
-	mux.HandleFunc("POST /decide", s.decide)
-	mux.HandleFunc("POST /anchor", s.anchorNow)
-	mux.HandleFunc("POST /manager/task", s.managerTask)
-	mux.HandleFunc("POST /review", s.review)
-	return mux
 }
 
 func main() {

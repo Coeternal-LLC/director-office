@@ -1,6 +1,6 @@
 services:
   director-office:
-    image: ghcr.io/coeternal-llc/director-office@sha256:294347bc31f66b1c93d7c9233e5a8e2705223a4b82a65f2c0a8aa48259112ed7
+    image: ghcr.io/coeternal-llc/director-office@sha256:c96fe5ba1feb9962a712241e27f0b8fce98424a67ea67d41f1838e83bb21f103
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -9,12 +9,17 @@ services:
       - director-data:/data
     environment:
       MODEL_BASE_URL: https://inference.phala.com/v1
-      MODEL_NAME: qwen/qwen3.8-27b
+      MODEL_NAME: qwen/qwen4-35b-a3b
       REASONING_EFFORT: high
       MODEL_API_KEY: ${MODEL_API_KEY}
       MANAGER_API_KEY: ${MANAGER_API_KEY}
-      INCREASE_API_KEY: ${INCREASE_API_KEY}
       TRIGGER_TOKEN: ${TRIGGER_TOKEN}
       TRIGGER_TOKENS_SHA256: '{"rachel":"5af6a362c4ab67a83f8d2dcf3025101040457c50a179a86b08ec9f6421e8082e","claude":"8b7e7781e39357df1bb29e3f4cc1963fb509a017ae1dafa6f7cf55b324223d45"}'
+      # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
+      # toolset: bank
+      INCREASE_API_KEY: ${INCREASE_API_KEY}
+      # toolset: browser
+      # toolset: design
+      # toolset: printify
 volumes:
   director-data:

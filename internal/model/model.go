@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Coeternal-LLC/director-office/internal/config"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 )
@@ -46,21 +45,7 @@ type Client struct {
 	receiptWaits []time.Duration
 }
 
-// New is the Director's model, from the office config.
-func New(cfg config.Config, hc *http.Client) *Client {
-	params := map[string]any{
-		"reasoning_effort": cfg.ReasoningEffort,
-		"max_tokens":       float64(cfg.MaxTokens),
-		"temperature":      cfg.Temperature,
-		"seed":             float64(cfg.Seed),
-	}
-	if cfg.ModelProvider != nil {
-		params["provider"] = cfg.ModelProvider
-	}
-	return NewEndpoint(Endpoint{BaseURL: cfg.ModelBaseURL, APIKey: cfg.ModelAPIKey, Model: cfg.ModelName,
-		Params: params, Timeout: cfg.ModelTimeout}, hc)
-}
-
+// NewEndpoint is a client for one OpenAI-compatible endpoint.
 func NewEndpoint(ep Endpoint, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: ep.Timeout}
@@ -121,7 +106,9 @@ func (c *Client) receipt(id string) (any, any) {
 }
 
 // Complete sends messages and returns the call record, or a *CallError carrying it.
-func (c *Client) Complete(messages []map[string]any) (Call, error) { return c.CompleteWith(messages, nil) }
+func (c *Client) Complete(messages []map[string]any) (Call, error) {
+	return c.CompleteWith(messages, nil)
+}
 
 // CompleteWith also sends extra request fields, such as tools.
 func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (Call, error) {
@@ -187,6 +174,18 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 		call["upstream"] = UpstreamFromReceipt(call["receipt"])
 	}
 	return call, nil
+}
+
+// ReceiptStatus says what happened to a call's receipt: "fetched" (stored in the call record,
+// not verified here), "fetch failed", or "not offered" (the provider sent no receipt id).
+func ReceiptStatus(call Call) string {
+	switch {
+	case call["receipt"] != nil:
+		return "fetched"
+	case call["receipt_error"] != nil:
+		return "fetch failed"
+	}
+	return "not offered"
 }
 
 func nilIfEmpty(s string) any {

@@ -10,8 +10,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/Coeternal-LLC/director-office/internal/config"
 )
 
 func TestFetchesPhalaReceipt(t *testing.T) {
@@ -34,9 +32,10 @@ func TestFetchesPhalaReceipt(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	cfg := config.Config{ModelBaseURL: srv.URL + "/v1", ModelAPIKey: "k", ModelName: "m", ReasoningEffort: "high",
-		MaxTokens: 10, Seed: 42, ModelProvider: map[string]any{"aci_verified": true}, ModelTimeout: time.Minute}
-	call, err := New(cfg, nil).Complete([]map[string]any{{"role": "user", "content": "hi"}})
+	c := NewEndpoint(Endpoint{BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m", Timeout: time.Minute,
+		Params: map[string]any{"reasoning_effort": "high", "max_tokens": 10.0, "seed": 42.0,
+			"provider": map[string]any{"aci_verified": true}}}, nil)
+	call, err := c.Complete([]map[string]any{{"role": "user", "content": "hi"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +64,7 @@ func TestHTTPErrorKeepsTheCall(t *testing.T) {
 		w.Write([]byte("bad gateway"))
 	}))
 	defer srv.Close()
-	_, err := New(config.Config{ModelBaseURL: srv.URL, ModelTimeout: time.Minute}, nil).Complete(nil)
+	_, err := NewEndpoint(Endpoint{BaseURL: srv.URL, Timeout: time.Minute}, nil).Complete(nil)
 	ce, ok := err.(*CallError)
 	if !ok || ce.Call["http_status"] != 502.0 || ce.Call["response"].(map[string]any)["raw"] != "bad gateway" {
 		t.Fatalf("%#v", err)

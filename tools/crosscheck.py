@@ -101,7 +101,8 @@ def main(path: str) -> int:
             if alg not in good:
                 problems.append(f"seq {seq}: no valid {alg} signature")
         prev = e["entry_sha256"]
-    print("\n".join(problems) or f"crosscheck ok: {len(log)} entries, canonical JSON, both signature algorithms, {anchors} anchor(s)")
+    print("\n".join(problems) or f"crosscheck ok: {len(log)} entries, canonical JSON, both signature algorithms, {anchors} anchor(s)"
+          "\n(consistency only: the hardware quotes are not verified, so this does not show the keys are Coeternal's office)")
     return 1 if problems else 0
 
 
