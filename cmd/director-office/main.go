@@ -50,6 +50,8 @@ type server struct {
 	managerErr string
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
+	shop        *office.Shop // nil: the shop is off (shopOff says why)
+	shopOff     string
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -141,6 +143,12 @@ func newServer(cfg config.Config) (*server, error) {
 		}
 	}
 	if s.startupErr == "" {
+		s.shop, s.shopOff = newShop(s.office, dc, cfg.DataDir, os.Getenv)
+		if s.shop == nil {
+			log.Print("shop off: " + s.shopOff)
+		}
+	}
+	if s.startupErr == "" {
 		if _, err := s.office.AttestStartup(evidence(dc, s.keys, accounts, s.app)); err != nil {
 			s.attestErr = err.Error()
 			log.Printf("startup attestation failed: %v", err)
@@ -177,6 +185,11 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	case len(on) == 0:
 		s.managerErr = "manager off: no toolset is on"
 	default:
+		for _, ts := range on {
+			if u, ok := ts.(tools.UsesLog); ok {
+				u.UseLog(s.office.Store)
+			}
+		}
 		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
 			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
 				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
@@ -231,6 +244,10 @@ func main() {
 		log.Printf("anchoring to %s from %s every %s", office.ChainName(cfg.AnchorChainID),
 			s.office.Anchorer.Account.Hex(), cfg.AnchorInterval)
 		go s.anchorLoop()
+	}
+	if s.shop != nil {
+		log.Printf("shop open on %s", office.ChainName(s.shop.ChainID))
+		go s.shopLoop()
 	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: cfg.ModelTimeout + 2*time.Minute}

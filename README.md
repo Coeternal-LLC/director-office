@@ -12,6 +12,7 @@ Written in Go: one static binary, standard library plus Cloudflare's circl for S
 - Calls an OpenAI-compatible model: by default Phala's confidential API, `qwen/qwen4-35b-a3b`, reasoning effort high, `provider: {"aci_verified": true}` so only verified TEE serving answers
 - Writes the company log (below) to `/data/entries.jsonl` on the CVM's encrypted disk
 - `GET /entries?from=<seq>&limit=<n>` serves the log as JSONL; `GET /entries/latest`
+- Sells certificate products for testnet USDC when `SHOP=testnet` (staging only): `GET /shop/products`, `POST /shop/orders`, `GET /shop/orders/{id}`; see `docs/toolsets/certificate.md`
 - `GET /health`, `GET /identity` (TEE identity, signing keys, anchor account and its status)
 - Anchors log heads on Base (below); `POST /anchor`, by a named caller, anchors now if anything changed
 - The manager (below): `POST /manager/task` gives it a task; `POST /review` has the Director retain or replace it
