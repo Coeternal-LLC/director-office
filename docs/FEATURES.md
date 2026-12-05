@@ -6,13 +6,16 @@ How the office grows one feature at a time, with each feature on its own branch,
 - `main`: what production runs
   - a push here that changes code, the charter or the compose file redeploys production (ship.yml, with the on-chain approval)
   - so features land on `main` only by pull request, when ready to ship
-- `base`: the shared foundation every feature branch starts from, until it is merged into `main`
-- `feature/<name>`: one feature set each, branched from `base` (or `main` once `base` is merged)
+- `base`: merged into `main` (#6); no longer used
+- `feature/<name>`: one feature set each, branched from `main`
   - merge `main` into it from time to time; never merge one feature branch into another
   - a pull request into `main` runs the tests without deploying
-- `staging`: the throwaway office
-  - to try a feature in a real TEE: run the staging workflow on the feature branch (Actions, staging, Run workflow, pick the branch)
-  - or push the feature branch to `staging`
+- `staging`: the integration branch, and what the staging office runs
+  - every feature branch in progress is merged into `staging`; a push to `staging` redeploys the staging office (staging.yml)
+  - so the staging office always runs all current features together, and one feature's deploy never replaces another's
+  - merge a feature branch into `staging` again after each change to it; don't run the staging workflow on a single feature branch
+  - nothing flows from `staging` into `main` or into feature branches; features reach `main` by their own pull requests
+  - a push cancels a staging deploy still in progress, so check the Actions tab first
 
 ## Adding a toolset
 A toolset is one feature's tools for the manager. The manager loop, the log format and the other toolsets stay untouched.
