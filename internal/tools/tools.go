@@ -1,0 +1,195 @@
+// Package tools is how the manager gets its tools. Each feature is a toolset in its own package
+// under internal/toolsets: it registers itself in init(), reads its own settings from the
+// environment, and stays off unless they are set. The office logs every call the same way
+// whichever toolset it belongs to, so adding a toolset never touches the manager loop, the
+// config package or the other toolsets.
+//
+// To add one: create internal/toolsets/<name>, call tools.Register in its init(), and add a
+// one-line file cmd/director-office/toolset_<name>.go that imports it. See docs/FEATURES.md.
+package tools
+
+import (
+	"fmt"
+
+	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"sort"
+	"sync"
+)
+
+// Spec is one function the manager can call.
+type Spec struct {
+	Name        string
+	Description string
+	Params      map[string]any // JSON Schema properties
+	Required    []string
+	// Operation is the log entry's operation: "read" for calls that change nothing, otherwise a
+	// verb from the log's vocabulary (entry.Vocab), such as "transfer" or "publish". Build
+	// refuses any other.
+	Operation string
+}
+
+// Call is one tool call as the model made it.
+type Call struct {
+	Name string
+	Args map[string]any
+	// IdempotencyKey is the hash of the call's intent entry. A toolset that changes anything passes
+	// it to the outside service, so a retried call cannot happen twice.
+	IdempotencyKey string
+}
+
+// Result is what a tool returns. Output goes to the model in full; in the log, any Private value
+// inside it is withheld (see Private).
+type Result struct {
+	Output any
+	Amount string // optional money moved, for the entry's amount field, like "50.00 USD (sandbox)"
+}
+
+// Toolset is one feature's tools.
+type Toolset interface {
+	Name() string   // short id: "bank", "printify"
+	System() string // what it talks to, for the log: "Increase sandbox"
+	Host() string   // the host it talks to, for the log's via field
+	// Notes is added to the manager's brief under the toolset's name: rules for using these tools.
+	Notes() string
+	Specs() []Spec
+	Run(Call) (Result, error)
+}
+
+// Private marks a value the model may see but the public log must not: a customer's name, address
+// or email. Wrap it where the toolset builds its output; the office withholds it from the log.
+type Private struct{ Value any }
+
+// Env reads a setting. Production passes os.Getenv; tests pass a map lookup.
+type Env func(string) string
+
+// Factory builds a toolset from settings. It returns (nil, reason) when the toolset is off,
+// usually because its keys are not set, and an error only for settings that are present but wrong.
+type Factory func(Env) (ts Toolset, off string, err error)
+
+var (
+	mu       sync.Mutex
+	registry = map[string]Factory{}
+)
+
+// Register adds a toolset. Call it from the toolset package's init().
+func Register(name string, f Factory) {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, dup := registry[name]; dup {
+		panic("tools: toolset " + name + " registered twice")
+	}
+	registry[name] = f
+}
+
+// Build makes every registered toolset that is on, in name order, and says why the others are off.
+func Build(env Env) (on []Toolset, off map[string]string, err error) {
+	mu.Lock()
+	names := make([]string, 0, len(registry))
+	for n := range registry {
+		names = append(names, n)
+	}
+	mu.Unlock()
+	sort.Strings(names)
+	off = map[string]string{}
+	seen := map[string]string{}
+	for _, n := range names {
+		ts, why, err := registry[n](env)
+		if err != nil {
+			return nil, nil, fmt.Errorf("toolset %s: %w", n, err)
+		}
+		if ts == nil {
+			off[n] = why
+			continue
+		}
+		for _, s := range ts.Specs() {
+			if !validOperation(s.Operation) {
+				return nil, nil, fmt.Errorf("tool %q in %s: operation %q is not in the log's vocabulary %v",
+					s.Name, n, s.Operation, entry.Vocab["operation"])
+			}
+			if other, dup := seen[s.Name]; dup {
+				return nil, nil, fmt.Errorf("tool %q is in both %s and %s", s.Name, other, n)
+			}
+			seen[s.Name] = n
+		}
+		on = append(on, ts)
+	}
+	return on, off, nil
+}
+
+// validOperation reports whether op is a verb the company log accepts; the office refuses to
+// write any other, so a toolset using one would fail at its first call instead of at startup.
+func validOperation(op string) bool {
+	for _, v := range entry.Vocab["operation"] {
+		if v == op {
+			return true
+		}
+	}
+	return false
+}
+
+// Schema is a spec in the OpenAI tools format.
+func (s Spec) Schema() map[string]any {
+	req := s.Required
+	if req == nil {
+		req = []string{}
+	}
+	props := s.Params
+	if props == nil {
+		props = map[string]any{}
+	}
+	return map[string]any{"type": "function", "function": map[string]any{"name": s.Name, "description": s.Description,
+		"parameters": map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}}}
+}
+
+// Withhold returns v with every Private value replaced by a marker, for the log, and v with every
+// Private unwrapped, for the model.
+func Withhold(v any) (public, full any) {
+	switch x := v.(type) {
+	case Private:
+		_, f := Withhold(x.Value)
+		return map[string]any{"withheld": "private"}, f
+	case *Private:
+		if x == nil {
+			return nil, nil
+		}
+		return Withhold(*x)
+	case map[string]any:
+		p, f := make(map[string]any, len(x)), make(map[string]any, len(x))
+		for k, e := range x {
+			p[k], f[k] = Withhold(e)
+		}
+		return p, f
+	case []any:
+		p, f := make([]any, len(x)), make([]any, len(x))
+		for i, e := range x {
+			p[i], f[i] = Withhold(e)
+		}
+		return p, f
+	case []map[string]any:
+		p, f := make([]any, len(x)), make([]any, len(x))
+		for i, e := range x {
+			p[i], f[i] = Withhold(e)
+		}
+		return p, f
+	}
+	return v, v
+}
+
+// Helpers for reading arguments.
+
+func Str(args map[string]any, k string) string { s, _ := args[k].(string); return s }
+
+// Int reads a whole number argument; ok is false when it is missing or not whole.
+func Int(args map[string]any, k string) (int64, bool) {
+	f, ok := args[k].(float64)
+	if !ok || f != float64(int64(f)) {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+// String and Integer are JSON Schema properties.
+func String(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func Integer(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}

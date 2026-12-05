@@ -12,7 +12,9 @@
 #
 # Secrets: PHALA_CLOUD_API_KEY (shared with ship.yml) and STAGING_MODEL_API_KEY (a separate
 # inference key, so staging spend can be told apart and revoked). Without the latter, staging
-# still deploys and answers /health, but /decide fails at the model call.
+# still deploys and answers /health, but /decide fails at the model call. The manager needs
+# STAGING_OPENROUTER_API_KEY and at least one toolset's secret (bank: STAGING_INCREASE_API_KEY,
+# an Increase sandbox key).
 name: staging
 on:
   push:
@@ -37,7 +39,9 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - run: go vet ./... && go test -count=1 ./...
+      - run: |
+          unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
+          go vet ./... && go test -race -count=1 ./...
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -68,11 +72,29 @@ jobs:
         env:
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           MODEL_API_KEY: ${{ secrets.STAGING_MODEL_API_KEY }}
+          MANAGER_API_KEY: ${{ secrets.STAGING_OPENROUTER_API_KEY }}
+          # toolset: bank
+          INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
+          # toolset: browser
+          # toolset: design
+          # toolset: printify
         run: |
           set -euo pipefail
           phala=deploy/ci/node_modules/.bin/phala
           [ -n "$MODEL_API_KEY" ] || echo "::warning::STAGING_MODEL_API_KEY is not set; /decide will fail at the model call"
-          printf 'MODEL_API_KEY=%s\nTRIGGER_TOKEN=\n' "$MODEL_API_KEY" > staging.env
+          [ -n "$MANAGER_API_KEY" ] || echo "::warning::STAGING_OPENROUTER_API_KEY is not set; the manager stays off"
+          # One line per secret, toolset secrets in name order (see docs/FEATURES.md); an empty
+          # value leaves that toolset off.
+          {
+            echo "MODEL_API_KEY=$MODEL_API_KEY"
+            echo "MANAGER_API_KEY=$MANAGER_API_KEY"
+            echo "TRIGGER_TOKEN="
+            # toolset: bank
+            echo "INCREASE_API_KEY=$INCREASE_API_KEY"
+            # toolset: browser
+            # toolset: design
+            # toolset: printify
+          } > staging.env
           if $phala cvms get "$CVM" --json > before.json 2>/dev/null && jq -e '.success != false' before.json >/dev/null; then
             # Never touch production: the CVM found must be staging, not the on-chain app.
             jq -e --arg n "$CVM" '[.. | objects | .name? // empty] | index($n) != null' before.json >/dev/null \

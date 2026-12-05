@@ -9,10 +9,17 @@ services:
       - director-data:/data
     environment:
       MODEL_BASE_URL: https://inference.phala.com/v1
-      MODEL_NAME: qwen/qwen3.8-27b
+      MODEL_NAME: qwen/qwen4-35b-a3b
       REASONING_EFFORT: high
       MODEL_API_KEY: ${MODEL_API_KEY}
+      MANAGER_API_KEY: ${MANAGER_API_KEY}
       TRIGGER_TOKEN: ${TRIGGER_TOKEN}
       TRIGGER_TOKENS_SHA256: '{"rachel":"5af6a362c4ab67a83f8d2dcf3025101040457c50a179a86b08ec9f6421e8082e","claude":"8b7e7781e39357df1bb29e3f4cc1963fb509a017ae1dafa6f7cf55b324223d45"}'
+      # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
+      # toolset: bank
+      INCREASE_API_KEY: ${INCREASE_API_KEY}
+      # toolset: browser
+      # toolset: design
+      # toolset: printify
 volumes:
   director-data:

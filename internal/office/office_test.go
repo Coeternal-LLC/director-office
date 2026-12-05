@@ -15,7 +15,11 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/store"
 )
 
-type fakeModel struct{ fail bool }
+// fakeModel answers each call with the next of answers, or a default decision once they run out.
+type fakeModel struct {
+	fail    bool
+	answers []string
+}
 
 func (f *fakeModel) Describe() map[string]any {
 	return map[string]any{"base_url": "https://fake/v1", "model": "fake-model", "params": map[string]any{}}
@@ -24,9 +28,13 @@ func (f *fakeModel) Describe() map[string]any {
 func (f *fakeModel) Complete(messages []map[string]any) (model.Call, error) {
 	body := map[string]any{"messages": messages}
 	h, _ := jcs.Hash(body)
+	answer := "<think>hmm</think>DECISION: yes"
+	if len(f.answers) > 0 {
+		answer, f.answers = f.answers[0], f.answers[1:]
+	}
 	call := model.Call{"request_body": body, "request_sha256": h, "finished_at": entry.Now(),
 		"response": map[string]any{"id": "chatcmpl-1", "choices": []any{map[string]any{"message": map[string]any{
-			"content": "<think>hmm</think>DECISION: yes"}}}},
+			"content": answer}}}},
 		"response_id": "chatcmpl-1", "receipt_id": "rcpt-1", "receipt": map[string]any{"receipt_id": "rcpt-1"}}
 	if f.fail {
 		call["response"], call["error"] = nil, "HTTP 500"
@@ -99,7 +107,7 @@ func TestIntentResultChainAndSignatures(t *testing.T) {
 	if !reflect.DeepEqual(result["refers_to"], map[string]any{"seq": 1.0, "relation": "completes"}) {
 		t.Fatalf("refers_to %v", result["refers_to"])
 	}
-	if !reflect.DeepEqual(result["output"], map[string]any{"content": "DECISION: yes", "reasoning": "hmm"}) {
+	if !reflect.DeepEqual(result["output"], map[string]any{"content": "DECISION: yes", "reasoning": "hmm", "receipt": "fetched"}) {
 		t.Fatalf("output %v", result["output"])
 	}
 	if result["reference"] != "rcpt-1" {
@@ -234,5 +242,18 @@ func TestTornLastLineIsCutAndChainContinues(t *testing.T) {
 	o.Decide("test", map[string]any{"question": "b", "context": map[string]any{}})
 	if p := entry.VerifyChain(load(t, path), false); len(p) > 0 || st.Len() != 4 {
 		t.Fatal(p, st.Len())
+	}
+}
+
+func TestEmptyAnswerIsAFailure(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	o.Model = &fakeModel{answers: []string{"<think>thinking only</think>"}}
+	_, result, err := o.Decide("rachel", map[string]any{"question": "q"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := result["output"].(map[string]any)
+	if result["outcome"] != "failure" || out["problem"] == nil || out["receipt"] != "fetched" {
+		t.Fatalf("result %v %v", result["outcome"], out)
 	}
 }

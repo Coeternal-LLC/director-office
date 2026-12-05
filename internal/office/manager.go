@@ -1,0 +1,297 @@
+package office
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"github.com/Coeternal-LLC/director-office/internal/jcs"
+	"github.com/Coeternal-LLC/director-office/internal/model"
+	"github.com/Coeternal-LLC/director-office/internal/tools"
+)
+
+// The manager is the hired operator: an outside model (through OpenRouter by default) that does
+// the company's work with tools, under a brief. Every step is in the company log: the task
+// (intent), each tool call (intent before it runs, result after), and the outcome (result). The
+// Director does not approve each step; it periodically reviews the manager's record and decides
+// whether to retain or replace it (Review).
+//
+// Tools come from toolsets (internal/tools), one per feature. The loop below is the same for all
+// of them; a toolset only says what its tools are, what system it talks to, and how to run a call.
+
+type Manager struct {
+	Model     *model.Client
+	Toolsets  []tools.Toolset
+	BriefPath string
+	MaxSteps  int
+}
+
+const (
+	ManagerTaskAction = "manager task"
+	managerToolPrefix = "manager tool: "
+)
+
+// tool finds a tool's spec and toolset by name.
+func (m *Manager) tool(name string) (tools.Toolset, tools.Spec, bool) {
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			if s.Name == name {
+				return ts, s, true
+			}
+		}
+	}
+	return nil, tools.Spec{}, false
+}
+
+func (m *Manager) schemas() []any {
+	var out []any
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			out = append(out, s.Schema())
+		}
+	}
+	return out
+}
+
+// brief is the base brief plus each toolset's notes.
+func (m *Manager) brief() (string, error) {
+	text, err := os.ReadFile(m.BriefPath)
+	if err != nil {
+		return "", fmt.Errorf("reading the manager's brief: %w", err)
+	}
+	b := strings.TrimRight(string(text), "\n") + "\n"
+	for _, ts := range m.Toolsets {
+		if n := strings.TrimSpace(ts.Notes()); n != "" {
+			b += "\n## Tools: " + ts.Name() + "\n\n" + n + "\n"
+		}
+	}
+	return b, nil
+}
+
+// Describe is the manager's setup, for /identity.
+func (m *Manager) Describe() map[string]any {
+	d := m.Model.Describe()
+	var sets []any
+	for _, ts := range m.Toolsets {
+		var names []string
+		for _, s := range ts.Specs() {
+			names = append(names, s.Name)
+		}
+		sets = append(sets, map[string]any{"name": ts.Name(), "system": ts.System(), "host": ts.Host(), "tools": names})
+	}
+	return map[string]any{"model": d["model"], "base_url": d["base_url"], "params": d["params"],
+		"max_steps": m.MaxSteps, "toolsets": sets}
+}
+
+func (o *Office) append(fields map[string]any) (entry.Entry, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.appendEntry(fields)
+}
+
+// ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
+// intent and result entries.
+func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
+	m := o.Manager
+	if m == nil {
+		return nil, nil, fmt.Errorf("manager is not configured")
+	}
+	if len(m.Toolsets) == 0 {
+		return nil, nil, fmt.Errorf("manager has no tools")
+	}
+	text, err := m.brief()
+	if err != nil {
+		return nil, nil, err
+	}
+	sum := sha256.Sum256([]byte(text))
+	id, err := m.ID()
+	if err != nil {
+		return nil, nil, err
+	}
+	input := map[string]any{"brief": map[string]any{"path": filepath.Base(m.BriefPath), "sha256": hex.EncodeToString(sum[:]),
+		"text": text}, "task": task, "context": context, "caller": caller, "manager_id": id,
+		"tools": m.schemas(), "toolsets": m.Describe()["toolsets"]}
+	plain, err := jcs.Plain(input)
+	if err != nil {
+		return nil, nil, err
+	}
+	ref, _ := jcs.Hash(plain)
+	d := m.Model.Describe()
+	intent, err = o.append(map[string]any{"kind": "intent", "operation": "run", "action": ManagerTaskAction,
+		"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": "pending",
+		"input": plain, "reference": ref})
+	if err != nil {
+		return nil, nil, err
+	}
+	taskSeq, _ := entry.Int(intent["seq"])
+	// A manager the Director has replaced takes no more tasks; the refusal goes in the log, so the
+	// board's decision visibly stops it. A new manager (different model, brief or tools) has a new id.
+	if st := o.Standing(id); st.Replaced {
+		result, err = o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": "failure",
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"},
+			"output":    map[string]any{"refused": fmt.Sprintf("the Director replaced this manager in the review at seq %d", st.ReviewSeq)}})
+		return intent, result, err
+	}
+	req, _ := jcs.Marshal(map[string]any{"task": task, "context": context})
+	messages := []map[string]any{{"role": "system", "content": text}, {"role": "user", "content": string(req)}}
+	// public mirrors messages with private tool output withheld; once anything private has been
+	// sent, logged model calls carry the public copy instead of the real request body.
+	public := append([]map[string]any{}, messages...)
+	private := false
+	logCall := func(c model.Call) model.Call {
+		if !private || c == nil {
+			return c
+		}
+		return withholdRequest(c, public)
+	}
+
+	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
+		var mc any
+		if call != nil {
+			mc = logCall(call)
+		}
+		return o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": outcome,
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc})
+	}
+	var done []string
+	for step := 0; step < m.MaxSteps; step++ {
+		call, cerr := m.Model.CompleteWith(messages, map[string]any{"tools": m.schemas(), "tool_choice": "auto"})
+		if cerr != nil {
+			if ce, ok := cerr.(*model.CallError); ok {
+				call = ce.Call
+			}
+			result, err = finish("failure", map[string]any{"error": cerr.Error(), "tool_calls": done}, call)
+			return intent, result, err
+		}
+		msg := firstMessage(call["response"])
+		calls, _ := msg["tool_calls"].([]any)
+		if len(calls) == 0 {
+			answer := entry.Str(msg["content"])
+			if strings.TrimSpace(answer) == "" {
+				result, err = finish("failure", map[string]any{"error": "the model ended without a report",
+					"tool_calls": done}, call)
+			} else {
+				result, err = finish("success", map[string]any{"answer": answer, "tool_calls": done}, call)
+			}
+			return intent, result, err
+		}
+		messages = append(messages, assistantTurn(msg))
+		for i, tc := range calls {
+			tcm, _ := tc.(map[string]any)
+			fn, _ := tcm["function"].(map[string]any)
+			name := entry.Str(fn["name"])
+			var args map[string]any
+			argErr := json.Unmarshal([]byte(entry.Str(fn["arguments"])), &args)
+			in := map[string]any{"task_seq": taskSeq, "tool": name, "arguments_text": entry.Str(fn["arguments"]),
+				"tool_call_id": tcm["id"]}
+			var mc any
+			if i == 0 {
+				mc = logCall(call) // the model call that asked for these tool calls
+			}
+			tref, _ := jcs.Hash(in)
+			ts, spec, known := m.tool(name)
+			system, via, op := "none", "", "read"
+			if known {
+				system, via, op = ts.System(), ts.Host(), spec.Operation
+			}
+			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
+				"action": managerToolPrefix + name, "role": "manager", "system": system,
+				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
+			if err != nil {
+				return intent, nil, err
+			}
+			var res tools.Result
+			var runErr error
+			switch {
+			case argErr != nil:
+				runErr = fmt.Errorf("arguments are not a JSON object: %v", argErr)
+			case !known:
+				runErr = fmt.Errorf("no such tool %q", name)
+			default:
+				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"])})
+			}
+			pubOut, fullOut := tools.Withhold(res.Output)
+			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
+			if runErr != nil {
+				outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				toModel = output
+			}
+			tseq, _ := entry.Int(ti["seq"])
+			var amount any
+			if res.Amount != "" && runErr == nil {
+				amount = res.Amount
+			}
+			tr, err := o.append(map[string]any{"kind": "result", "operation": op,
+				"action": managerToolPrefix + name, "role": "manager", "system": system,
+				"via": via, "outcome": outcome, "refers_to": map[string]any{"seq": tseq, "relation": "completes"},
+				"output": output, "amount": amount})
+			if err != nil {
+				return intent, nil, err
+			}
+			done = append(done, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
+			content, _ := json.Marshal(toModel)
+			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(content)})
+			pub, _ := json.Marshal(output)
+			public = append(public, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(pub)})
+			private = private || string(pub) != string(content)
+		}
+	}
+	result, err = finish("failure", map[string]any{"error": fmt.Sprintf("stopped after %d steps", m.MaxSteps),
+		"tool_calls": done}, nil)
+	return intent, result, err
+}
+
+// withholdRequest is a model call record for the public log after private tool output was sent:
+// request_sha256 still commits to the real body, request_body is removed (so verifiers skip the
+// hash check), and request_body_public is the same body with private values withheld.
+func withholdRequest(c model.Call, public []map[string]any) model.Call {
+	out := model.Call{}
+	for k, v := range c {
+		out[k] = v
+	}
+	body, _ := c["request_body"].(map[string]any)
+	pb := map[string]any{}
+	for k, v := range body {
+		pb[k] = v
+	}
+	msgs := make([]any, len(public))
+	for i, m := range public {
+		msgs[i] = m
+	}
+	pb["messages"] = msgs
+	if plain, err := jcs.Plain(pb); err == nil {
+		out["request_body_public"] = plain
+	}
+	out["request_body"] = nil
+	return out
+}
+
+func firstMessage(resp any) map[string]any {
+	r, _ := resp.(map[string]any)
+	choices, _ := r["choices"].([]any)
+	if len(choices) == 0 {
+		return map[string]any{}
+	}
+	c, _ := choices[0].(map[string]any)
+	m, _ := c["message"].(map[string]any)
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// assistantTurn is the assistant message to send back: content and tool calls only.
+func assistantTurn(msg map[string]any) map[string]any {
+	out := map[string]any{"role": "assistant", "content": msg["content"], "tool_calls": msg["tool_calls"]}
+	if out["content"] == nil {
+		out["content"] = ""
+	}
+	return out
+}
