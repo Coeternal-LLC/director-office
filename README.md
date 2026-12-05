@@ -69,7 +69,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 ```
 go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <entries.jsonl | company-log clone | office URL>
 ```
-Needs only Go. `tools/crosscheck.py` checks the same things with independent code (Python `rfc8785`, PQClean's SLH-DSA, OpenSSH); CI runs it on every change.
+Also checks a record repo (company and operator entries together, [docs/record.md](docs/record.md)) when given its directory. Needs only Go. `tools/crosscheck.py` checks the same things with independent code (Python `rfc8785`, PQClean's SLH-DSA, OpenSSH); CI runs it on every change.
 - What a pass means: the log is complete, in order, and signed by the keys its own attestations name
 - What it does not yet mean: that those keys are Coeternal's office. Neither checker verifies the hardware quote itself or matches it to the code approved on chain; until one does, compare the attested keys with a source you trust. The verifier prints this with every pass
 
@@ -82,6 +82,7 @@ Needs only Go. `tools/crosscheck.py` checks the same things with independent cod
 - `internal/eth`: Base and Ethereum calls for anchoring
 - `internal/feed`, `internal/mirror`: reading a running office's log and copying it into the public repo
 - `internal/entry`: company log format, chain and signature checks
+- `internal/record`: the company record, company and operator entries in one repo ([docs/record.md](docs/record.md))
 - `internal/jcs`: RFC 8785 canonical JSON
 - `internal/signing`: entry signatures (Ed25519 SSH signatures and SLH-DSA)
 - `internal/dstack`: the three dstack guest agent calls the office uses
