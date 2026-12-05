@@ -218,7 +218,7 @@ func TestCertificateSlice(t *testing.T) {
 	c := got["certificate"].(map[string]any)
 	if c["serial"] != 1.0 || c["holder"] != addressFromTopic(eth.AddressTopic(mustAddr(t, "0x00000000000000000000000000000000000b0b01"))) ||
 		len(c["payment"].(map[string]any)["transfers"].([]any)) != 2 ||
-		c["payment"].(map[string]any)["amount"] != "1.00 USDC" || c["format"] != shop.CertificateFormat {
+		c["payment"].(map[string]any)["amount"] != "1.00 USDC" || c["format"] != shop.CertificateFormat || c["notice"] != shop.Notice {
 		t.Fatalf("certificate %v", c)
 	}
 	if chain.calls < 3 {

@@ -435,7 +435,7 @@ func (s *Shop) issue(o *order, p *payment) error {
 		}
 	}
 	amount := shop.FormatUSDC(p.total) + " " + s.TokenName
-	cert := map[string]any{"format": shop.CertificateFormat, "serial": serial, "of": prod.MaxSupply,
+	cert := map[string]any{"format": shop.CertificateFormat, "serial": serial, "of": prod.MaxSupply, "notice": shop.Notice,
 		"product": map[string]any{"id": prod.ID, "title": prod.Title, "product_seq": prod.ProductSeq,
 			"authorization_seq": prod.AuthorizationSeq},
 		"order":  map[string]any{"id": o.id, "seq": o.seq},

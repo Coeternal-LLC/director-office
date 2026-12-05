@@ -31,6 +31,7 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
 ## Limits in code
 - testnet only: `SHOP=testnet`, and the RPC must report chain 84532; anything else leaves the shop off
 - price 1 to 10000 cents; supply 1 to 100; inscription 1 to 280 characters
+- every listing and certificate carries a fixed notice: sample, testnet only, no monetary value, no rights
 
 ## Not built yet
 - spending from order addresses (sweeping to a treasury)

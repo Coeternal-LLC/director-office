@@ -27,6 +27,9 @@ const (
 	CertificateFormat = "coeternal.certificate/v1"
 	OrderFormat       = "coeternal.shop.order/v1"
 
+	// Notice is printed on every listing and certificate while the shop runs on testnet.
+	Notice = "Sample certificate, testnet only: paid for with testnet USDC, it has no monetary value and confers no rights."
+
 	MaxPriceCents   = 10000 // testnet caps, in code
 	MaxSupply       = 100
 	MaxInscription  = 280 // characters
@@ -48,7 +51,7 @@ type Product struct {
 // Map is the product as the manager tool returns it (and the log records it).
 func (p Product) Map() map[string]any {
 	return map[string]any{"id": p.ID, "kind": "certificate", "title": p.Title, "description": p.Description,
-		"price_cents": p.PriceCents, "max_supply": p.MaxSupply, "authorization_seq": p.AuthorizationSeq}
+		"price_cents": p.PriceCents, "max_supply": p.MaxSupply, "authorization_seq": p.AuthorizationSeq, "notice": Notice}
 }
 
 // Products returns every product created in the log, by id.
