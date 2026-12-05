@@ -62,6 +62,9 @@ jobs:
           # Staging anchors to Base Sepolia (free test ETH) every 10 minutes when anything changed.
           sed -i '/REASONING_EFFORT:/a\      ANCHOR_CHAIN_ID: "84532"\n      ANCHOR_RPC_URL: https://sepolia.base.org\n      ANCHOR_INTERVAL: 10m' staging-compose.yml
           grep -q 'ANCHOR_CHAIN_ID: "84532"' staging-compose.yml
+          # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
+          sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
+          grep -q 'SHOP: testnet' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

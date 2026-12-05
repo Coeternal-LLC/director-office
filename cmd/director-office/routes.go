@@ -38,7 +38,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager":      s.managerInfo(),
+		"manager": s.managerInfo(), "shop": s.shopInfo(),
 		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -252,5 +252,8 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /anchor", s.anchorNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
+	mux.HandleFunc("GET /shop/products", s.shopProducts)
+	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
+	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
 	return mux
 }
