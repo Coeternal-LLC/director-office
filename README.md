@@ -9,7 +9,7 @@ Written in Go: one static binary, standard library plus Cloudflare's circl for S
   - each caller has its own bearer token; the office knows only each token's sha256, listed publicly in `TRIGGER_TOKENS_SHA256` in the compose file, so adding, removing or rotating a caller is an ordinary deploy
   - the caller's name is recorded in the intent entry's `input`, not shown to the model
   - `.github/workflows/decide.yml` calls as `claude`, with the token in the `CLAUDE_TRIGGER_TOKEN` secret
-- Calls an OpenAI-compatible model: by default Phala's confidential API, `qwen/qwen3.8-27b`, reasoning effort high, `provider: {"aci_verified": true}` so only verified TEE serving answers
+- Calls an OpenAI-compatible model: by default Phala's confidential API, `qwen/qwen4-35b-a3b`, reasoning effort high, `provider: {"aci_verified": true}` so only verified TEE serving answers
 - Writes the company log (below) to `/data/entries.jsonl` on the CVM's encrypted disk
 - `GET /entries?from=<seq>&limit=<n>` serves the log as JSONL; `GET /entries/latest`
 - `GET /health`, `GET /identity` (TEE identity, signing keys, anchor account and its status)

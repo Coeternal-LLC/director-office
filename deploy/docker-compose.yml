@@ -9,7 +9,7 @@ services:
       - director-data:/data
     environment:
       MODEL_BASE_URL: https://inference.phala.com/v1
-      MODEL_NAME: qwen/qwen3.8-27b
+      MODEL_NAME: qwen/qwen4-35b-a3b
       REASONING_EFFORT: high
       MODEL_API_KEY: ${MODEL_API_KEY}
       MANAGER_API_KEY: ${MANAGER_API_KEY}

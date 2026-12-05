@@ -82,7 +82,7 @@ func fakeModel(t *testing.T) string {
 func testConfig(t *testing.T, data, socket, modelURL string) config.Config {
 	charter := filepath.Join(t.TempDir(), "CHARTER.md")
 	os.WriteFile(charter, []byte("You are the Director."), 0o644)
-	return config.Config{ModelBaseURL: modelURL, ModelName: "qwen/qwen3.8-27b", ReasoningEffort: "high",
+	return config.Config{ModelBaseURL: modelURL, ModelName: "qwen/qwen4-35b-a3b", ReasoningEffort: "high",
 		MaxTokens: 100, Seed: 42, ModelProvider: map[string]any{"aci_verified": true}, ModelTimeout: time.Minute,
 		CharterPath: charter, DataDir: data,
 		Callers: map[string][32]byte{"rachel": sha256.Sum256([]byte("secret")), "claude": sha256.Sum256([]byte("other"))}, DstackSocket: socket, ServiceVersion: "test"}

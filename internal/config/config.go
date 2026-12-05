@@ -71,7 +71,7 @@ func Load() (Config, error) {
 	c := Config{
 		ModelBaseURL:    env("MODEL_BASE_URL", "https://inference.phala.com/v1"),
 		ModelAPIKey:     os.Getenv("MODEL_API_KEY"),
-		ModelName:       env("MODEL_NAME", "qwen/qwen3.8-27b"),
+		ModelName:       env("MODEL_NAME", "qwen/qwen4-35b-a3b"),
 		ReasoningEffort: env("REASONING_EFFORT", "high"),
 		CharterPath:     env("CHARTER_PATH", "/app/charter/CHARTER.md"),
 		DataDir:         env("DATA_DIR", "/data"),
