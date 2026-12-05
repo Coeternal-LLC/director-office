@@ -127,6 +127,8 @@ func TestCertificateSlice(t *testing.T) {
 	os.WriteFile(brief, []byte("Do the task."), 0o644)
 	mc, _ := scriptedModel(t, []map[string]any{
 		{"role": "assistant", "content": nil, "tool_calls": []any{
+			toolCall("c0", "read_authorization", fmt.Sprintf(`{"authorization_seq":%d}`, authSeq))}},
+		{"role": "assistant", "content": nil, "tool_calls": []any{
 			toolCall("c1", "create_certificate_product", fmt.Sprintf(`{"authorization_seq":%d,"title":"Witness","price_cents":50,"max_supply":2}`, authSeq)),
 			toolCall("c2", "create_certificate_product", fmt.Sprintf(`{"authorization_seq":%d,"title":"Witness","price_cents":100,"max_supply":2}`, declSeq)),
 			toolCall("c3", "create_certificate_product", fmt.Sprintf(`{"authorization_seq":%d,"title":"Witness","price_cents":100,"max_supply":2}`, authSeq))}},
@@ -134,9 +136,17 @@ func TestCertificateSlice(t *testing.T) {
 			toolCall("c4", "create_certificate_product", fmt.Sprintf(`{"authorization_seq":%d,"title":"Witness","price_cents":100,"max_supply":2}`, authSeq))}},
 		{"role": "assistant", "content": "Created the Witness certificate."},
 	})
-	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{cert}, BriefPath: brief, MaxSteps: 5}
+	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{cert}, BriefPath: brief, MaxSteps: 6}
 	if _, res, err := o.ManagerTask("claude", "Create the authorized product.", map[string]any{}); err != nil || res["outcome"] != "success" {
 		t.Fatalf("manager: %v %v", err, res)
+	}
+	for _, e := range o.Store.All() {
+		if e["action"] == "manager tool: read_authorization" && e["kind"] == "result" {
+			res := e["output"].(map[string]any)["result"].(map[string]any)
+			if e["outcome"] != "success" || res["proposal"].(map[string]any)["title"] != "Witness" {
+				t.Fatalf("read_authorization: %v", e["output"])
+			}
+		}
 	}
 	var outcomes []string
 	for _, e := range o.Store.All() {

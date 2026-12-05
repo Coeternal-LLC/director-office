@@ -41,8 +41,9 @@ func (t *Toolset) System() string { return "company shop (testnet)" }
 func (t *Toolset) Host() string   { return "director-office" }
 
 func (t *Toolset) Notes() string {
-	return "You can create a certificate product only from a Director decision that authorized it: pass that decision's " +
-		"log seq as authorization_seq, with the title, price and supply exactly as the Director approved them. " +
+	return "You can create a certificate product only from a Director decision that authorized it. Read it first with " +
+		"read_authorization, then pass that decision's log seq as authorization_seq, with the title, price and supply " +
+		"exactly as the Director approved them. Follow any conditions in the Director's answer. " +
 		"Each authorization creates one product. Once created, the office's shop sells it for testnet USDC and " +
 		"issues each certificate itself; you do not handle orders or payments."
 }
@@ -55,6 +56,10 @@ func (t *Toolset) Specs() []tools.Spec {
 				"title": tools.String("Product title, as authorized"), "price_cents": tools.Integer("Price in US cents, as authorized"),
 				"max_supply": tools.Integer("How many certificates may be sold, as authorized")},
 			Required: []string{"authorization_seq", "title", "price_cents", "max_supply"}},
+		{Name: "read_authorization", Operation: "read",
+			Description: "Read the product the Director authorized in its decision at a log seq: title, description, price and supply, and the Director's answer with any conditions. Says why if that seq is not a usable authorization.",
+			Params:      map[string]any{"authorization_seq": tools.Integer("Log seq of the Director's decision")},
+			Required:    []string{"authorization_seq"}},
 		{Name: "list_certificate_products", Operation: "read",
 			Description: "List the certificate products created so far."},
 	}
@@ -80,6 +85,18 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 			list = append(list, m)
 		}
 		return tools.Result{Output: map[string]any{"products": list}}, nil
+	case "read_authorization":
+		seq, ok := tools.Int(c.Args, "authorization_seq")
+		if !ok {
+			return tools.Result{}, fmt.Errorf("authorization_seq must be a whole number")
+		}
+		prop, err := shop.Authorized(all, int(seq))
+		if err != nil {
+			return tools.Result{}, err
+		}
+		out, _ := all[seq]["output"].(map[string]any)
+		return tools.Result{Output: map[string]any{"authorization_seq": seq, "proposal": prop,
+			"problems": shop.CheckProposal(prop), "director_answer": out["content"]}}, nil
 	case "create_certificate_product":
 		seq, ok := tools.Int(c.Args, "authorization_seq")
 		if !ok {
