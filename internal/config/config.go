@@ -110,7 +110,7 @@ func Load() (Config, error) {
 	if c.AnchorInterval, err = time.ParseDuration(env("ANCHOR_INTERVAL", "6h")); err != nil || c.AnchorInterval < time.Minute {
 		return c, fmt.Errorf("ANCHOR_INTERVAL: want a duration of at least 1m, like 6h")
 	}
-	for _, r := range strings.Split(env("ANCHOR_HEADS", "Coeternal-LLC/operator-log,Coeternal-LLC/ledger"), ",") {
+	for _, r := range strings.Split(env("ANCHOR_HEADS", "Coeternal-LLC/company-log,Coeternal-LLC/operator-log,Coeternal-LLC/ledger"), ",") {
 		if r = strings.TrimSpace(r); r != "" {
 			c.AnchorHeads = append(c.AnchorHeads, r)
 		}

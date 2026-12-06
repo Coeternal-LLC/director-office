@@ -154,3 +154,30 @@ func TestAnchorUnfundedWritesNothing(t *testing.T) {
 		t.Errorf("status: %v", st)
 	}
 }
+
+func TestRecordHeads(t *testing.T) {
+	o, _, _ := newAnchorOffice(t, "0x0") // unfunded: heads are still recorded
+	if _, err := o.AttestStartup(evidence(o.Signer.PublicKeys(), "q")); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { HeadsInterval = d }(HeadsInterval)
+	HeadsInterval = time.Hour
+	e, why, err := o.RecordHeads()
+	if err != nil || e == nil || e["action"] != HeadsAction || e["kind"] != "attestation" {
+		t.Fatalf("first record: %v %q %v", e, why, err)
+	}
+	heads := e["evidence"].(map[string]any)["heads"].([]any)
+	if len(heads) != 2 || heads[1].(map[string]any)["commit"] != strings.Repeat("a", 40) {
+		t.Fatalf("heads %v", heads)
+	}
+	if _, why, _ := o.RecordHeads(); !strings.HasPrefix(why, "heads recorded less than") {
+		t.Fatalf("second record within the interval: %q", why)
+	}
+	HeadsInterval = 0
+	if _, why, _ := o.RecordHeads(); why != "heads unchanged" {
+		t.Fatalf("unchanged heads: %q", why)
+	}
+	if p := entry.VerifyChain(o.Store.All(), true); len(p) > 0 {
+		t.Fatal(p)
+	}
+}
