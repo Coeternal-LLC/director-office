@@ -46,4 +46,15 @@ func main() {
 		seq, _ := entry.Int(last["seq"])
 		fmt.Printf("mirrored %d new entries, through seq %d (%s)\n", len(fresh), seq, entry.Str(last["entry_sha256"]))
 	}
+	added, err := mirror.RunPrivate(*source, *repo)
+	switch {
+	case errors.As(err, &check):
+		fmt.Fprintln(os.Stderr, "refusing a private file:", err)
+		os.Exit(1)
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "private files:", err)
+		os.Exit(2)
+	case len(added) > 0:
+		fmt.Printf("copied %d private files: seqs %v\n", len(added), added)
+	}
 }
