@@ -64,3 +64,20 @@ go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <r
 - operator entries are signed by keys the registry names for that operator at the time
 - every unsigned entry is imported and covered by a later signed attestation
 - every `refers_to` points at an entry that exists
+
+## Importing history
+```
+go run ./cmd/record-import -out <record dir> -company <company-log clone> -operator-log <operator-log/entries.jsonl>
+```
+- company log entries are copied unchanged, byte for byte the mirror's files
+- operator log v1 entries become unsigned `operator report`s in that operator's chain, re-hashed with RFC 8785, `imported` naming their original seq and hash; `refers_to` renumbered into the new chain
+- the sources are only read; nothing is written unless the whole record passes its check; running it again adds only new company entries
+- the Drive Sheet's rows after operator log seq 68 come in a later change, from a final CSV export, with their private details moved to encrypted sidecars
+
+## Operator tools
+`cmd/record-op` writes an operator's own entries and never sees a private key:
+- `add-key`: a registry entry adding your SSH key (`ssh-keygen -t ed25519 -f ~/.ssh/coeternal_operator`)
+- `cover`: an attestation vouching for your chain so far, which covers its imported entries
+- `attach`: adds the signature you made with `ssh-keygen -Y sign -n coeternal-operator`, after checking it
+
+Each command prints the exact signing command to run.
