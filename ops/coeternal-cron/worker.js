@@ -2,7 +2,7 @@
 // schedules for these repos fire only a few times a day.
 //
 // It acts as the GitHub App "coeternal-cron" (owned by the Coeternal-LLC org, installed only on
-// the repos below, permission Actions: read and write). Each run it signs a short JWT with the
+// company-log only, permission Actions: read and write). Each run it signs a short JWT with the
 // app's private key, swaps it for a one-hour installation token, and uses that to start the
 // workflows. The token can only start workflows; it cannot push code or read secrets. Every run
 // it starts shows up in that repo's Actions history.
@@ -13,7 +13,6 @@ const APP_ID = "6088555";
 const ORG = "Coeternal-LLC";
 const TARGETS = [
   { repo: "Coeternal-LLC/company-log", workflow: "mirror.yml" },
-  { repo: "Coeternal-LLC/ledger", workflow: "watch-base.yml" },
 ];
 const GH_HEADERS = {
   Accept: "application/vnd.github+json",
@@ -82,6 +81,6 @@ export default {
     if (results.some((x) => x.status !== 204)) throw new Error("dispatch failed: " + JSON.stringify(results));
   },
   async fetch() {
-    return new Response("coeternal-cron: starts the company-log mirror and the ledger watcher every 10 minutes\n");
+    return new Response("coeternal-cron: starts the company-log mirror every 10 minutes\n");
   },
 };
