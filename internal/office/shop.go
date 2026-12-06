@@ -48,11 +48,18 @@ type Shop struct {
 	TTL           time.Duration
 	MaxOpen       int
 	Now           func() time.Time
+	// Treasury receives swept payments (sweep.go); nil leaves payments at the order addresses.
+	Treasury *eth.Account
+	// DomainSeparator is the token's EIP-712 domain, checked against the chain at startup.
+	DomainSeparator []byte
 
 	mu     sync.Mutex // one order or watch tick at a time
 	cursor uint64     // next block to scan
 	seen   map[string]bool
 	paid   map[[20]byte]*payment
+
+	statusMu       sync.Mutex // guards treasuryStatus, so /identity never waits on a sweep
+	treasuryStatus map[string]any
 }
 
 type payment struct {
@@ -471,5 +478,20 @@ func (s *Shop) expire(o *order) error {
 func (s *Shop) Describe() map[string]any {
 	return map[string]any{"chain_id": s.ChainID, "network": ChainName(s.ChainID), "token": eth.ChecksumAddress(s.Token),
 		"token_name": s.TokenName, "rpc": s.via(), "confirmations": s.Confirmations, "order_ttl": s.TTL.String(),
-		"max_open_orders": s.MaxOpen}
+		"max_open_orders": s.MaxOpen, "treasury": s.treasuryView()}
+}
+
+func (s *Shop) treasuryView() any {
+	if s.Treasury == nil {
+		return nil
+	}
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	v := map[string]any{"address": s.Treasury.Hex(), "key_domain": TreasuryDomain}
+	for k, x := range s.treasuryStatus {
+		if x != nil {
+			v[k] = x
+		}
+	}
+	return v
 }

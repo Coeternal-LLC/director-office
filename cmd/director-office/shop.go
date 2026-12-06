@@ -11,12 +11,16 @@ package main
 //   SHOP_CONFIRMATIONS      default 3 blocks
 //   SHOP_ORDER_TTL          default 1h
 //   SHOP_MAX_OPEN_ORDERS    default 20
+//   SHOP_TOKEN_NAME, SHOP_TOKEN_VERSION  the token's EIP-712 domain, default USDC and 2
+//
+// Paid orders are swept into a treasury account derived in the TEE (internal/office/sweep.go).
 //
 //	GET  /shop/products              products for sale
 //	POST /shop/orders                {"product_id": "...", "inscription": "..."}; public
 //	GET  /shop/orders/{id}           status; with ?token=<status token>, the inscription too
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -92,14 +96,37 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	if err != nil {
 		return nil, "opening the private record: " + err.Error()
 	}
-	return &office.Shop{Office: o, RPC: rpc, ChainID: baseSepolia, Token: token, TokenName: "USDC", PayRoot: payRoot,
-		Vault: vault, Confirmations: conf, TTL: ttl, MaxOpen: maxOpen}, ""
+	sh := &office.Shop{Office: o, RPC: rpc, ChainID: baseSepolia, Token: token, TokenName: "USDC", PayRoot: payRoot,
+		Vault: vault, Confirmations: conf, TTL: ttl, MaxOpen: maxOpen}
+	// Sweeping needs the treasury key and the token's signing domain, checked against the chain so a
+	// wrong name or version can never produce authorizations the token would reject or misread.
+	tseed, err := dc.GetKey(office.TreasuryDomain, "secp256k1")
+	if err != nil {
+		log.Printf("shop: sweeping off: deriving the treasury key: %v", err)
+		return sh, ""
+	}
+	treasury, err := eth.NewAccount(tseed)
+	if err != nil {
+		log.Printf("shop: sweeping off: %v", err)
+		return sh, ""
+	}
+	want := eth.DomainSeparator(envOr(env, "SHOP_TOKEN_NAME", "USDC"), envOr(env, "SHOP_TOKEN_VERSION", "2"), baseSepolia, token)
+	got, err := rpc.TokenDomainSeparator(token)
+	if err != nil || !bytes.Equal(got, want) {
+		log.Printf("shop: sweeping off: the token's domain separator does not match (%v)", err)
+		return sh, ""
+	}
+	sh.Treasury, sh.DomainSeparator = treasury, want
+	return sh, ""
 }
 
 func (s *server) shopLoop() {
 	for {
 		if err := s.shop.Watch(30); err != nil {
 			log.Printf("shop: %v", err)
+		}
+		if err := s.shop.Sweep(); err != nil {
+			log.Printf("shop sweep: %v", err)
 		}
 		time.Sleep(15 * time.Second)
 	}
