@@ -1,12 +1,12 @@
 # The company record
 
-One record of everything done on or by the company, kept as two copies:
-- the private record: every entry, plus private sidecars (full model inputs and outputs, customer details), encrypted
-- the public record: the same entries, without the sidecars
+One public record of everything done on or by the company, in one git repo (`Coeternal-LLC/company-log`) outside the CVM. Nothing canonical lives only inside the CVM.
 
-Entries are written public-safe from the start. Anything private is withheld in the entry itself (`{"withheld": "private", "commitment": ...}`, or `request_body_public` beside `request_sha256`) and kept in a sidecar. So the public record is the private record minus its sidecars, every public entry still verifies, and redaction never changes a signed entry.
+It holds two kinds of file:
+- entries: signed, public-safe from the start. Anything private is withheld in the entry itself (`{"withheld": "private", "commitment": ...}`, or `request_body_public` beside `request_sha256`), so redaction never changes a signed entry
+- private files: what entries withhold (full model inputs and outputs, customer details, the originals of imported rows), each encrypted to the people who may read the private record: Rachel and the kill switch key holders. Encrypted with post-quantum hybrid keys; each file names its own recipients, so a change of readers applies to files written after it
 
-Both copies live in git repos outside the CVM. Nothing canonical lives only inside the CVM.
+Anyone can copy and check the whole record; only the recipients can read the private files. The TEE's own secret keys never enter either kind of file.
 
 ## Writers
 Each entry has one writer, told apart by signature, not by file.
@@ -53,7 +53,7 @@ Only imported entries may be unsigned. An operator covers them with a signed att
 ## Repo layout
 - `record.json`: `{"schema": "coeternal.record/v1"}`, which marks a directory as a record for `cmd/verify`
 - `entries/YYYY/MM/DD/<HHMMSS>-<writer>-<seq>-<hash12>.json`: one entry per file, by its `time` in UTC; writer with `/` as `-`
-- `private/<writer>/<seq>.age`: sidecars, private record only (format in a later change)
+- `private/<writer>/<seq>.age`: the private file for that entry, if it has one (format in a later change)
 
 ## Checking
 ```
