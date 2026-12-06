@@ -143,7 +143,8 @@ func TestCertificateSlice(t *testing.T) {
 	for _, e := range o.Store.All() {
 		if e["action"] == "manager tool: read_authorization" && e["kind"] == "result" {
 			res := e["output"].(map[string]any)["result"].(map[string]any)
-			if e["outcome"] != "success" || res["proposal"].(map[string]any)["title"] != "Witness" {
+			if e["outcome"] != "success" || res["proposal"].(map[string]any)["title"] != "Witness" ||
+				res["shop_notice"].(map[string]any)["text"] != shop.Notice {
 				t.Fatalf("read_authorization: %v", e["output"])
 			}
 		}
@@ -261,6 +262,37 @@ func TestCertificateSlice(t *testing.T) {
 	// With one sold and none reserved, one is available again.
 	if v := s.Products()[0].(map[string]any); v["sold"] != 1 || v["available"] != int64(1) {
 		t.Fatalf("product view %v", v)
+	}
+	// The manager delists it: no new orders, and a second delist is refused.
+	delist := func(id string) error {
+		_, err := cert.Run(tools.Call{Name: "delist_certificate_product", Args: map[string]any{"product_id": id, "reason": "test over"}})
+		return err
+	}
+	if err := delist("cert-nope"); err == nil {
+		t.Fatal("delisted an unknown product")
+	}
+	r, err := cert.Run(tools.Call{Name: "delist_certificate_product", Args: map[string]any{"product_id": p.ID, "reason": "test over"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := o.append(map[string]any{"kind": "intent", "operation": "update", "action": shop.DelistAction, "role": "manager",
+		"system": "company shop (testnet)", "via": "director-office", "outcome": "pending"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.append(map[string]any{"kind": "result", "operation": "update", "action": shop.DelistAction, "role": "manager",
+		"system": "company shop (testnet)", "via": "director-office", "outcome": "success",
+		"refers_to": map[string]any{"seq": in["seq"], "relation": "completes"}, "output": map[string]any{"result": r.Output}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := delist(p.ID); err == nil {
+		t.Fatal("delisted twice")
+	}
+	if _, _, err := s.PlaceOrder(p.ID, "after delisting"); err == nil {
+		t.Fatal("ordered a delisted product")
+	}
+	if v := s.Products()[0].(map[string]any); v["listed"] != false || v["available"] != int64(0) {
+		t.Fatalf("delisted view %v", v)
 	}
 	if problems := entry.VerifyChain(o.Store.All(), true); len(problems) > 0 {
 		t.Fatalf("chain: %v", problems)

@@ -10,6 +10,8 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
   - tool `create_certificate_product` with `authorization_seq` (the Director's result) and the title, price and supply
   - refused in code unless that seq is a successful Director result deciding `authorize`, on a certificate proposal, with matching terms, not used before
   - the product id is `cert-` plus the start of the call's intent hash; the log is the catalog
+  - `read_authorization` shows the manager the authorized terms, the Director's conditions, and the fixed notice the shop prints
+  - `delist_certificate_product` takes a product off sale; open orders are still honored
 - Buyer orders
   - `POST /shop/orders` `{"product_id", "inscription"}`; public, no account
   - the office derives a receiving address for the order inside the TEE (`HMAC(root, order id)`, root from dstack domain `coeternal/company/shop-pay/v1`)

@@ -167,9 +167,15 @@ func (s *Shop) Products() []any {
 			continue
 		}
 		seq, _ := entry.Int(e["seq"])
+		delisted := shop.Delisted(all)
 		for _, p := range shop.Products(all) {
 			if int(p.ProductSeq) == seq {
-				out = append(out, s.productView(p, orders))
+				v := s.productView(p, orders)
+				v["listed"] = !delisted[p.ID]
+				if delisted[p.ID] {
+					v["available"] = int64(0)
+				}
+				out = append(out, v)
 			}
 		}
 	}
@@ -223,6 +229,9 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 	}
 	if open >= s.MaxOpen {
 		return nil, "", &UserError{"too many orders are waiting for payment; try again later"}
+	}
+	if shop.Delisted(all)[productID] {
+		return nil, "", &UserError{"this product is no longer for sale"}
 	}
 	if v := s.productView(p, orders); v["available"].(int64) <= 0 {
 		return nil, "", &UserError{"sold out"}
