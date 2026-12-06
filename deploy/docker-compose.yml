@@ -15,6 +15,11 @@ services:
       MANAGER_API_KEY: ${MANAGER_API_KEY}
       TRIGGER_TOKEN: ${TRIGGER_TOKEN}
       TRIGGER_TOKENS_SHA256: '{"rachel":"5af6a362c4ab67a83f8d2dcf3025101040457c50a179a86b08ec9f6421e8082e","claude":"8b7e7781e39357df1bb29e3f4cc1963fb509a017ae1dafa6f7cf55b324223d45"}'
+      # Read-only keys for vendor records (POST /collect); each source is off while its key is empty
+      PHALA_READ_API_KEY: ${PHALA_READ_API_KEY}
+      GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN}
+      CLOUDFLARE_AUDIT_TOKEN: ${CLOUDFLARE_AUDIT_TOKEN}
+      CLOUDFLARE_ACCOUNT_ID: 30282fa5a197e3c174c2ac916311daa8
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
       # toolset: bank
       INCREASE_API_KEY: ${INCREASE_API_KEY}

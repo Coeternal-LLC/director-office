@@ -51,6 +51,10 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Sources, on keys the office already holds:
   - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
   - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
+  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file)
+  - `github` (`GITHUB_READ_TOKEN`, fine-grained and read-only: Administration, Secrets, Actions, Metadata on the org's repos): deploy keys, branch protection, Actions secret names (never values), and Actions runs with each run's log archive kept before GitHub expires it; the org audit log where the plan serves it
+  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file
+  - each is off while its key is empty, and `/identity` lists the sources that are on
 - A failed run is recorded too, and the next one resumes from the last good cursor
 
 ## Anchors

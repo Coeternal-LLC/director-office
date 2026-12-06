@@ -106,11 +106,11 @@ func (o *OpenRouter) Collect(cursor any) (*Record, error) {
 	sort.SliceStable(got, func(a, b int) bool {
 		return entry.Str(got[a].(map[string]any)["id"]) < entry.Str(got[b].(map[string]any)["id"])
 	})
-	rec.Summary["generations"] = map[string]any{"count": float64(len(got)), "total_cost": cost,
-		"providers": providers, "calls": got, "pending": still}
 	if still == nil {
 		still = []any{}
 	}
+	rec.Summary["generations"] = map[string]any{"count": float64(len(got)), "total_cost": cost,
+		"providers": providers, "calls": got, "pending": still}
 	rec.Cursor = map[string]any{"through_seq": float64(through), "pending": still}
 	return rec, nil
 }
