@@ -1,6 +1,6 @@
 # coeternal-cron
 
-Cloudflare Worker that starts the company-log mirror every 10 minutes.
+Cloudflare Worker that starts company-log's mirror, chain watcher and health check every 10 minutes.
 GitHub's own `schedule` triggers fire only a few times a day for these repos.
 
 - Deployed as `coeternal-cron` with cron `*/10 * * * *`; `worker.js` here is the deployed source
