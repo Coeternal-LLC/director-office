@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/config"
@@ -227,6 +228,11 @@ func (s *server) anchorLoop() {
 	}
 	time.Sleep(time.Minute)
 	for {
+		if _, why, err := s.office.RecordHeads(); err != nil {
+			log.Printf("repo heads: %v", err)
+		} else if why != "" && why != "heads unchanged" && !strings.HasPrefix(why, "heads recorded less") {
+			log.Printf("repo heads skipped: %s", why)
+		}
 		if _, _, why, err := s.office.Anchor(false); err != nil {
 			log.Printf("anchor: %v", err)
 		} else if why != "" {
