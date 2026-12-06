@@ -58,3 +58,19 @@ func TestScanRepoAllowsAttestedAccountsAndSkipsPrivate(t *testing.T) {
 		t.Fatal(f)
 	}
 }
+
+func TestShopAddressesArePublicByDecision(t *testing.T) {
+	allow := Allow{Addresses: map[string]bool{}, Emails: map[string]bool{}}
+	shop := map[string]any{"schema": "coeternal.company.entry/v1", "action": "shop order",
+		"output": map[string]any{"certificate": map[string]any{"holder": "0x5c773c5Ec1466a2223FC11ec2C277F731839d4de",
+			"note": "ship to ada@example.com"}}}
+	f := Scan("e", shop, allow)
+	if len(f) != 1 || f[0].What != "email address" {
+		t.Fatalf("buyer wallets are public in shop entries, everything else is still checked: %v", f)
+	}
+	other := map[string]any{"schema": "coeternal.company.entry/v1", "action": "manager tool: transfer",
+		"output": map[string]any{"to": "0x5c773c5Ec1466a2223FC11ec2C277F731839d4de"}}
+	if f := Scan("e", other, allow); len(f) != 1 {
+		t.Fatalf("outside the shop's entries, unknown addresses are still flagged: %v", f)
+	}
+}

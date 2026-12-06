@@ -85,6 +85,17 @@ func (a Allow) AllowAttested(es []entry.Entry) {
 	}
 }
 
+// ShopActionPrefix starts the action of the shop's own entries ("shop order", "shop sweep").
+//
+// Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a
+// public chain, so the payment already ties that address to the company's receiving address for
+// anyone who looks, and the record repeating it reveals nothing new. Every address in a company
+// entry whose action starts with "shop " is therefore allowed: the buyer's wallet, and the
+// company's own receiving and treasury addresses. Inscriptions and any other text a buyer
+// writes stay withheld (private files), and none of the other checks are relaxed for these
+// entries.
+const ShopActionPrefix = "shop "
+
 // Finding is one leak.
 type Finding struct {
 	Where, What, Text string
@@ -92,8 +103,12 @@ type Finding struct {
 
 func (f Finding) String() string { return fmt.Sprintf("%s: %s (%s)", f.Where, f.What, f.Text) }
 
-// Scan checks every string in v (keys too), labelling findings with where.
+// Scan checks every string in v (keys too), labelling findings with where. Addresses in the
+// shop's own entries are allowed (see ShopActionPrefix).
 func Scan(where string, v any, allow Allow) []Finding {
+	if m, ok := v.(map[string]any); ok && m["schema"] == entry.Schema && strings.HasPrefix(entry.Str(m["action"]), ShopActionPrefix) {
+		allow = allowAll(allow)
+	}
 	var out []Finding
 	var walk func(path string, x any)
 	check := func(path, s string) {
@@ -106,7 +121,7 @@ func Scan(where string, v any, allow Allow) []Finding {
 			}
 		}
 		for _, m := range address.FindAllStringSubmatch(s, -1) {
-			if !allow.Addresses[strings.ToLower(m[1])] {
+			if allow.Addresses != nil && !allow.Addresses[strings.ToLower(m[1])] {
 				out = append(out, Finding{where + path, "address that is not the company's", clip(m[1])})
 			}
 		}
@@ -205,3 +220,6 @@ func ScanRepo(repo string) ([]Finding, error) {
 	}
 	return out, nil
 }
+
+// allowAll is allow with every address permitted (Addresses nil means all).
+func allowAll(a Allow) Allow { return Allow{Addresses: nil, Emails: a.Emails} }
