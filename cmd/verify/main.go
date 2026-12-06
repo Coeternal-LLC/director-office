@@ -1,9 +1,10 @@
-// Command verify checks a company log.
+// Command verify checks a company log, or the company record.
 //
-//	verify [-signatures] <entries.jsonl | log repo dir | office URL>
+//	verify [-signatures] <entries.jsonl | log repo dir | record repo dir | office URL>
 //
-// Accepts the office's entries.jsonl, a clone of the public log repo (entries/**/*.json), or a
-// running office's base URL. -signatures also checks every entry against the signing keys the
+// Accepts the office's entries.jsonl, a clone of the public log repo (entries/**/*.json), a
+// running office's base URL, or a record repo (record.json at its root; docs/record.md): company
+// and operator entries, each writer with its own chain. -signatures also checks every entry against the signing keys the
 // log's own attestations name, for every algorithm. Prints each entry's status, then problems
 // or "ok" with what the check does and does not establish. Exit status 1 means problems were found.
 package main
@@ -19,6 +20,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/feed"
 	"github.com/Coeternal-LLC/director-office/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/internal/observe"
+	"github.com/Coeternal-LLC/director-office/internal/record"
 )
 
 func main() {
@@ -30,7 +32,7 @@ func main() {
 		"with -observations: the repository, workflow and ref the tokens must name")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: verify [-signatures] [-q] <entries.jsonl | log repo dir | office URL>")
+		fmt.Fprintln(os.Stderr, "usage: verify [-signatures] [-q] <entries.jsonl | log repo dir | record repo dir | office URL>")
 		os.Exit(2)
 	}
 	src := flag.Arg(0)
@@ -48,6 +50,9 @@ func main() {
 		}
 		fmt.Println("ok: no email addresses, card digits, mailbox references, Claude or Drive links, or addresses that are not the company's")
 		os.Exit(0)
+	}
+	if record.IsRecord(src) {
+		os.Exit(verifyRecord(src, *sigs, *quiet))
 	}
 	if *obs {
 		f := strings.Fields(*obsRule)
@@ -98,6 +103,49 @@ func scope(sigs bool) string {
 		s += "- signatures. Run with -signatures to check them.\n"
 	}
 	return s
+}
+
+// verifyRecord checks a record repo: every writer's chain, company signatures against the
+// company's attestations, operator signatures against the operator registry.
+func verifyRecord(dir string, sigs, quiet bool) int {
+	es, err := record.Load(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if !quiet {
+		for _, e := range es {
+			seq, _ := entry.Int(e["seq"])
+			signed := "unsigned"
+			if len(record.Sigs(e)) > 0 {
+				signed = "signed"
+			}
+			fmt.Printf("%-25s %-17s %5d %-15s %-8s %s\n", entry.Str(e["time"]), record.Writer(e), seq, record.Type(e),
+				signed, entry.Str(e["action"]))
+		}
+	}
+	problems := record.Verify(es, sigs)
+	if len(problems) > 0 {
+		fmt.Println(strings.Join(problems, "\n"))
+		return 1
+	}
+	chains := record.Chains(es)
+	fmt.Printf("ok: %d entries from %d writers\n", len(es), len(chains))
+	s := "Established: each writer's chain is complete and in order, and every reference points at an entry that exists"
+	if sigs {
+		s += ";\ncompany entries are signed, with both algorithms, by keys the company's own attestation entries name;\n" +
+			"operator entries are signed by keys the operator registry names for that operator when they were recorded;\n" +
+			"every unsigned entry is imported and covered by a later signed operator attestation"
+	}
+	s += ".\nNot established here:\n" +
+		"- that the attested company keys belong to Coeternal's office (the hardware quotes are not verified here)\n" +
+		"- that operator keys belong to the people named; the registry's first entry is trusted as written\n" +
+		"- that what an imported or reported entry says happened, happened\n"
+	if !sigs {
+		s += "- signatures. Run with -signatures to check them.\n"
+	}
+	fmt.Print(s)
+	return 0
 }
 
 // verifyObservations checks the mirror's signed observations: every GitHub token, against the

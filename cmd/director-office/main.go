@@ -5,6 +5,7 @@
 //	POST /anchor         bearer token of a named caller; anchor log heads now if they changed
 //	POST /manager/task   bearer token of a named caller; {"task": "...", "context": {...}} for the manager
 //	POST /review         bearer token of a named caller; the Director retains or replaces the manager
+//	POST /collect        bearer token of a named caller; record what the vendors' APIs show now
 //	GET  /health         liveness and entry count
 //	GET  /identity       TEE app identity and the company log signing keys
 //	GET  /entries        the log as JSONL; ?from=<seq>&limit=<n>
@@ -26,9 +27,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/internal/collect"
 	"github.com/Coeternal-LLC/director-office/internal/config"
 	"github.com/Coeternal-LLC/director-office/internal/dstack"
+	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
+	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/office"
@@ -52,6 +56,7 @@ type server struct {
 	anchorErr  string
 	managerErr string
 	privateErr string // why entries' private files are not being written
+	sources    []collect.Source
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 }
@@ -148,6 +153,7 @@ func newServer(cfg config.Config) (*server, error) {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
 	}
 	s.setUpManager(cfg, os.Getenv)
+	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg, guard); err != nil {
@@ -261,4 +267,54 @@ func main() {
 	log.Printf("director-office %s listening on %s; %d entries; signed=%v", cfg.ServiceVersion, cfg.Listen,
 		s.office.Store.Len(), len(s.keys) > 0)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// collectSources are the vendor records the office can collect with keys it already holds: the
+// bank's, and the manager's OpenRouter key. A source without its key is left out.
+func collectSources(cfg config.Config, getenv func(string) string, o *office.Office, appID any) []collect.Source {
+	var out []collect.Source
+	if key := getenv("INCREASE_API_KEY"); key != "" {
+		base := getenv("INCREASE_BASE_URL")
+		if base == "" {
+			base = increase.Sandbox
+		}
+		out = append(out, &collect.Increase{Base: base, Key: key})
+	}
+	if cfg.ManagerAPIKey != "" && strings.Contains(cfg.ManagerBaseURL, "openrouter.ai") {
+		out = append(out, &collect.OpenRouter{Base: cfg.ManagerBaseURL, Key: cfg.ManagerAPIKey, Calls: o.OpenRouterCalls})
+	}
+	list := func(name, def string) []string {
+		v := getenv(name)
+		if v == "" {
+			v = def
+		}
+		var xs []string
+		for _, x := range strings.Split(v, ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				xs = append(xs, x)
+			}
+		}
+		return xs
+	}
+	if key := getenv("PHALA_READ_API_KEY"); key != "" {
+		def := ""
+		if id := entry.Str(appID); id != "" {
+			def = "app_" + id
+		}
+		base := getenv("PHALA_API_BASE")
+		if base == "" {
+			base = "https://cloud-api.phala.com/api/v1"
+		}
+		if cvms := list("PHALA_CVMS", def); len(cvms) > 0 {
+			out = append(out, &collect.Phala{Base: base, Key: key, Header: getenv("PHALA_API_HEADER"), CVMs: cvms})
+		}
+	}
+	if tok := getenv("GITHUB_READ_TOKEN"); tok != "" {
+		out = append(out, &collect.GitHub{Base: cfg.GitHubAPI, Token: tok, Org: "Coeternal-LLC", MaxLogs: 20,
+			Repos: list("GITHUB_REPOS", "Coeternal-LLC/director-office,Coeternal-LLC/company-log,Coeternal-LLC/operator-log,Coeternal-LLC/ledger")})
+	}
+	if tok, acct := getenv("CLOUDFLARE_AUDIT_TOKEN"), getenv("CLOUDFLARE_ACCOUNT_ID"); tok != "" && acct != "" {
+		out = append(out, &collect.Cloudflare{Base: "https://api.cloudflare.com/client/v4", Token: tok, Account: acct})
+	}
+	return out
 }

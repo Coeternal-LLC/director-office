@@ -43,6 +43,19 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Inside a TEE the office refuses to write anything if it cannot set up both signing keys; `/health` then says why
 - Log heads are anchored on Base by the office itself (below), so history stays provable even if every signature algorithm breaks
 
+## Vendor records
+- `POST /collect` (a named caller; `?source=` for one) has the office fetch its vendors' records itself, over TLS, from inside the TEE; `.github/workflows/collect.yml` triggers it, and the outside scheduler can run that on a clock
+- Each source's run is one `attestation` (`operation` `read`, `action` `vendor record: <source>`): for every fetch the endpoint, time, status, the server's TLS certificate chain and the response's sha256 and size; a summary that names no one; the cursor the next run resumes from; and `gaps`, what that API cannot show. The response bodies go into the entry's private file
+- This binds each response to the vendor's certificate as far as a client can: attested code made the request over TLS to that server. TLS does not sign responses, so it is not the vendor's signature
+- Sources, on keys the office already holds:
+  - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
+  - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
+  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file). Off in production: Phala has no read-only API keys, and a full key would let the office change or redeploy its own CVM, so the office does not hold one. Its lifecycle is still seen from outside: compose hash approvals and KMS events on Base (the ledger) and the mirror's availability observations
+  - `github` (`GITHUB_READ_TOKEN`, fine-grained and read-only: Administration, Secrets, Actions, Metadata on the org's repos): deploy keys, branch protection, Actions secret names (never values), and Actions runs with each run's log archive kept before GitHub expires it; the org audit log where the plan serves it
+  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file. Off until the company has its own Cloudflare account, so the log never takes in a person's unrelated activity; the account id in `deploy/docker-compose.yml` changes with it
+  - each is off while its key is empty, and `/identity` lists the sources that are on
+- A failed run is recorded too, and the next one resumes from the last good cursor
+
 ## Anchors
 - The office derives an Ethereum account inside the TEE (dstack key domain `coeternal/company/anchor/v1`, secp256k1). No person ever holds its key; its address is in the attestation's `accounts`, bound into the quote
 - When anything changed, at most every 6 hours, it sends a zero-value transaction from that account to itself whose data is `coeternal-anchor/v1:` followed by the 32-byte sha256 of an anchor record
@@ -85,7 +98,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 ```
 go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <entries.jsonl | company-log clone | office URL>
 ```
-Needs only Go. `tools/crosscheck.py` checks the same things with independent code (Python `rfc8785`, PQClean's SLH-DSA, OpenSSH); CI runs it on every change.
+Also checks a record repo (company and operator entries together, [docs/record.md](docs/record.md)) when given its directory. Needs only Go. `tools/crosscheck.py` checks the same things with independent code (Python `rfc8785`, PQClean's SLH-DSA, OpenSSH); CI runs it on every change.
 - What a pass means: the log is complete, in order, and signed by the keys its own attestations name
 - What it does not yet mean: that those keys are Coeternal's office. Neither checker verifies the hardware quote itself or matches it to the code approved on chain; until one does, compare the attested keys with a source you trust. The verifier prints this with every pass
 
@@ -98,6 +111,7 @@ Needs only Go. `tools/crosscheck.py` checks the same things with independent cod
 - `internal/eth`: Base and Ethereum calls for anchoring
 - `internal/feed`, `internal/mirror`: reading a running office's log and copying it into the public repo
 - `internal/entry`: company log format, chain and signature checks
+- `internal/record`: the company record, company and operator entries in one repo ([docs/record.md](docs/record.md))
 - `internal/jcs`: RFC 8785 canonical JSON
 - `internal/signing`: entry signatures (Ed25519 SSH signatures and SLH-DSA)
 - `internal/dstack`: the three dstack guest agent calls the office uses

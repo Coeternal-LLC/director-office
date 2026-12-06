@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	Namespace = "coeternal-company"
-	Ed25519   = "ssh-ed25519"
-	SLHDSA    = "slh-dsa-sha2-128s"
+	Namespace         = "coeternal-company"
+	OperatorNamespace = "coeternal-operator" // operator entries in the company record
+	Ed25519           = "ssh-ed25519"
+	SLHDSA            = "slh-dsa-sha2-128s"
 )
 
 // Algs lists the algorithms a verifier requires on every entry.
@@ -64,14 +65,17 @@ func (s *Signer) PublicKeys() []Key {
 	}
 }
 
-func (s *Signer) Sign(message string) ([]Signature, error) {
+func (s *Signer) Sign(message string) ([]Signature, error) { return s.SignNS(Namespace, message) }
+
+// SignNS signs message in namespace with every algorithm.
+func (s *Signer) SignNS(namespace, message string) ([]Signature, error) {
 	keys := s.PublicKeys()
-	slhSig, err := slhdsa.SignRandomized(&s.slh, rand.Reader, slhdsa.NewMessage([]byte(message)), []byte(Namespace))
+	slhSig, err := slhdsa.SignRandomized(&s.slh, rand.Reader, slhdsa.NewMessage([]byte(message)), []byte(namespace))
 	if err != nil {
 		return nil, err
 	}
 	return []Signature{
-		{Ed25519, keys[0].PublicKey, SSHSign(s.ed, Namespace, []byte(message))},
+		{Ed25519, keys[0].PublicKey, SSHSign(s.ed, namespace, []byte(message))},
 		{SLHDSA, keys[1].PublicKey, base64.StdEncoding.EncodeToString(slhSig)},
 	}, nil
 }
@@ -109,8 +113,12 @@ func LoadOrCreateSLHKey(path string) (slhdsa.PrivateKey, error) {
 	return sk, os.Rename(tmp, path)
 }
 
-// Verify checks one signature over message. It does not check whether the key is trusted.
-func Verify(sig Signature, message string) error {
+// Verify checks one signature over message in the company namespace. It does not check whether
+// the key is trusted.
+func Verify(sig Signature, message string) error { return VerifyNS(sig, Namespace, message) }
+
+// VerifyNS checks one signature over message in namespace (SSH namespace, SLH-DSA context).
+func VerifyNS(sig Signature, namespace, message string) error {
 	if sig.Alg == "" || sig.PublicKey == "" || sig.Sig == "" {
 		return errors.New("incomplete signature")
 	}
@@ -120,7 +128,7 @@ func Verify(sig Signature, message string) error {
 		if err != nil {
 			return err
 		}
-		return SSHVerify(pub, Namespace, []byte(message), sig.Sig)
+		return SSHVerify(pub, namespace, []byte(message), sig.Sig)
 	case SLHDSA:
 		raw, err := base64.StdEncoding.DecodeString(sig.PublicKey)
 		if err != nil {
@@ -134,7 +142,7 @@ func Verify(sig Signature, message string) error {
 		if err != nil {
 			return err
 		}
-		if !slhdsa.Verify(&pub, slhdsa.NewMessage([]byte(message)), s, []byte(Namespace)) {
+		if !slhdsa.Verify(&pub, slhdsa.NewMessage([]byte(message)), s, []byte(namespace)) {
 			return errors.New("slh-dsa: signature invalid")
 		}
 		return nil
