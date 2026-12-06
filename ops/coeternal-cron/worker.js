@@ -2,7 +2,7 @@
 // schedules for these repos fire only a few times a day.
 //
 // It acts as the GitHub App "coeternal-cron" (owned by the Coeternal-LLC org, installed only on
-// company-log only, permission Actions: read and write). Each run it signs a short JWT with the
+// company-log, permission Actions: read and write). Each run it signs a short JWT with the
 // app's private key, swaps it for a one-hour installation token, and uses that to start the
 // workflows. The token can only start workflows; it cannot push code or read secrets. Every run
 // it starts shows up in that repo's Actions history.
