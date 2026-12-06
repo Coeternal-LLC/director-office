@@ -13,16 +13,21 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/feed"
+	"github.com/Coeternal-LLC/director-office/internal/observe"
 	"github.com/Coeternal-LLC/director-office/internal/record"
 )
 
 func main() {
 	sigs := flag.Bool("signatures", false, "require valid signatures by attested keys")
 	quiet := flag.Bool("q", false, "print only problems or ok")
+	obs := flag.Bool("observations", false, "check the repo's observations (observations/mirror) against GitHub's saved keys instead")
+	obsRule := flag.String("observer", "Coeternal-LLC/company-log .github/workflows/mirror.yml refs/heads/main",
+		"with -observations: the repository, workflow and ref the tokens must name")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: verify [-signatures] [-q] <entries.jsonl | log repo dir | record repo dir | office URL>")
@@ -31,6 +36,14 @@ func main() {
 	src := flag.Arg(0)
 	if record.IsRecord(src) {
 		os.Exit(verifyRecord(src, *sigs, *quiet))
+	}
+	if *obs {
+		f := strings.Fields(*obsRule)
+		if len(f) != 3 {
+			fmt.Fprintln(os.Stderr, "-observer wants: repository workflow ref")
+			os.Exit(2)
+		}
+		os.Exit(verifyObservations(src, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
 	}
 	var log []entry.Entry
 	var err error
@@ -115,5 +128,31 @@ func verifyRecord(dir string, sigs, quiet bool) int {
 		s += "- signatures. Run with -signatures to check them.\n"
 	}
 	fmt.Print(s)
+	return 0
+}
+
+// verifyObservations checks the mirror's signed observations: every GitHub token, against the
+// keys saved in observations/github-jwks, and the chain of lines.
+func verifyObservations(repo string, rule observe.Rule) int {
+	keys := observe.JWKS{}
+	files, _ := filepath.Glob(filepath.Join(repo, "observations", "github-jwks", "*.json"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if k, err := observe.ParseJWKS(b); err == nil {
+			for id, key := range k {
+				keys[id] = key
+			}
+		}
+	}
+	n, problems := observe.Check(repo, "mirror", keys, rule)
+	if len(problems) > 0 {
+		fmt.Println(strings.Join(problems, "\n"))
+		return 1
+	}
+	fmt.Printf("ok: %d mirror observations, each signed by GitHub for %s %s, in an unbroken chain\n", n, rule.Repository, rule.Workflow)
+	fmt.Print("Not established here: that the office's reachability was as reported at other times, or that GitHub ran the job when it says\n")
 	return 0
 }
