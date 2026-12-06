@@ -74,8 +74,10 @@ func (o *Office) appendEntry(fields map[string]any) (entry.Entry, error) {
 	return pe, o.Store.Append(pe)
 }
 
-// AttestStartup logs the service's identity and signing keys, unless the last attestation
-// already says the same. Returns nil, nil when nothing changed.
+// AttestStartup logs a fresh attestation on every boot, with a new quote. When the keys, app
+// identity and service are the same as the last attestation's, the entry's action is "boot" and
+// its evidence names that entry in `unchanged_since_seq`; otherwise it is "service identity".
+// Restarts so show in the log, each with its own hardware quote.
 func (o *Office) AttestStartup(evidence map[string]any) (entry.Entry, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -84,6 +86,7 @@ func (o *Office) AttestStartup(evidence map[string]any) (entry.Entry, error) {
 		b, _ := jcs.Marshal(map[string]any{"signing_keys": m["signing_keys"], "accounts": m["accounts"], "app": m["app"]})
 		return b
 	}
+	action := "service identity"
 	all := o.Store.All()
 	for i := len(all) - 1; i >= 0; i-- {
 		if all[i]["kind"] != "attestation" {
@@ -92,11 +95,17 @@ func (o *Office) AttestStartup(evidence map[string]any) (entry.Entry, error) {
 		svcOld, _ := jcs.Marshal(all[i]["service"])
 		svcNew, _ := jcs.Marshal(o.Service)
 		if bytes.Equal(same(all[i]["evidence"]), same(evidence)) && bytes.Equal(svcOld, svcNew) {
-			return nil, nil
+			action = "boot"
+			ev := map[string]any{}
+			for k, v := range evidence {
+				ev[k] = v
+			}
+			ev["unchanged_since_seq"] = all[i]["seq"]
+			evidence = ev
 		}
 		break
 	}
-	return o.appendEntry(map[string]any{"kind": "attestation", "operation": "attest", "action": "service identity",
+	return o.appendEntry(map[string]any{"kind": "attestation", "operation": "attest", "action": action,
 		"role": "service", "system": "company log", "via": "dstack", "outcome": "success", "evidence": evidence})
 }
 
