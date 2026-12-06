@@ -13,6 +13,8 @@ const APP_ID = "6088555";
 const ORG = "Coeternal-LLC";
 const TARGETS = [
   { repo: "Coeternal-LLC/company-log", workflow: "mirror.yml" },
+  { repo: "Coeternal-LLC/company-log", workflow: "chain.yml" },
+  { repo: "Coeternal-LLC/company-log", workflow: "health.yml" },
 ];
 const GH_HEADERS = {
   Accept: "application/vnd.github+json",
@@ -81,6 +83,6 @@ export default {
     if (results.some((x) => x.status !== 204)) throw new Error("dispatch failed: " + JSON.stringify(results));
   },
   async fetch() {
-    return new Response("coeternal-cron: starts the company-log mirror every 10 minutes\n");
+    return new Response("coeternal-cron: starts the company-log mirror, chain watcher and health check every 10 minutes\n");
   },
 };
