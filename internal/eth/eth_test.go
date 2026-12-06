@@ -112,3 +112,36 @@ func TestTransferTopic(t *testing.T) {
 		t.Fatal(TransferTopic)
 	}
 }
+
+func TestTransferAuthorization(t *testing.T) {
+	usdc, _ := ParseAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e")
+	// DOMAIN_SEPARATOR() of Circle's USDC on Base Sepolia, read from the chain on 2026-12-05.
+	ds := DomainSeparator("USDC", "2", 84532, usdc)
+	if Hex(ds) != "0x71f17a3b2ff373b803d70a5a07c046c1a2bc8e89c09ef722fcb047abe94c9818" {
+		t.Fatalf("domain separator %s", Hex(ds))
+	}
+	key := make([]byte, 32)
+	key[31] = 7
+	a, _ := NewAccount(key)
+	to, _ := ParseAddress("0x00000000000000000000000000000000000b0b01")
+	ta := &TransferAuthorization{From: a.Address, To: to, Value: big.NewInt(1000000), ValidAfter: big.NewInt(0),
+		ValidBefore: big.NewInt(1900000000)}
+	ta.Nonce[0] = 1
+	if err := a.SignTransferAuthorization(ta, ds); err != nil {
+		t.Fatal(err)
+	}
+	if who, err := ta.Signer(ds); err != nil || who != a.Address {
+		t.Fatalf("signer %x %v", who, err)
+	}
+	if ta.V != 27 && ta.V != 28 {
+		t.Fatalf("v %d", ta.V)
+	}
+	cd := ta.Calldata()
+	if Hex(cd[:4]) != "0xe3ee160e" || len(cd) != 4+9*32 {
+		t.Fatalf("calldata %s (%d bytes)", Hex(cd[:4]), len(cd))
+	}
+	other, _ := NewAccount(append(make([]byte, 31), 8))
+	if err := other.SignTransferAuthorization(ta, ds); err == nil {
+		t.Fatal("signed for someone else's funds")
+	}
+}

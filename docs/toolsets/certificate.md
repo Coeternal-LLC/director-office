@@ -25,6 +25,16 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
   - the order's result entry, signed like every entry: `output.certificate` (`coeternal.certificate/v1`) with serial, product, authorization seq, holder (first payer), each transfer, and the inscription commitment
   - unpaid orders expire into a failed result a minute after `expires_at`
 
+## Sweeping into the treasury
+- the treasury is an account the office derives in the TEE (dstack domain `coeternal/company/treasury/v1`), named in the startup attestation and `/identity`
+- after a certificate is issued, the office moves the order's USDC to the treasury with EIP-3009 `transferWithAuthorization`
+  - the order address signs the authorization; the treasury submits it and pays the gas, so order addresses never need ETH
+  - one nonce per order (`keccak256("coeternal/shop/sweep/v1/" + order id)`), so a retry can never pay twice
+  - the destination is always the treasury; logged as intent and result (`shop sweep`), naming the transaction
+- off unless the token's on-chain `DOMAIN_SEPARATOR()` matches the one computed from `SHOP_TOKEN_NAME` and `SHOP_TOKEN_VERSION` (USDC, 2)
+- the treasury needs a little ETH for gas; `/identity` shows `shop.treasury.note` when it is short
+- at most three failed attempts per order before the office stops trying on its own
+
 ## Private record
 - `internal/shop/private.go`: one AES-256-GCM file per order under `/data/private/orders`, key from dstack domain `coeternal/company/private-record/v1`
 - commitments are HMACs under a second key from the same seed, so short texts cannot be guessed against the public log
@@ -36,7 +46,8 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
 - every listing and certificate carries a fixed notice: sample, testnet only, no monetary value, no rights
 
 ## Not built yet
-- spending from order addresses (sweeping to a treasury)
+- spending from the treasury; a Safe in front of it with rotatable owners
+- sweeping late payments to expired orders
 - refunds, overpayment and late payment handling (late funds stay at the order address)
 - a storefront page; the API is the checkout
 - mirroring: staging's log is not mirrored; production runs the shop only once it is merged and SHOP is set there

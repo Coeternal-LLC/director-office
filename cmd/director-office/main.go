@@ -164,6 +164,8 @@ func newServer(cfg config.Config) (*server, error) {
 		s.shop, s.shopOff = newShop(s.office, dc, cfg.DataDir, os.Getenv)
 		if s.shop == nil {
 			log.Print("shop off: " + s.shopOff)
+		} else if s.shop.Treasury != nil {
+			accounts = append(accounts, s.shop.TreasuryEvidence())
 		}
 	}
 	if s.startupErr == "" {

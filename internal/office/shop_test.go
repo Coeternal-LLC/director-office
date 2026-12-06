@@ -1,6 +1,7 @@
 package office
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -27,7 +28,29 @@ type tokenChain struct {
 	head      uint64
 	transfers []transfer
 	calls     int
+	// For sweeps: ETH balances, used EIP-3009 nonces, mined transactions, the token's domain.
+	eth       map[[20]byte]int64
+	usedNonce map[string]bool
+	mined     map[string]string // tx hash -> status
+	domain    []byte
+	token     [20]byte
+	txNonce   map[[20]byte]uint64
 }
+
+func (c *tokenChain) tokenBalance(a [20]byte) int64 {
+	var n int64
+	for _, t := range c.transfers {
+		if t.to == a {
+			n += t.amount
+		}
+		if t.from == a {
+			n -= t.amount
+		}
+	}
+	return n
+}
+
+func sel(sig string) string { return eth.Hex(eth.Keccak256([]byte(sig))[:4]) }
 
 type transfer struct {
 	from, to [20]byte
@@ -80,11 +103,90 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"logIndex": fmt.Sprintf("0x%x", i), "removed": false})
 		}
 		reply(out)
+	case "eth_call":
+		call := req.Params[0].(map[string]any)
+		data, _ := hex.DecodeString(strings.TrimPrefix(call["data"].(string), "0x"))
+		word := func(i int) []byte { return data[4+32*i : 4+32*(i+1)] }
+		switch eth.Hex(data[:4]) {
+		case sel("balanceOf(address)"):
+			var a [20]byte
+			copy(a[:], word(0)[12:])
+			reply(eth.Hex(new(big.Int).SetInt64(c.tokenBalance(a)).FillBytes(make([]byte, 32))))
+		case sel("authorizationState(address,bytes32)"):
+			used := c.usedNonce[eth.Hex(word(0))+eth.Hex(word(1))]
+			out := make([]byte, 32)
+			if used {
+				out[31] = 1
+			}
+			reply(eth.Hex(out))
+		case sel("DOMAIN_SEPARATOR()"):
+			reply(eth.Hex(c.domain))
+		}
+	case "eth_getBalance":
+		a, _ := eth.ParseAddress(req.Params[0].(string))
+		reply(eth.Quantity(big.NewInt(c.eth[a])))
+	case "eth_maxPriorityFeePerGas":
+		reply("0x3e8")
+	case "eth_getBlockByNumber":
+		reply(map[string]any{"baseFeePerGas": "0x3e8"})
+	case "eth_estimateGas":
+		reply("0x15f90")
+	case "eth_getTransactionCount":
+		a, _ := eth.ParseAddress(req.Params[0].(string))
+		reply(eth.Quantity(new(big.Int).SetUint64(c.txNonce[a])))
+	case "eth_sendRawTransaction":
+		raw, _ := hex.DecodeString(strings.TrimPrefix(req.Params[0].(string), "0x"))
+		fail := func(msg string) {
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": msg}})
+		}
+		tx, sender, err := eth.DecodeTx(raw)
+		if err != nil || tx.To != c.token {
+			fail("bad transaction")
+			return
+		}
+		ta, err := eth.ParseTransferAuthorization(tx.Data)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		signer, err := ta.Signer(c.domain)
+		key := eth.Hex(word32(ta.From)) + eth.Hex(ta.Nonce[:])
+		switch {
+		case err != nil || signer != ta.From:
+			fail("FiatTokenV2: invalid signature")
+			return
+		case c.usedNonce[key]:
+			fail("FiatTokenV2: authorization is used or canceled")
+			return
+		case c.tokenBalance(ta.From) < ta.Value.Int64():
+			fail("ERC20: transfer amount exceeds balance")
+			return
+		case c.eth[sender] < 1:
+			fail("insufficient funds for gas")
+			return
+		}
+		c.usedNonce[key] = true
+		c.txNonce[sender]++
+		c.head++
+		h := eth.Hex(eth.Keccak256(raw))
+		c.transfers = append(c.transfers, transfer{from: ta.From, to: ta.To, amount: ta.Value.Int64(), block: c.head, tx: h})
+		c.mined[h] = "0x1"
+		reply(h)
+	case "eth_getTransactionReceipt":
+		h := req.Params[0].(string)
+		if st, ok := c.mined[h]; ok {
+			reply(map[string]any{"transactionHash": h, "blockNumber": eth.Quantity(new(big.Int).SetUint64(c.head)),
+				"status": st, "gasUsed": "0x15f90", "effectiveGasPrice": "0x7d0"})
+			return
+		}
+		reply(nil)
 	default:
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID,
 			"error": map[string]any{"code": -32601, "message": "no such method"}})
 	}
 }
+
+func word32(a [20]byte) []byte { return append(make([]byte, 12), a[:]...) }
 
 func (c *tokenChain) pay(to string, amount int64, block uint64) {
 	c.mu.Lock()
@@ -170,7 +272,8 @@ func TestCertificateSlice(t *testing.T) {
 		t.Fatalf("product %+v", p)
 	}
 
-	chain := &tokenChain{head: 1000}
+	chain := &tokenChain{head: 1000, eth: map[[20]byte]int64{}, usedNonce: map[string]bool{}, mined: map[string]string{},
+		txNonce: map[[20]byte]uint64{}}
 	rpc := httptest.NewServer(chain)
 	t.Cleanup(rpc.Close)
 	vault, err := shop.NewVault(filepath.Join(t.TempDir(), "private"), []byte(strings.Repeat("v", 32)))
@@ -179,6 +282,7 @@ func TestCertificateSlice(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC)
 	token, _ := eth.ParseAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e")
+	chain.token, chain.domain = token, eth.DomainSeparator("USDC", "2", 84532, token)
 	s := &Shop{Office: o, RPC: eth.NewRPC(rpc.URL), ChainID: 84532, Token: token, TokenName: "USDC",
 		PayRoot: []byte(strings.Repeat("p", 32)), Vault: vault, Confirmations: 3, TTL: time.Hour, MaxOpen: 5,
 		Now: func() time.Time { return now }}
@@ -249,6 +353,47 @@ func TestCertificateSlice(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), vault.Commit(view["order_id"].(string), "inscription", secret)) {
 		t.Fatal("commitment missing from the log")
+	}
+
+	// Sweeping: off without a treasury; with one but no gas, it waits; funded, it moves the payment
+	// once, and a second pass does nothing.
+	if err := s.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	treasury, _ := eth.NewAccount([]byte(strings.Repeat("t", 32)))
+	s.Treasury, s.DomainSeparator = treasury, chain.domain
+	orderAddr := mustAddr(t, pay["to"].(string))
+	if err := s.Sweep(); err != nil || chain.tokenBalance(orderAddr) != 1000000 {
+		t.Fatalf("swept without gas: %v", err)
+	}
+	if note, _ := s.Describe()["treasury"].(map[string]any)["note"].(string); !strings.Contains(note, "unfunded") {
+		t.Fatalf("treasury note %q", note)
+	}
+	chain.mu.Lock()
+	chain.eth[treasury.Address] = 1e18
+	chain.mu.Unlock()
+	if err := s.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if chain.tokenBalance(orderAddr) != 0 || chain.tokenBalance(treasury.Address) != 1000000 {
+		t.Fatalf("after sweep: order %d, treasury %d", chain.tokenBalance(orderAddr), chain.tokenBalance(treasury.Address))
+	}
+	if err := s.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	var sweepEntries []string
+	for _, e := range o.Store.All() {
+		if e["action"] == SweepAction {
+			sweepEntries = append(sweepEntries, entry.Str(e["kind"])+" "+entry.Str(e["outcome"]))
+			if e["kind"] == "intent" {
+				if e["input"].(map[string]any)["to"] != treasury.Hex() {
+					t.Fatalf("sweep to %v", e["input"])
+				}
+			}
+		}
+	}
+	if strings.Join(sweepEntries, ", ") != "intent pending, result success" {
+		t.Fatalf("sweep entries: %v", sweepEntries)
 	}
 
 	// The unpaid order expires after its time (plus grace), once the scan has caught up.
