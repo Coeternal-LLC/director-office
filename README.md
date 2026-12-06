@@ -50,9 +50,9 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Sources, on keys the office already holds:
   - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
   - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
-  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file)
+  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file). Off in production: Phala has no read-only API keys, and a full key would let the office change or redeploy its own CVM, so the office does not hold one. Its lifecycle is still seen from outside: compose hash approvals and KMS events on Base (the ledger) and the mirror's availability observations
   - `github` (`GITHUB_READ_TOKEN`, fine-grained and read-only: Administration, Secrets, Actions, Metadata on the org's repos): deploy keys, branch protection, Actions secret names (never values), and Actions runs with each run's log archive kept before GitHub expires it; the org audit log where the plan serves it
-  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file
+  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file. Off until the company has its own Cloudflare account, so the log never takes in a person's unrelated activity; the account id in `deploy/docker-compose.yml` changes with it
   - each is off while its key is empty, and `/identity` lists the sources that are on
 - A failed run is recorded too, and the next one resumes from the last good cursor
 
