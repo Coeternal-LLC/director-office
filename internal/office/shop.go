@@ -288,7 +288,7 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 		return nil, "", err
 	}
 	view := map[string]any{"order_id": id, "order_seq": intent["seq"], "status": "awaiting payment",
-		"pay": input["pay"], "expires_at": input["expires_at"], "product": input["product"]}
+		"pay": input["pay"], "expires_at": input["expires_at"], "product": input["product"], "payment_rule": shop.PaymentRule()}
 	return view, token, nil
 }
 
@@ -311,7 +311,7 @@ func (s *Shop) Order(id, token string) (map[string]any, error) {
 	}
 	in, _ := all[o.seq]["input"].(map[string]any)
 	view := map[string]any{"order_id": id, "order_seq": o.seq, "pay": in["pay"], "product": in["product"],
-		"expires_at": in["expires_at"], "status": "awaiting payment"}
+		"expires_at": in["expires_at"], "status": "awaiting payment", "payment_rule": shop.PaymentRule()}
 	if o.resultSeq >= 0 {
 		res := all[o.resultSeq]
 		view["result_seq"] = o.resultSeq
@@ -413,8 +413,9 @@ func (s *Shop) Watch(maxChunks int) error {
 			}
 			continue
 		}
-		// A minute of grace covers payments sent just before expiry and still confirming.
-		if caughtUp && s.now().After(o.expiresAt.Add(time.Minute)) {
+		// The grace and the order of these checks are the buyer-facing payment rule; see
+		// internal/shop/payment_rule.go before changing either.
+		if caughtUp && s.now().After(o.expiresAt.Add(shop.ExpiryGrace)) {
 			if err := s.expire(o); err != nil {
 				return err
 			}
