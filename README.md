@@ -69,6 +69,12 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Off unless `MANAGER_API_KEY` is set and at least one toolset is on; `/identity` lists the model, the toolsets that are on, and why the others are off
 - `.github/workflows/manager.yml` runs a task or a review as `claude`
 
+## Availability
+- The mirror (in the log repo's Actions) records after each run whether it found the office up: `mirror -observe mirror` probes `/health` and appends the result and the run's outcome to `observations/mirror/YYYY-MM-DD.jsonl`
+- Each line carries a GitHub OIDC token whose audience is the sha256 of the observation: GitHub's signature, naming the repository, workflow, commit and run, covers what was seen. No key of the company's or a person's is involved, which is the point: the office cannot report its own downtime
+- Each line also names the hash of the line before it, so lines cannot be dropped from the middle unnoticed; GitHub's token keys are saved in `observations/github-jwks/` when they change, so old tokens stay checkable
+- `verify -observations <log repo>` checks every token and the chain
+
 ## Checking a log
 ```
 go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <entries.jsonl | company-log clone | office URL>
