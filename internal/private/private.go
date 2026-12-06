@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -66,9 +68,14 @@ func CheckOpening(op map[string]any) error {
 type Part struct {
 	Openings    []map[string]any
 	RequestBody any
+	// Responses: vendor response bodies an entry records only by hash (evidence.fetches[i].
+	// response_sha256), each {response_sha256, body} with body as text, or base64 when not UTF-8.
+	Responses []map[string]any
 }
 
-func (p *Part) Empty() bool { return p == nil || (len(p.Openings) == 0 && p.RequestBody == nil) }
+func (p *Part) Empty() bool {
+	return p == nil || (len(p.Openings) == 0 && p.RequestBody == nil && len(p.Responses) == 0)
+}
 
 // ParseRecipients reads age recipients, one per line; blank lines and # comments are skipped.
 // Only post-quantum hybrid recipients (age1pq1...) are accepted.
@@ -113,8 +120,12 @@ func File(writer string, e entry.Entry, p *Part) map[string]any {
 	for i, o := range p.Openings {
 		ops[i] = o
 	}
+	resps := make([]any, len(p.Responses))
+	for i, r := range p.Responses {
+		resps[i] = r
+	}
 	return map[string]any{"schema": Schema, "writer": writer, "seq": e["seq"], "entry_sha256": e["entry_sha256"],
-		"openings": ops, "request_body": p.RequestBody}
+		"openings": ops, "request_body": p.RequestBody, "responses": resps}
 }
 
 // Seal encrypts a private file to recipients, ASCII-armored.
@@ -211,6 +222,29 @@ func Check(file map[string]any, e entry.Entry) []string {
 			p = append(p, fmt.Sprintf("seq %v: withheld value %s has no opening", e["seq"], c[:12]))
 		}
 	}
+	resps, _ := file["responses"].([]any)
+	want := map[string]bool{}
+	if ev, ok := e["evidence"].(map[string]any); ok {
+		fetches, _ := ev["fetches"].([]any)
+		for _, f := range fetches {
+			fm, _ := f.(map[string]any)
+			if h := entry.Str(fm["response_sha256"]); h != "" {
+				want[h] = true
+			}
+		}
+	}
+	for _, r := range resps {
+		rm, _ := r.(map[string]any)
+		b, err := ResponseBytes(rm)
+		sum := sha256.Sum256(b)
+		if err != nil || hex.EncodeToString(sum[:]) != rm["response_sha256"] || !want[entry.Str(rm["response_sha256"])] {
+			p = append(p, fmt.Sprintf("seq %v: a response body does not match a fetch the entry records", e["seq"]))
+		}
+		delete(want, entry.Str(rm["response_sha256"]))
+	}
+	for h := range want {
+		p = append(p, fmt.Sprintf("seq %v: no body for fetched response %s", e["seq"], h[:12]))
+	}
 	if file["request_body"] != nil {
 		mc, _ := e["model_call"].(map[string]any)
 		if h, err := jcs.Hash(file["request_body"]); err != nil || h != mc["request_sha256"] {
@@ -303,4 +337,24 @@ func (g *Guard) Clean(v any) (any, int) {
 	}
 	out := walk(v)
 	return out, n
+}
+
+// ResponseBody is how a vendor response body is kept in a private file.
+func ResponseBody(b []byte) map[string]any {
+	sum := sha256.Sum256(b)
+	out := map[string]any{"response_sha256": hex.EncodeToString(sum[:])}
+	if utf8.Valid(b) {
+		out["body"] = string(b)
+	} else {
+		out["body_base64"] = base64.StdEncoding.EncodeToString(b)
+	}
+	return out
+}
+
+// ResponseBytes is the inverse of ResponseBody.
+func ResponseBytes(m map[string]any) ([]byte, error) {
+	if s, ok := m["body"].(string); ok {
+		return []byte(s), nil
+	}
+	return base64.StdEncoding.DecodeString(entry.Str(m["body_base64"]))
 }

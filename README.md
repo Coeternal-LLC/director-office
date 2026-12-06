@@ -44,6 +44,15 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Inside a TEE the office refuses to write anything if it cannot set up both signing keys; `/health` then says why
 - Log heads are anchored on Base by the office itself (below), so history stays provable even if every signature algorithm breaks
 
+## Vendor records
+- `POST /collect` (a named caller; `?source=` for one) has the office fetch its vendors' records itself, over TLS, from inside the TEE; `.github/workflows/collect.yml` triggers it, and the outside scheduler can run that on a clock
+- Each source's run is one `attestation` (`operation` `read`, `action` `vendor record: <source>`): for every fetch the endpoint, time, status, the server's TLS certificate chain and the response's sha256 and size; a summary that names no one; the cursor the next run resumes from; and `gaps`, what that API cannot show. The response bodies go into the entry's private file
+- This binds each response to the vendor's certificate as far as a client can: attested code made the request over TLS to that server. TLS does not sign responses, so it is not the vendor's signature
+- Sources, on keys the office already holds:
+  - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
+  - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
+- A failed run is recorded too, and the next one resumes from the last good cursor
+
 ## Anchors
 - The office derives an Ethereum account inside the TEE (dstack key domain `coeternal/company/anchor/v1`, secp256k1). No person ever holds its key; its address is in the attestation's `accounts`, bound into the quote
 - When anything changed, at most every 6 hours, it sends a zero-value transaction from that account to itself whose data is `coeternal-anchor/v1:` followed by the 32-byte sha256 of an anchor record
