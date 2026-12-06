@@ -26,6 +26,8 @@ concurrency:
 permissions:
   contents: read
   packages: write
+  id-token: write # the GitHub-signed build attestation below
+  attestations: write
 env:
   IMAGE: ghcr.io/coeternal-llc/director-office
   CVM: director-office-staging
@@ -56,6 +58,7 @@ jobs:
             --build-arg SERVICE_VERSION=staging-${{ github.sha }} --metadata-file meta.json \
             --output "type=image,name=$IMAGE:staging-${{ github.sha }},push=true,oci-mediatypes=true" .
           digest=$(jq -r '."containerimage.digest"' meta.json)
+          echo "STAGING_DIGEST=$digest" >> "$GITHUB_ENV"
           # Same compose as production, pointing at the staging image.
           sed "s#director-office@sha256:[0-9a-f]\{64\}#director-office@$digest#" deploy/docker-compose.yml > staging-compose.yml
           grep -q "$digest" staging-compose.yml
@@ -67,6 +70,13 @@ jobs:
           grep -q 'SHOP: testnet' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
+      # A GitHub-signed (Sigstore) statement that this workflow run, at this commit, built this
+      # image digest; kept on GitHub and pushed to the registry beside the image.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.STAGING_DIGEST }}
+          push-to-registry: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
