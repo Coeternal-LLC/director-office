@@ -51,6 +51,24 @@ var sheetRelations = []struct {
 
 var firstNumber = regexp.MustCompile(`\d+`)
 
+// mailboxRef is a pointer into an operator's own mail client ("Spark 166452"): meaningless to
+// anyone else and private, so it is dropped from the public entry, which is then marked edited.
+var mailboxRef = regexp.MustCompile(`\bSpark\s+\d+`)
+
+func dropMailboxRefs(v string) (string, bool) {
+	if !mailboxRef.MatchString(v) {
+		return v, false
+	}
+	parts := strings.FieldsFunc(mailboxRef.ReplaceAllString(v, ""), func(r rune) bool { return r == ';' || r == ',' })
+	var keep []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			keep = append(keep, p)
+		}
+	}
+	return strings.Join(keep, "; "), true
+}
+
 // SheetRow is one row of the Log tab.
 type SheetRow struct {
 	Seq    int
@@ -208,8 +226,15 @@ func ImportSheet(rows []SheetRow, review map[int]SheetReview, from, through, sta
 		}
 		for _, k := range []string{"time", "recorded_at", "agent", "system", "via", "amount", "outcome", "basis",
 			"reference", "source", "source_id"} {
-			if f[k] != "" {
-				e[k] = f[k]
+			v := f[k]
+			if k == "reference" || k == "source_id" {
+				var dropped bool
+				if v, dropped = dropMailboxRefs(v); dropped {
+					edited = true
+				}
+			}
+			if v != "" {
+				e[k] = v
 			}
 		}
 		e["schema"], e["writer"], e["operator"] = OperatorSchema, w, name

@@ -12,7 +12,7 @@ const sheetCSV = `Seq,Time,Time quality,Recorded at,Kind,Operation,Action,Operat
 69,2026-12-04T05:01:00-05:00,second,2026-12-04T06:00:00-05:00,action,submit,filed a form; paid with card 1234,Rachel,,state,web,10 USD,success,observed,refers to 1,,email,
 70,2026-12-04T05:02:00-05:00,minute,2026-12-04T06:00:00-05:00,event,suspend,the state suspended it,Rachel,,state,email,,other,observed,suspends 69,,email,
 71,2026-12-04T05:03:00-05:00,minute,2026-12-04T06:00:00-05:00,action,send,emailed a fix,Rachel,,state,email,,success,observed,"refers to 70, 69",,email,
-72,2026-12-04T05:04:00-05:00,estimated,2026-12-04T06:00:00-05:00,action,update,fixed it,Rachel,Claude,repo,git push,,success,observed,corrects 69,,git,abc
+72,2026-12-04T05:04:00-05:00,estimated,2026-12-04T06:00:00-05:00,action,update,fixed it,Rachel,Claude,repo,git push,,success,observed,corrects 69,CART1; Spark 166452,email,Spark 166453
 `
 
 const reviewCSV = `Seq,Call,Action,Kind,Operation
@@ -62,7 +62,10 @@ func TestImportSheet(t *testing.T) {
 	if r := es[2]["refers_to"].(map[string]any); r["seq"] != 2.0 || r["relation"] != "corrects" {
 		t.Fatal(r)
 	}
-	if _, ok := es[2]["imported"].(map[string]any)["edited"]; ok {
+	if es[2]["reference"] != "CART1" || es[2]["source_id"] != nil || es[2]["imported"].(map[string]any)["edited"] != true {
+		t.Fatal("mailbox references must be dropped and the row marked edited:", es[2])
+	}
+	if _, ok := es[1]["imported"].(map[string]any)["edited"]; ok {
 		t.Fatal("unedited row marked edited")
 	}
 
