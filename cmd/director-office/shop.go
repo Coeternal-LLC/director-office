@@ -163,7 +163,7 @@ func (s *server) shopProducts(w http.ResponseWriter, _ *http.Request) {
 	if !s.shopReady(w) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"products": s.shop.Products()})
+	writeJSON(w, http.StatusOK, map[string]any{"products": s.shop.Products(), "notice": shop.Notice, "payment_rule": shop.PaymentRule()})
 }
 
 func (s *server) shopPlaceOrder(w http.ResponseWriter, r *http.Request) {
