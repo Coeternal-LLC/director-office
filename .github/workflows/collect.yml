@@ -1,0 +1,37 @@
+# Have the office collect its vendors' records (Increase, OpenRouter) as the caller "claude". The
+# collectors run inside the office; this only triggers them. Same token and office choice as
+# decide.yml. The outside scheduler (ops/coeternal-cron) can start it on a clock.
+name: collect
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: One source (increase, openrouter), or empty for all
+        required: false
+        type: string
+      office:
+        description: Which office
+        required: false
+        default: staging
+        type: choice
+        options: [staging, production]
+concurrency: collect-${{ inputs.office }}
+permissions: {}
+env:
+  OFFICE_URL: ${{ inputs.office == 'production' && 'https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network' || 'https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network' }}
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CLAUDE_TRIGGER_TOKEN }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          url="$OFFICE_URL/collect"
+          [ -n "$SOURCE" ] && url="$url?source=$SOURCE"
+          code=$(curl -s -o out.json -w '%{http_code}' --max-time 800 -X POST "$url" -H "Authorization: Bearer $TOKEN")
+          jq . out.json || cat out.json
+          { echo "### ${{ inputs.office }} collect: HTTP $code"; echo '```json'; jq . out.json 2>/dev/null || cat out.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 200 ]
