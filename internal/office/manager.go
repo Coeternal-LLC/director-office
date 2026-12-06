@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	priv "github.com/Coeternal-LLC/director-office/internal/private"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,10 +89,13 @@ func (m *Manager) Describe() map[string]any {
 		"max_steps": m.MaxSteps, "toolsets": sets}
 }
 
-func (o *Office) append(fields map[string]any) (entry.Entry, error) {
+func (o *Office) append(fields map[string]any) (entry.Entry, error) { return o.appendP(fields, nil) }
+
+// appendP appends an entry with its private part (see appendEntryP).
+func (o *Office) appendP(fields map[string]any, part *priv.Part) (entry.Entry, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.appendEntry(fields)
+	return o.appendEntryP(fields, part)
 }
 
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
@@ -144,21 +148,24 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	// sent, logged model calls carry the public copy instead of the real request body.
 	public := append([]map[string]any{}, messages...)
 	private := false
-	logCall := func(c model.Call) model.Call {
+	// logCall returns the call as logged, and the full request body for the entry's private file
+	// when the logged copy withholds it.
+	logCall := func(c model.Call) (model.Call, *priv.Part) {
 		if !private || c == nil {
-			return c
+			return c, nil
 		}
-		return withholdRequest(c, public)
+		return withholdRequest(c, public), &priv.Part{RequestBody: c["request_body"]}
 	}
 
 	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
 		var mc any
+		var part *priv.Part
 		if call != nil {
-			mc = logCall(call)
+			mc, part = logCall(call)
 		}
-		return o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+		return o.appendP(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
 			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": outcome,
-			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc})
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc}, part)
 	}
 	var done []string
 	for step := 0; step < m.MaxSteps; step++ {
@@ -192,8 +199,9 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			in := map[string]any{"task_seq": taskSeq, "tool": name, "arguments_text": entry.Str(fn["arguments"]),
 				"tool_call_id": tcm["id"]}
 			var mc any
+			var callPart *priv.Part
 			if i == 0 {
-				mc = logCall(call) // the model call that asked for these tool calls
+				mc, callPart = logCall(call) // the model call that asked for these tool calls
 			}
 			tref, _ := jcs.Hash(in)
 			ts, spec, known := m.tool(name)
@@ -201,9 +209,9 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			if known {
 				system, via, op = ts.System(), ts.Host(), spec.Operation
 			}
-			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
+			ti, err := o.appendP(map[string]any{"kind": "intent", "operation": op,
 				"action": managerToolPrefix + name, "role": "manager", "system": system,
-				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
+				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc}, callPart)
 			if err != nil {
 				return intent, nil, err
 			}
@@ -217,7 +225,7 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			default:
 				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"])})
 			}
-			pubOut, fullOut := tools.Withhold(res.Output)
+			pubOut, fullOut, openings := tools.WithholdOpen(res.Output)
 			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
 			if runErr != nil {
 				outcome, output = "failure", map[string]any{"error": runErr.Error()}
@@ -228,10 +236,14 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			if res.Amount != "" && runErr == nil {
 				amount = res.Amount
 			}
-			tr, err := o.append(map[string]any{"kind": "result", "operation": op,
+			var outPart *priv.Part
+			if runErr == nil && len(openings) > 0 {
+				outPart = &priv.Part{Openings: openings}
+			}
+			tr, err := o.appendP(map[string]any{"kind": "result", "operation": op,
 				"action": managerToolPrefix + name, "role": "manager", "system": system,
 				"via": via, "outcome": outcome, "refers_to": map[string]any{"seq": tseq, "relation": "completes"},
-				"output": output, "amount": amount})
+				"output": output, "amount": amount}, outPart)
 			if err != nil {
 				return intent, nil, err
 			}

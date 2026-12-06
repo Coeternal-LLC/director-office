@@ -343,3 +343,51 @@ func AnchorData(record any) (string, error) {
 	}
 	return eth.Hex([]byte(AnchorPrefix)) + h, nil
 }
+
+// HeadsAction marks the office's own record of the repo heads it has seen.
+const HeadsAction = "repo heads seen"
+
+// HeadsInterval is the least time between two heads-seen entries. Each one changes the company
+// log, and so the record repo once mirrored, so recording on every change would never stop.
+var HeadsInterval = time.Hour
+
+// RecordHeads writes an attestation naming the main-branch head of each repo in Heads, when any
+// changed since the last such entry and HeadsInterval has passed. It needs no funds: the office
+// records what it saw even while anchors cannot be sent, and the next anchor covers the entry.
+// It returns the entry written, or why none was.
+func (o *Office) RecordHeads() (entry.Entry, string, error) {
+	a := o.Anchorer
+	if a == nil || len(a.Heads) == 0 {
+		return nil, "no repos to watch", nil
+	}
+	var heads []any
+	for _, repo := range a.Heads {
+		heads = append(heads, a.repoHead(repo))
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	all := o.Store.All()
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i]["action"] != HeadsAction {
+			continue
+		}
+		if t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(all[i]["time"])); err == nil &&
+			time.Since(t) < HeadsInterval {
+			return nil, "heads recorded less than " + HeadsInterval.String() + " ago", nil
+		}
+		ev, _ := all[i]["evidence"].(map[string]any)
+		if sameHeads(map[string]any{"heads": ev["heads"]}, map[string]any{"heads": plainList(heads)}) {
+			return nil, "heads unchanged", nil
+		}
+		break
+	}
+	e, err := o.appendEntry(map[string]any{"kind": "attestation", "operation": "attest", "action": HeadsAction,
+		"role": "service", "system": "GitHub", "via": hostOf(a.GitHub), "outcome": "success",
+		"evidence": map[string]any{"heads": heads}})
+	return e, "", err
+}
+
+func plainList(v []any) any {
+	p, _ := jcs.Plain(v)
+	return p
+}

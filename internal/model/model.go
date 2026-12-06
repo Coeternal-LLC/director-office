@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -133,7 +134,7 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 		call[k] = v
 	}
 	for _, k := range []string{"finished_at", "http_status", "response", "response_id", "receipt_id", "receipt",
-		"receipt_error", "upstream", "error"} {
+		"receipt_error", "upstream", "provider", "error"} {
 		call[k] = nil
 	}
 	call["request_body"], call["request_sha256"], call["started_at"] = plainBody, reqHash, entry.Now()
@@ -173,7 +174,32 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 		call["receipt"], call["receipt_error"] = c.receipt(lookup)
 		call["upstream"] = UpstreamFromReceipt(call["receipt"])
 	}
+	call["provider"] = Provider(call)
 	return call, nil
+}
+
+// Provider says who served a call and how that is known: from the signed receipt when there is
+// one (Phala: the route it selected and whether the upstream was verified), else from the
+// response's own provider field (OpenRouter names the provider it routed to), else only the
+// endpoint the office sent the request to.
+func Provider(call Call) map[string]any {
+	if up, ok := call["upstream"].(map[string]any); ok {
+		route, _ := up["route.selected"].(map[string]any)
+		ver, _ := up["upstream.verified"].(map[string]any)
+		return map[string]any{"name": nilIfEmpty(entry.Str(route["target_route_id"])), "from": "receipt",
+			"model": nilIfEmpty(entry.Str(ver["model_id"])), "verified": nilIfEmpty(entry.Str(ver["result"]))}
+	}
+	if resp, ok := call["response"].(map[string]any); ok {
+		if v := entry.Str(resp["provider"]); v != "" {
+			return map[string]any{"name": v, "from": "response", "model": nilIfEmpty(entry.Str(resp["model"])),
+				"verified": nil}
+		}
+	}
+	host := entry.Str(call["base_url"])
+	if u, err := url.Parse(host); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return map[string]any{"name": nilIfEmpty(host), "from": "endpoint", "model": nil, "verified": nil}
 }
 
 // ReceiptStatus says what happened to a call's receipt: "fetched" (stored in the call record,

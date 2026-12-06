@@ -94,17 +94,19 @@ func TestIntentResultChainAndSignatures(t *testing.T) {
 	if e, err := o.AttestStartup(evidence(s.PublicKeys(), "q1")); e == nil || err != nil {
 		t.Fatalf("first attestation not written: %v", err)
 	}
-	if e, err := o.AttestStartup(evidence(s.PublicKeys(), "q2")); e != nil || err != nil {
-		t.Fatalf("unchanged identity attested again: %v", err)
+	boot, err := o.AttestStartup(evidence(s.PublicKeys(), "q2"))
+	if err != nil || boot["action"] != "boot" || boot["evidence"].(map[string]any)["unchanged_since_seq"] != 0.0 ||
+		boot["evidence"].(map[string]any)["quote"] != "q2" {
+		t.Fatalf("a reboot with the same identity should log a boot attestation with a fresh quote: %v %v", boot, err)
 	}
 	intent, result, err := o.Decide("test", map[string]any{"question": "a", "context": map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if intent["kind"] != "intent" || intent["outcome"] != "pending" || intent["seq"] != 1.0 {
+	if intent["kind"] != "intent" || intent["outcome"] != "pending" || intent["seq"] != 2.0 {
 		t.Fatalf("intent %v %v %v", intent["kind"], intent["outcome"], intent["seq"])
 	}
-	if !reflect.DeepEqual(result["refers_to"], map[string]any{"seq": 1.0, "relation": "completes"}) {
+	if !reflect.DeepEqual(result["refers_to"], map[string]any{"seq": 2.0, "relation": "completes"}) {
 		t.Fatalf("refers_to %v", result["refers_to"])
 	}
 	if !reflect.DeepEqual(result["output"], map[string]any{"content": "DECISION: yes", "reasoning": "hmm", "receipt": "fetched"}) {
@@ -117,19 +119,19 @@ func TestIntentResultChainAndSignatures(t *testing.T) {
 	if p := entry.VerifyChain(log, true); len(p) > 0 {
 		t.Fatal(p)
 	}
-	if st := entry.Status(log); !reflect.DeepEqual(st, []string{"final", "completed by 2", "final"}) {
+	if st := entry.Status(log); !reflect.DeepEqual(st, []string{"final", "final", "completed by 3", "final"}) {
 		t.Fatal(st)
 	}
 	// What is on disk is exactly what was returned.
-	if !reflect.DeepEqual(log[2], result) {
+	if !reflect.DeepEqual(log[3], result) {
 		t.Fatal("stored result differs from returned result")
 	}
 	// The user message is the canonical request, and the intent hashes its whole input bundle.
-	msgs := log[2]["model_call"].(map[string]any)["request_body"].(map[string]any)["messages"].([]any)
+	msgs := log[3]["model_call"].(map[string]any)["request_body"].(map[string]any)["messages"].([]any)
 	if msgs[1].(map[string]any)["content"] != `{"context":{},"question":"a"}` {
 		t.Fatalf("user message %v", msgs[1])
 	}
-	if h, _ := jcs.Hash(log[1]["input"]); h != log[1]["reference"] {
+	if h, _ := jcs.Hash(log[2]["input"]); h != log[2]["reference"] {
 		t.Fatal("intent reference is not the hash of its input")
 	}
 }

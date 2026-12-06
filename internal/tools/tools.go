@@ -10,6 +10,7 @@ package tools
 
 import (
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/internal/private"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"sort"
@@ -142,37 +143,55 @@ func (s Spec) Schema() map[string]any {
 }
 
 // Withhold returns v with every Private value replaced by a marker, for the log, and v with every
-// Private unwrapped, for the model.
+// Private unwrapped, for the model. Each marker carries a salted commitment to its value; the
+// openings that prove what was withheld are dropped here. Use WithholdOpen to keep them for the
+// entry's private file.
 func Withhold(v any) (public, full any) {
-	switch x := v.(type) {
-	case Private:
-		_, f := Withhold(x.Value)
-		return map[string]any{"withheld": "private"}, f
-	case *Private:
-		if x == nil {
-			return nil, nil
+	p, f, _ := WithholdOpen(v)
+	return p, f
+}
+
+// WithholdOpen is Withhold that also returns the openings of its markers (private.Commit).
+func WithholdOpen(v any) (public, full any, openings []map[string]any) {
+	var walk func(any) (any, any)
+	walk = func(v any) (any, any) {
+		switch x := v.(type) {
+		case Private:
+			_, f := walk(x.Value)
+			marker, op, err := private.Commit(f)
+			if err != nil { // no randomness: withhold without a commitment rather than leak
+				return map[string]any{"withheld": private.Withheld}, f
+			}
+			openings = append(openings, op)
+			return marker, f
+		case *Private:
+			if x == nil {
+				return nil, nil
+			}
+			return walk(*x)
+		case map[string]any:
+			p, f := make(map[string]any, len(x)), make(map[string]any, len(x))
+			for k, e := range x {
+				p[k], f[k] = walk(e)
+			}
+			return p, f
+		case []any:
+			p, f := make([]any, len(x)), make([]any, len(x))
+			for i, e := range x {
+				p[i], f[i] = walk(e)
+			}
+			return p, f
+		case []map[string]any:
+			p, f := make([]any, len(x)), make([]any, len(x))
+			for i, e := range x {
+				p[i], f[i] = walk(e)
+			}
+			return p, f
 		}
-		return Withhold(*x)
-	case map[string]any:
-		p, f := make(map[string]any, len(x)), make(map[string]any, len(x))
-		for k, e := range x {
-			p[k], f[k] = Withhold(e)
-		}
-		return p, f
-	case []any:
-		p, f := make([]any, len(x)), make([]any, len(x))
-		for i, e := range x {
-			p[i], f[i] = Withhold(e)
-		}
-		return p, f
-	case []map[string]any:
-		p, f := make([]any, len(x)), make([]any, len(x))
-		for i, e := range x {
-			p[i], f[i] = Withhold(e)
-		}
-		return p, f
+		return v, v
 	}
-	return v, v
+	public, full = walk(v)
+	return public, full, openings
 }
 
 // Helpers for reading arguments.

@@ -27,6 +27,9 @@ type Config struct {
 	ModelProvider any
 
 	CharterPath string
+	// RecipientsPath: who may read the private record, one age1pq1 recipient per line. Baked into
+	// the image with the charter, so a change of readers is a reviewed, attested change.
+	RecipientsPath string
 	// Who may call /decide: caller name -> sha256 of that caller's bearer token. Only hashes are
 	// configured, so the list is public (it sits in the compose file) and adding, removing or
 	// rotating a caller is an ordinary deploy with no secret to update.
@@ -74,6 +77,7 @@ func Load() (Config, error) {
 		ModelName:       env("MODEL_NAME", "qwen/qwen4-35b-a3b"),
 		ReasoningEffort: env("REASONING_EFFORT", "high"),
 		CharterPath:     env("CHARTER_PATH", "/app/charter/CHARTER.md"),
+		RecipientsPath:  env("RECORD_RECIPIENTS_PATH", "/app/charter/RECORD_RECIPIENTS"),
 		DataDir:         env("DATA_DIR", "/data"),
 		Listen:          env("LISTEN", ":8080"),
 		DstackSocket:    env("DSTACK_SOCKET", "/var/run/dstack.sock"),
@@ -106,7 +110,7 @@ func Load() (Config, error) {
 	if c.AnchorInterval, err = time.ParseDuration(env("ANCHOR_INTERVAL", "6h")); err != nil || c.AnchorInterval < time.Minute {
 		return c, fmt.Errorf("ANCHOR_INTERVAL: want a duration of at least 1m, like 6h")
 	}
-	for _, r := range strings.Split(env("ANCHOR_HEADS", "Coeternal-LLC/operator-log,Coeternal-LLC/ledger"), ",") {
+	for _, r := range strings.Split(env("ANCHOR_HEADS", "Coeternal-LLC/company-log,Coeternal-LLC/operator-log,Coeternal-LLC/ledger"), ",") {
 		if r = strings.TrimSpace(r); r != "" {
 			c.AnchorHeads = append(c.AnchorHeads, r)
 		}

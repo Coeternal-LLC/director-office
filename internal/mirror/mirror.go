@@ -11,9 +11,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/feed"
@@ -72,4 +75,61 @@ func Run(source, repo string, requireSignatures bool) ([]entry.Entry, error) {
 		}
 	}
 	return fresh, nil
+}
+
+// PrivateDir is where the company's private files go in the repo: private/company/<seq>.age.
+const PrivateDir = "private/company"
+
+// RunPrivate copies the office's private files that the repo lacks. They are encrypted to the
+// record's readers, so the mirror cannot check what they say, only that each is an age file and
+// belongs to an entry the repo already holds; readers check the rest (internal/private.Check).
+// An existing file is never replaced.
+func RunPrivate(source, repo string) (added []int, err error) {
+	have, err := entry.Load(repo)
+	if err != nil {
+		return nil, err
+	}
+	hc := &http.Client{Timeout: 2 * time.Minute}
+	base := strings.TrimRight(source, "/")
+	r, err := hc.Get(base + "/private")
+	if err != nil {
+		return nil, &UnreachableError{err}
+	}
+	defer r.Body.Close()
+	if r.StatusCode == http.StatusNotFound {
+		return nil, nil // an office without private files
+	}
+	var list struct{ Seqs []int }
+	if err := json.NewDecoder(r.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("private file list: %w", err)
+	}
+	for _, seq := range list.Seqs {
+		if seq < 0 || seq >= len(have) {
+			continue // its entry is not mirrored yet; next run
+		}
+		out := filepath.Join(repo, PrivateDir, fmt.Sprintf("%06d.age", seq))
+		if _, err := os.Stat(out); err == nil {
+			continue
+		}
+		fr, err := hc.Get(fmt.Sprintf("%s/private/%d", base, seq))
+		if err != nil {
+			return added, &UnreachableError{err}
+		}
+		b, err := io.ReadAll(io.LimitReader(fr.Body, 64<<20))
+		fr.Body.Close()
+		if err != nil || fr.StatusCode != http.StatusOK {
+			return added, fmt.Errorf("private file %d: HTTP %d %v", seq, fr.StatusCode, err)
+		}
+		if !bytes.HasPrefix(b, []byte("-----BEGIN AGE ENCRYPTED FILE-----")) {
+			return added, &CheckError{[]string{fmt.Sprintf("private file %d is not an armored age file", seq)}}
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return added, err
+		}
+		if err := os.WriteFile(out, b, 0o644); err != nil {
+			return added, err
+		}
+		added = append(added, seq)
+	}
+	return added, nil
 }

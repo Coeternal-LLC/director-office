@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"fmt"
+
+	"github.com/Coeternal-LLC/director-office/internal/private"
 	"strings"
 	"testing"
 )
@@ -91,5 +94,17 @@ func TestBuildRefusesVerbsTheLogRejects(t *testing.T) {
 	})
 	if _, _, err := Build(func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), `"upload"`) {
 		t.Fatalf("unknown verb accepted: %v", err)
+	}
+}
+
+func TestWithholdOpenCommits(t *testing.T) {
+	in := map[string]any{"to": Private{Value: map[string]any{"name": "Ada", "zip": "20001"}}, "n": 2.0}
+	pub, _, ops := WithholdOpen(in)
+	m := pub.(map[string]any)["to"].(map[string]any)
+	if len(ops) != 1 || m["commitment"] != ops[0]["commitment"] || private.CheckOpening(ops[0]) != nil {
+		t.Fatalf("marker %v openings %v", m, ops)
+	}
+	if fmt.Sprint(ops[0]["value"]) != fmt.Sprint(map[string]any{"name": "Ada", "zip": "20001"}) {
+		t.Fatal(ops[0]["value"])
 	}
 }

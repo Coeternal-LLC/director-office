@@ -87,3 +87,20 @@ func TestExtractOutput(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestProvider(t *testing.T) {
+	receipt := Call{"upstream": map[string]any{
+		"route.selected":    map[string]any{"target_route_id": "phala-381:qwen/qwen4-35b-a3b"},
+		"upstream.verified": map[string]any{"model_id": "qwen/qwen4-35b-a3b", "result": "verified"}}}
+	if p := Provider(receipt); p["name"] != "phala-381:qwen/qwen4-35b-a3b" || p["from"] != "receipt" || p["verified"] != "verified" {
+		t.Fatal(p)
+	}
+	or := Call{"response": map[string]any{"provider": "Phala", "model": "qwen/qwen4-35b-a3b"}}
+	if p := Provider(or); p["name"] != "Phala" || p["from"] != "response" {
+		t.Fatal(p)
+	}
+	bare := Call{"base_url": "https://openrouter.ai/api/v1", "response": map[string]any{}}
+	if p := Provider(bare); p["name"] != "openrouter.ai" || p["from"] != "endpoint" {
+		t.Fatal(p)
+	}
+}
