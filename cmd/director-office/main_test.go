@@ -167,21 +167,24 @@ func TestEndToEndInFakeTEE(t *testing.T) {
 		t.Fatalf("second mirror run: %d entries, %v", len(got), err)
 	}
 
-	// Restart: same keys, so no new attestation; the chain continues.
+	// Restart: same keys, so a boot attestation with a fresh quote; the chain continues.
 	srv.Close()
 	s2, srv2 := start(t, cfg)
-	if s2.office.Store.Len() != 3 || s2.keys[1].PublicKey != s.keys[1].PublicKey {
-		t.Fatal("restart changed the log or the SLH-DSA key")
+	if s2.office.Store.Len() != 4 || s2.keys[1].PublicKey != s.keys[1].PublicKey {
+		t.Fatal("restart should add exactly one boot attestation and keep the SLH-DSA key")
+	}
+	if boot := s2.office.Store.All()[3]; boot["kind"] != "attestation" || boot["action"] != "boot" {
+		t.Fatalf("restart entry %v %v", boot["kind"], boot["action"])
 	}
 	decide(t, srv2.URL, "secret", `{"question":"again"}`)
-	if got, err := mirror.Run(srv2.URL, repo, true); err != nil || len(got) != 2 {
+	if got, err := mirror.Run(srv2.URL, repo, true); err != nil || len(got) != 3 {
 		t.Fatalf("mirror after restart: %d entries, %v", len(got), err)
 	}
 	log, err := entry.Load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := entry.VerifyChain(log, true); len(p) > 0 || len(log) != 5 {
+	if p := entry.VerifyChain(log, true); len(p) > 0 || len(log) != 6 {
 		t.Fatal(len(log), p)
 	}
 	if _, err := os.Stat(filepath.Join(repo, entry.RepoPath(log[4]))); err != nil {

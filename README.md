@@ -29,9 +29,10 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - `system`, `via`, `amount`, `outcome`, `refers_to`, `reference`: as in the operator log. For a model call, `reference` is the provider's receipt id; for a Director intent, the hash of its `input`
 - `input`: what an intent acts on (for the Director: charter text and hash, the request, and the caller's name)
 - `output`: what a result produced (answer and reasoning text)
-- `model_call`: the full request body and `request_sha256` (the hash of the exact bytes sent), the response, timing, and the provider's signed receipt with the serving route it names
+- `model_call`: the full request body and `request_sha256` (the hash of the exact bytes sent), the response, timing, the provider's signed receipt with the serving route it names, and `provider`: who served the call (`name`, `model`, `verified`) and how that is known (`from`: `receipt`, the response's own `provider` field, or only the `endpoint` called)
 - `evidence`: for attestations: the signing keys (`signing_keys`, one per algorithm), the accounts the office holds (`accounts`), the TEE app identity, and a dstack attestation whose report data is sha256 of the canonical `{"accounts": [...], "signing_keys": [...]}` (of the signing key list alone in attestations without accounts)
 - `service`: service version, app id, compose hash
+- attestations: one on every boot, each with a fresh quote. `action` is `service identity` when the keys, accounts, app or service changed since the last one, otherwise `boot`, with `evidence.unchanged_since_seq` naming that last one
 - `signatures`: one signature per algorithm over the `entry_sha256` hex string, each `{alg, public_key, sig}`; empty outside a TEE
   - `ssh-ed25519`: SSH signature, namespace `coeternal-company`; key derived inside the TEE from the dstack key service
   - `slh-dsa-sha2-128s`: FIPS 205 hash-based signature, context `coeternal-company`; relies only on SHA-256, so it survives a break of elliptic curves or lattices; key generated inside the TEE and kept on its encrypted disk
