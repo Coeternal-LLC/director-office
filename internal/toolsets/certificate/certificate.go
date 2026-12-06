@@ -45,7 +45,9 @@ func (t *Toolset) Notes() string {
 		"read_authorization, then pass that decision's log seq as authorization_seq, with the title, price and supply " +
 		"exactly as the Director approved them. Follow any conditions in the Director's answer. " +
 		"Each authorization creates one product. Once created, the office's shop sells it for testnet USDC and " +
-		"issues each certificate itself; you do not handle orders or payments."
+		"issues each certificate itself; you do not handle orders or payments. " +
+		"The shop prints this fixed notice on every listing and every certificate, and you cannot change it: \"" + shop.Notice + "\" " +
+		"You can take a product off sale at any time with delist_certificate_product; orders already placed are still honored."
 }
 
 func (t *Toolset) Specs() []tools.Spec {
@@ -60,6 +62,10 @@ func (t *Toolset) Specs() []tools.Spec {
 			Description: "Read the product the Director authorized in its decision at a log seq: title, description, price and supply, and the Director's answer with any conditions. Says why if that seq is not a usable authorization.",
 			Params:      map[string]any{"authorization_seq": tools.Integer("Log seq of the Director's decision")},
 			Required:    []string{"authorization_seq"}},
+		{Name: "delist_certificate_product", Operation: "update",
+			Description: "Take a certificate product off sale. It takes no new orders; orders already placed are still honored. Cannot be undone; a new authorization creates a new product.",
+			Params:      map[string]any{"product_id": tools.String("The product's id"), "reason": tools.String("Why, in a sentence")},
+			Required:    []string{"product_id", "reason"}},
 		{Name: "list_certificate_products", Operation: "read",
 			Description: "List the certificate products created so far."},
 	}
@@ -82,6 +88,7 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		for _, id := range ids {
 			m := ps[id].Map()
 			m["product_seq"] = ps[id].ProductSeq
+			m["listed"] = !shop.Delisted(all)[id]
 			list = append(list, m)
 		}
 		return tools.Result{Output: map[string]any{"products": list}}, nil
@@ -96,7 +103,22 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		}
 		out, _ := all[seq]["output"].(map[string]any)
 		return tools.Result{Output: map[string]any{"authorization_seq": seq, "proposal": prop,
-			"problems": shop.CheckProposal(prop), "director_answer": out["content"]}}, nil
+			"problems": shop.CheckProposal(prop), "director_answer": out["content"],
+			"shop_notice": map[string]any{"text": shop.Notice, "printed_on": []any{"listing", "certificate"}, "fixed_in_code": true},
+			"delisting":   "available any time with delist_certificate_product"}}, nil
+	case "delist_certificate_product":
+		id := tools.Str(c.Args, "product_id")
+		if _, ok := shop.Products(all)[id]; !ok {
+			return tools.Result{}, fmt.Errorf("no product %q", id)
+		}
+		if shop.Delisted(all)[id] {
+			return tools.Result{}, fmt.Errorf("product %s is already delisted", id)
+		}
+		reason := strings.TrimSpace(tools.Str(c.Args, "reason"))
+		if reason == "" {
+			return tools.Result{}, fmt.Errorf("reason is required")
+		}
+		return tools.Result{Output: map[string]any{"delisted": id, "reason": reason}}, nil
 	case "create_certificate_product":
 		seq, ok := tools.Int(c.Args, "authorization_seq")
 		if !ok {

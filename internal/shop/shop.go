@@ -19,6 +19,8 @@ import (
 const (
 	// ProductAction is the log action of the manager's product creation.
 	ProductAction = "manager tool: create_certificate_product"
+	// DelistAction is the log action of the manager's delisting of a product.
+	DelistAction = "manager tool: delist_certificate_product"
 	// OrderAction is the log action of a shop order: intent when placed, result when paid or expired.
 	OrderAction = "shop order"
 	// ProposalKey is where a product proposal sits in a Director request's context.
@@ -28,7 +30,7 @@ const (
 	OrderFormat       = "coeternal.shop.order/v1"
 
 	// Notice is printed on every listing and certificate while the shop runs on testnet.
-	Notice = "Sample certificate, testnet only: paid for with testnet USDC, it has no monetary value and confers no rights."
+	Notice = "Sample certificate, testnet only: paid for with testnet USDC, it has no monetary value and confers no rights or standing."
 
 	MaxPriceCents   = 10000 // testnet caps, in code
 	MaxSupply       = 100
@@ -167,4 +169,21 @@ func FormatUSDC(units *big.Int) string {
 		frac += "0"
 	}
 	return whole + "." + frac
+}
+
+// Delisted returns the ids of products the manager has delisted. A delisted product takes no new
+// orders; orders already placed are still honored.
+func Delisted(all []entry.Entry) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range all {
+		if e["kind"] != "result" || e["action"] != DelistAction || e["outcome"] != "success" {
+			continue
+		}
+		o, _ := e["output"].(map[string]any)
+		r, _ := o["result"].(map[string]any)
+		if id := entry.Str(r["delisted"]); id != "" {
+			out[id] = true
+		}
+	}
+	return out
 }
