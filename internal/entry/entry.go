@@ -50,7 +50,7 @@ var (
 		"outcome": {"success", "failure", "pending", "unknown", "other"},
 	}
 	Relations = map[string]string{"corrects": "corrected", "abandons": "abandoned", "supersedes": "superseded",
-		"completes": "completed", "reverts": "reverted"}
+		"completes": "completed", "reverts": "reverted", "follows": "followed"}
 )
 
 // Now is the entry timestamp format: UTC, milliseconds, explicit offset.
