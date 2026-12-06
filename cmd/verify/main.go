@@ -52,9 +52,6 @@ func main() {
 		fmt.Println("ok: no email addresses, card digits, mailbox references, Claude or Drive links, or addresses that are not the company's")
 		os.Exit(0)
 	}
-	if record.IsRecord(src) {
-		os.Exit(verifyRecord(src, *sigs, *quiet))
-	}
 	if *obs {
 		f := strings.Fields(*obsRule)
 		if len(f) != 3 {
@@ -62,6 +59,9 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(verifyObservations(src, *obsName, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
+	}
+	if record.IsRecord(src) {
+		os.Exit(verifyRecord(src, *sigs, *quiet))
 	}
 	var log []entry.Entry
 	var err error
