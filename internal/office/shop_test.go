@@ -396,8 +396,23 @@ func TestCertificateSlice(t *testing.T) {
 		t.Fatalf("sweep entries: %v", sweepEntries)
 	}
 
-	// The unpaid order expires after its time (plus grace), once the scan has caught up.
-	now = now.Add(time.Hour + 2*time.Minute)
+	// The unpaid order expires only once the grace in the payment rule has passed, and the
+	// order view carries the rule.
+	if view2["payment_rule"] != shop.PaymentRule() {
+		t.Fatalf("order view without the payment rule: %v", view2)
+	}
+	deadline, err := time.Parse(time.RFC3339, view2["expires_at"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = deadline.Add(shop.ExpiryGrace - time.Second)
+	if err := s.Watch(30); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Order(view2["order_id"].(string), ""); got["status"] != "awaiting payment" || got["payment_rule"] != shop.PaymentRule() {
+		t.Fatalf("expired inside the grace: %v", got)
+	}
+	now = deadline.Add(shop.ExpiryGrace + time.Second)
 	if err := s.Watch(30); err != nil {
 		t.Fatal(err)
 	}
