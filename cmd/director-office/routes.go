@@ -40,7 +40,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager": s.managerInfo(), "private_files": s.privateInfo(),
+		"manager": s.managerInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
 		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -254,6 +254,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /private/{seq}", s.privateFile)
 	mux.HandleFunc("POST /decide", s.decide)
 	mux.HandleFunc("POST /anchor", s.anchorNow)
+	mux.HandleFunc("POST /collect", s.collectNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
 	return mux
@@ -296,4 +297,40 @@ func (s *server) privateFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write(b)
+}
+
+// collectNow runs every vendor source (or ?source=<name>) once and records each as an entry.
+func (s *server) collectNow(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticate(r.Header.Get("Authorization")); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
+		return
+	}
+	if s.startupErr != "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
+		return
+	}
+	want := r.URL.Query().Get("source")
+	out := []any{}
+	for _, src := range s.sources {
+		if want != "" && src.Name() != want {
+			continue
+		}
+		e, err := s.office.Collect(src)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error(), "done": out})
+			return
+		}
+		ev, _ := e["evidence"].(map[string]any)
+		out = append(out, map[string]any{"source": src.Name(), "seq": e["seq"], "outcome": e["outcome"],
+			"summary": ev["summary"], "error": ev["error"]})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"collected": out})
+}
+
+func (s *server) sourceNames() []string {
+	names := []string{}
+	for _, src := range s.sources {
+		names = append(names, src.Name())
+	}
+	return names
 }
