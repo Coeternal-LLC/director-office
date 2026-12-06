@@ -290,3 +290,29 @@ func Check(repo, observer string, keys JWKS, rule Rule) (n int, problems []strin
 	}
 	return n, problems
 }
+
+// SaveJWKS keeps a copy of GitHub's current token keys beside the observations when it changed,
+// so tokens stay checkable after GitHub rotates its keys.
+func SaveJWKS(repo string) {
+	r, err := (&http.Client{Timeout: 30 * time.Second}).Get(GitHubJWKS)
+	if err != nil {
+		return
+	}
+	defer r.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil || r.StatusCode != 200 {
+		return
+	}
+	if _, err := ParseJWKS(b); err != nil {
+		return
+	}
+	dir := filepath.Join(repo, "observations", "github-jwks")
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range files {
+		if old, err := os.ReadFile(f); err == nil && string(old) == string(b) {
+			return
+		}
+	}
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, time.Now().UTC().Format("2006-01-02T150405Z")+".json"), b, 0o644)
+}

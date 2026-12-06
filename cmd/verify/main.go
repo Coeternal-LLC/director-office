@@ -27,7 +27,8 @@ func main() {
 	sigs := flag.Bool("signatures", false, "require valid signatures by attested keys")
 	quiet := flag.Bool("q", false, "print only problems or ok")
 	leakCheck := flag.Bool("leaks", false, "check a public log repo for personal data (internal/leaks) instead")
-	obs := flag.Bool("observations", false, "check the repo's observations (observations/mirror) against GitHub's saved keys instead")
+	obs := flag.Bool("observations", false, "check the repo's observations (observations/<name>) against GitHub's saved keys instead")
+	obsName := flag.String("observer-name", "mirror", "with -observations: which observer's lines to check (mirror, chain)")
 	obsRule := flag.String("observer", "Coeternal-LLC/company-log .github/workflows/mirror.yml refs/heads/main",
 		"with -observations: the repository, workflow and ref the tokens must name")
 	flag.Parse()
@@ -60,7 +61,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "-observer wants: repository workflow ref")
 			os.Exit(2)
 		}
-		os.Exit(verifyObservations(src, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
+		os.Exit(verifyObservations(src, *obsName, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
 	}
 	var log []entry.Entry
 	var err error
@@ -148,9 +149,9 @@ func verifyRecord(dir string, sigs, quiet bool) int {
 	return 0
 }
 
-// verifyObservations checks the mirror's signed observations: every GitHub token, against the
+// verifyObservations checks one observer's signed observations: every GitHub token, against the
 // keys saved in observations/github-jwks, and the chain of lines.
-func verifyObservations(repo string, rule observe.Rule) int {
+func verifyObservations(repo, name string, rule observe.Rule) int {
 	keys := observe.JWKS{}
 	files, _ := filepath.Glob(filepath.Join(repo, "observations", "github-jwks", "*.json"))
 	for _, f := range files {
@@ -164,12 +165,12 @@ func verifyObservations(repo string, rule observe.Rule) int {
 			}
 		}
 	}
-	n, problems := observe.Check(repo, "mirror", keys, rule)
+	n, problems := observe.Check(repo, name, keys, rule)
 	if len(problems) > 0 {
 		fmt.Println(strings.Join(problems, "\n"))
 		return 1
 	}
-	fmt.Printf("ok: %d mirror observations, each signed by GitHub for %s %s, in an unbroken chain\n", n, rule.Repository, rule.Workflow)
-	fmt.Print("Not established here: that the office's reachability was as reported at other times, or that GitHub ran the job when it says\n")
+	fmt.Printf("ok: %d %s observations, each signed by GitHub for %s %s, in an unbroken chain\n", n, name, rule.Repository, rule.Workflow)
+	fmt.Print("Not established here: that what was observed was true at other times, or that GitHub ran the job when it says\n")
 	return 0
 }
