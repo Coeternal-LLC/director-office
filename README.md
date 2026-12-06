@@ -75,6 +75,11 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Each line also names the hash of the line before it, so lines cannot be dropped from the middle unnoticed; GitHub's token keys are saved in `observations/github-jwks/` when they change, so old tokens stay checkable
 - `verify -observations <log repo>` checks every token and the chain
 
+## Keeping personal data out of the public record
+- Entries are written public-safe at the source (withheld markers, private files); `internal/leaks` checks that the source did its job
+- It flags email addresses, card numbers or their last digits, private mailbox references, links to Claude sessions or chats, links to Drive or Docs files, and Ethereum addresses that are not the company's: those the office's own attestations name, or those listed in the log repo's `public-allowlist.json`. Private files are not scanned; they are meant to hold these
+- The mirror runs it on every new entry and refuses to publish one that leaks. A signed entry cannot be changed, so this stops the mirror until a person decides; `verify -leaks <log repo>` runs it on a whole repo
+
 ## Checking a log
 ```
 go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <entries.jsonl | company-log clone | office URL>
