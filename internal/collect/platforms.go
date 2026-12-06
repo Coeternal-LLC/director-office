@@ -114,7 +114,8 @@ func (p *Phala) Collect(cursor any) (*Record, error) {
 
 // GitHub collects what the org's repos say about who can change them: deploy keys, branch
 // protection, the names of Actions secrets (never values), and Actions runs, each run's log
-// archive kept before GitHub expires it.
+// archive kept before GitHub expires it; and who changed what (github_activity.go): pushes,
+// merges, pull requests, branches, releases.
 type GitHub struct {
 	Base  string // https://api.github.com
 	Token string // fine-grained, read-only: Administration, Secrets (names), Actions, Metadata
@@ -123,6 +124,9 @@ type GitHub struct {
 	HTTP  *http.Client
 	// MaxLogs caps how many run log archives one run downloads.
 	MaxLogs int
+	// Operators maps a lower-case GitHub login to its operator name ("wearsshoes" -> "rachel"),
+	// the only way a person is named in the public summary (github_activity.go).
+	Operators map[string]string
 }
 
 func (g *GitHub) Name() string   { return "github" }
@@ -133,6 +137,8 @@ func (g *GitHub) Gaps() []string {
 		"the organization audit log (member and permission changes, settings, sign-ins): GitHub serves it by API only on Enterprise plans; a 403 or 404 here records that",
 		"secret values and when they were last read: GitHub shows names and update times only",
 		"web sign-ins and sessions of the people with access",
+		"pushes and pull request events older than GitHub keeps them: the activity feed keeps 90 days, the events feed 90 days and at most 300 events, and events can arrive up to 6 hours late",
+		"who someone is, beyond their GitHub login: logins not mapped to an operator are recorded only as a hash",
 	}
 }
 
@@ -230,6 +236,13 @@ func (g *GitHub) Collect(cursor any) (*Record, error) {
 			rs = []any{}
 		}
 		sum["runs"] = rs
+		act, err := g.activity(repo, c, next, rec)
+		if err != nil {
+			return rec, err
+		}
+		for k, v := range act {
+			sum[k] = v
+		}
 		rec.Summary[repo] = sum
 	}
 	if g.Org != "" {
