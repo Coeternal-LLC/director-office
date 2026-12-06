@@ -32,9 +32,9 @@ Schema `coeternal.operator.entry/v2`. Same fields and meanings as operator log v
 - `entry_sha256`: sha256 over the RFC 8785 canonical JSON of every field except `entry_sha256` and `signatures` (v1 used Python's sorted keys and compact separators, which differ from RFC 8785 for some numbers and strings)
 - `writer`: `operator/<name>`, name in lowercase letters, digits and dashes; `operator` holds the same name
 - `type`: `operator act` or `operator report`
-- `refers_to`: `{writer, seq, relation}`; `writer` may name another writer, so a report can correct or complete a company entry. Without `writer`, the same writer
+- `refers_to`: `{writer, seq, relation}`; `writer` may name another writer, so a report can correct or complete a company entry. Without `writer`, the same writer. Relations: `corrects`, `abandons`, `supersedes`, `completes`, `reverts`, and `follows`, a plain link that says nothing about the earlier entry (this continues that)
 - `evidence`: `null`, or an object for registry changes and attestations (below)
-- `imported`: `null`, or where an imported entry came from: `{from, original_seq, original_sha256}`
+- `imported`: `null`, or where an imported entry came from: `{from, original_seq, original_sha256}`, plus `edited: true` when a reviewer changed its public text (the original stays where it came from)
 - signed with `ssh-ed25519` (SSH signature, namespace `coeternal-operator`) and `slh-dsa-sha2-128s` (context `coeternal-operator`), over the `entry_sha256` hex string
 
 Fields: `schema`, `writer`, `seq`, `prev_entry_sha256`, `type`, `time`, `time_quality`, `recorded_at`, `kind`, `operation`, `action`, `operator`, `agent`, `system`, `via`, `amount`, `outcome`, `basis`, `refers_to`, `reference`, `source`, `source_id`, `evidence`, `imported`, `entry_sha256`, `signatures`.
@@ -72,7 +72,20 @@ go run ./cmd/record-import -out <record dir> -company <company-log clone> -opera
 - company log entries are copied unchanged, byte for byte the mirror's files
 - operator log v1 entries become unsigned `operator report`s in that operator's chain, re-hashed with RFC 8785, `imported` naming their original seq and hash; `refers_to` renumbered into the new chain
 - the sources are only read; nothing is written unless the whole record passes its check; running it again adds only new company entries
-- the Drive Sheet's rows after operator log seq 68 come in a later change, from a final CSV export, with their private details moved to encrypted sidecars
+- the Drive Sheet's rows after operator log seq 68 continue the same operator's chain (below)
+
+### The Drive Sheet
+```
+go run ./cmd/record-import -out <record dir> -operator-log <entries.jsonl> \
+    -sheet <Log tab.csv> -sheet-review <review.csv> -sheet-through <last seq>
+```
+- the review CSV is `Seq, Call, Action, Kind, Operation`; Call is `Attest`, `Edit, then attest` or `Leave out`, and a non-empty Action, Kind or Operation replaces the row's own
+- rows a person reviewed come in only as reviewed; rows not in the review were recorded by a machine (GitHub, Phala, Cloudflare, the chain, the office) and come in as they are
+- `Leave out` rows are not imported; a reference to one is dropped. Outside events (what a state office or a card processor did) are left out here: they belong in observations, not an operator's chain
+- verbs outside the vocabulary map to the nearest: send → share, submit → publish, start → create, activate → configure, call and confirm → read
+- `Refers to` cells keep their relation when they name one (corrects, abandons, supersedes, reverts, completes); "refers to", "amends" and "confirms" become `follows`; only the first seq named is kept
+- `second` time quality becomes `exact`; `imported.original_sha256` is null, since Sheet rows were never hashed
+- edited rows' originals stay in the Sheet, which is private
 
 ## Operator tools
 `cmd/record-op` writes an operator's own entries and never sees a private key:

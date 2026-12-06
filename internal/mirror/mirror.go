@@ -1,5 +1,7 @@
 // Package mirror copies new company log entries from a running office into a clone of the public
-// log repo, one file per entry (entries/YYYY/MM/DD/<seq>-<hash12>.json).
+// log repo, one file per entry: entries/YYYY/MM/DD/<seq>-<hash12>.json in a plain company log, or
+// the record layout (docs/record.md) once the repo is a company record (has record.json). In a
+// record the mirror only adds company entries; operator entries are the operators' own.
 //
 // Nothing is written unless the whole log, existing files plus new entries, passes the same
 // check as `verify -signatures`: an intact hash chain that continues from what the repo already
@@ -21,6 +23,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/feed"
 	"github.com/Coeternal-LLC/director-office/internal/leaks"
+	"github.com/Coeternal-LLC/director-office/internal/record"
 )
 
 // Errors that callers tell apart.
@@ -43,11 +46,37 @@ func Pretty(e entry.Entry) ([]byte, error) {
 	return b.Bytes(), err
 }
 
+// load reads the repo's company entries, and in a record every entry.
+func load(repo string) (company, all []entry.Entry, isRecord bool, err error) {
+	if !record.IsRecord(repo) {
+		company, err = entry.Load(repo)
+		return company, company, false, err
+	}
+	all, err = record.Load(repo)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	return record.Chains(all)[record.Company], all, true, nil
+}
+
+// path is where an entry goes in this repo.
+func path(e entry.Entry, isRecord bool) (string, error) {
+	if isRecord {
+		return record.Path(e)
+	}
+	return entry.RepoPath(e), nil
+}
+
 // Run copies entries the repo is missing and returns them.
 func Run(source, repo string, requireSignatures bool) ([]entry.Entry, error) {
-	have, err := entry.Load(repo)
+	have, all, isRecord, err := load(repo)
 	if err != nil {
 		return nil, fmt.Errorf("reading repo: %w", err)
+	}
+	if isRecord {
+		if p := record.Verify(all, false); len(p) > 0 {
+			return nil, &CheckError{append([]string{"the record already fails its check:"}, p...)}
+		}
 	}
 	if p := entry.VerifyChain(have, requireSignatures); len(p) > 0 {
 		return nil, &CheckError{append([]string{"the repo already fails its check:"}, p...)}
@@ -71,7 +100,11 @@ func Run(source, repo string, requireSignatures bool) ([]entry.Entry, error) {
 	allow.AllowAttested(append(have, fresh...))
 	var found []string
 	for _, e := range fresh {
-		for _, f := range leaks.Scan(entry.RepoPath(e), e, allow) {
+		rel, err := path(e, isRecord)
+		if err != nil {
+			return nil, &CheckError{[]string{fmt.Sprintf("company seq %v: %v", e["seq"], err)}}
+		}
+		for _, f := range leaks.Scan(rel, e, allow) {
 			found = append(found, f.String())
 		}
 	}
@@ -79,7 +112,8 @@ func Run(source, repo string, requireSignatures bool) ([]entry.Entry, error) {
 		return nil, &CheckError{append([]string{"refusing to publish entries that leak personal data:"}, found...)}
 	}
 	for _, e := range fresh {
-		out := filepath.Join(repo, entry.RepoPath(e))
+		rel, _ := path(e, isRecord)
+		out := filepath.Join(repo, rel)
 		b, err := Pretty(e)
 		if err == nil {
 			err = os.MkdirAll(filepath.Dir(out), 0o755)
@@ -102,7 +136,7 @@ const PrivateDir = "private/company"
 // belongs to an entry the repo already holds; readers check the rest (internal/private.Check).
 // An existing file is never replaced.
 func RunPrivate(source, repo string) (added []int, err error) {
-	have, err := entry.Load(repo)
+	have, _, _, err := load(repo)
 	if err != nil {
 		return nil, err
 	}

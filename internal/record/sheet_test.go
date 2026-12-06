@@ -1,0 +1,76 @@
+package record
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Coeternal-LLC/director-office/internal/entry"
+)
+
+const sheetCSV = `Seq,Time,Time quality,Recorded at,Kind,Operation,Action,Operator,Agent,System,Via,Amount,Outcome,Basis,Refers to,Reference,Source,Source ID
+1,2026-12-04T05:00:00-05:00,minute,2026-12-04T06:00:00-05:00,action,run,in the operator log already,Rachel,,test,test,,success,reported,,,conversation,
+69,2026-12-04T05:01:00-05:00,second,2026-12-04T06:00:00-05:00,action,submit,filed a form; paid with card 1234,Rachel,,state,web,10 USD,success,observed,refers to 1,,email,
+70,2026-12-04T05:02:00-05:00,minute,2026-12-04T06:00:00-05:00,event,suspend,the state suspended it,Rachel,,state,email,,other,observed,suspends 69,,email,
+71,2026-12-04T05:03:00-05:00,minute,2026-12-04T06:00:00-05:00,action,send,emailed a fix,Rachel,,state,email,,success,observed,"refers to 70, 69",,email,
+72,2026-12-04T05:04:00-05:00,estimated,2026-12-04T06:00:00-05:00,action,update,fixed it,Rachel,Claude,repo,git push,,success,observed,corrects 69,,git,abc
+`
+
+const reviewCSV = `Seq,Call,Action,Kind,Operation
+69,"Edit, then attest",filed a form; paid with a personal card,,
+70,Leave out,,,
+71,Attest,,,
+`
+
+func TestImportSheet(t *testing.T) {
+	rows, err := ReadSheet(strings.NewReader(sheetCSV))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := ReadSheetReview(strings.NewReader(reviewCSV))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := ImportOperatorV1([]entry.Entry{v1(0, nil), v1(1, nil)}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, left, err := ImportSheet(rows, review, 69, 72, len(base), base[1]["entry_sha256"], map[int]int{0: 0, 1: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 3 || len(left) != 1 || left[0] != 70 {
+		t.Fatalf("imported %d, left %v", len(es), left)
+	}
+	all := append(base, es...)
+	if p := Verify(all, false); len(p) != 0 {
+		t.Fatal(p)
+	}
+	filed := es[0]
+	if filed["operation"] != "publish" || filed["time_quality"] != "exact" || strings.Contains(filed["action"].(string), "1234") {
+		t.Fatal(filed)
+	}
+	if im := filed["imported"].(map[string]any); im["edited"] != true || im["from"] != SheetSource || im["original_seq"] != 69.0 {
+		t.Fatal(im)
+	}
+	if r := filed["refers_to"].(map[string]any); r["seq"] != 1.0 || r["relation"] != "follows" {
+		t.Fatal(r)
+	}
+	// 71 referred first to the left-out 70: the reference goes, the verb maps.
+	if es[1]["refers_to"] != nil || es[1]["operation"] != "share" {
+		t.Fatal(es[1])
+	}
+	if r := es[2]["refers_to"].(map[string]any); r["seq"] != 2.0 || r["relation"] != "corrects" {
+		t.Fatal(r)
+	}
+	if _, ok := es[2]["imported"].(map[string]any)["edited"]; ok {
+		t.Fatal("unedited row marked edited")
+	}
+
+	// A row no machine recorded and no reviewer kept cannot slip in: an event fails the vocabulary.
+	if _, _, err := ImportSheet(rows, map[int]SheetReview{}, 69, 72, 2, base[1]["entry_sha256"], nil); err == nil {
+		t.Fatal("an unreviewed event row must be refused")
+	}
+	if _, err := ReadSheetReview(strings.NewReader("Seq,Call\n69,Maybe\n")); err == nil {
+		t.Fatal("an unknown call must be refused")
+	}
+}
