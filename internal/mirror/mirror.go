@@ -20,6 +20,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/feed"
+	"github.com/Coeternal-LLC/director-office/internal/leaks"
 )
 
 // Errors that callers tell apart.
@@ -60,6 +61,22 @@ func Run(source, repo string, requireSignatures bool) ([]entry.Entry, error) {
 	}
 	if p := entry.VerifyChain(append(have, fresh...), requireSignatures); len(p) > 0 {
 		return nil, &CheckError{append([]string{"the source's entries fail the check:"}, p...)}
+	}
+	// Nothing that leaks personal data is published (internal/leaks). A signed entry cannot be
+	// changed, so a leaking one stops the mirror until a person decides what to do.
+	allow, err := leaks.LoadAllow(repo)
+	if err != nil {
+		return nil, err
+	}
+	allow.AllowAttested(append(have, fresh...))
+	var found []string
+	for _, e := range fresh {
+		for _, f := range leaks.Scan(entry.RepoPath(e), e, allow) {
+			found = append(found, f.String())
+		}
+	}
+	if len(found) > 0 {
+		return nil, &CheckError{append([]string{"refusing to publish entries that leak personal data:"}, found...)}
 	}
 	for _, e := range fresh {
 		out := filepath.Join(repo, entry.RepoPath(e))

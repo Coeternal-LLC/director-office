@@ -18,6 +18,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/feed"
+	"github.com/Coeternal-LLC/director-office/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/internal/observe"
 	"github.com/Coeternal-LLC/director-office/internal/record"
 )
@@ -25,6 +26,7 @@ import (
 func main() {
 	sigs := flag.Bool("signatures", false, "require valid signatures by attested keys")
 	quiet := flag.Bool("q", false, "print only problems or ok")
+	leakCheck := flag.Bool("leaks", false, "check a public log repo for personal data (internal/leaks) instead")
 	obs := flag.Bool("observations", false, "check the repo's observations (observations/mirror) against GitHub's saved keys instead")
 	obsRule := flag.String("observer", "Coeternal-LLC/company-log .github/workflows/mirror.yml refs/heads/main",
 		"with -observations: the repository, workflow and ref the tokens must name")
@@ -34,6 +36,21 @@ func main() {
 		os.Exit(2)
 	}
 	src := flag.Arg(0)
+	if *leakCheck {
+		found, err := leaks.ScanRepo(src)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		for _, f := range found {
+			fmt.Println(f)
+		}
+		if len(found) > 0 {
+			os.Exit(1)
+		}
+		fmt.Println("ok: no email addresses, card digits, mailbox references, Claude or Drive links, or addresses that are not the company's")
+		os.Exit(0)
+	}
 	if record.IsRecord(src) {
 		os.Exit(verifyRecord(src, *sigs, *quiet))
 	}
