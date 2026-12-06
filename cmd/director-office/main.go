@@ -9,6 +9,7 @@
 //	GET  /identity       TEE app identity and the company log signing keys
 //	GET  /entries        the log as JSONL; ?from=<seq>&limit=<n>
 //	GET  /entries/latest the newest entry
+//	GET  /private        seqs that have a private file; GET /private/<seq> the file (encrypted)
 //
 // The office never pushes anywhere. The public company-log repo is a mirror that pulls from
 // /entries and checks every entry before committing it.
@@ -30,6 +31,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/office"
+	"github.com/Coeternal-LLC/director-office/internal/private"
 	"github.com/Coeternal-LLC/director-office/internal/signing"
 	"github.com/Coeternal-LLC/director-office/internal/store"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
@@ -48,6 +50,7 @@ type server struct {
 	attestErr  string
 	anchorErr  string
 	managerErr string
+	privateErr string // why entries' private files are not being written
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 }
@@ -106,6 +109,9 @@ func newServer(cfg config.Config) (*server, error) {
 	}
 	dc := dstack.New(cfg.DstackSocket)
 	s := &server{cfg: cfg, model: directorModel(cfg), app: appInfo(dc)}
+	// The office's own secrets never enter an entry or a private file.
+	guard := &private.Guard{}
+	guard.AddEnv(os.Environ())
 	var signer *signing.Signer
 	if dc.Available() {
 		signer, err = func() (*signing.Signer, error) {
@@ -113,9 +119,14 @@ func newServer(cfg config.Config) (*server, error) {
 			if err != nil {
 				return nil, err
 			}
-			slh, err := signing.LoadOrCreateSLHKey(filepath.Join(cfg.DataDir, "keys", signing.SLHDSA+".sk"))
+			guard.AddBytes(seed)
+			slhPath := filepath.Join(cfg.DataDir, "keys", signing.SLHDSA+".sk")
+			slh, err := signing.LoadOrCreateSLHKey(slhPath)
 			if err != nil {
 				return nil, err
+			}
+			if b, err := os.ReadFile(slhPath); err == nil {
+				guard.AddBytes(b)
 			}
 			return signing.NewSigner(seed, slh)
 		}()
@@ -127,12 +138,18 @@ func newServer(cfg config.Config) (*server, error) {
 	if signer != nil {
 		s.keys = signer.PublicKeys()
 	}
-	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Signer: signer,
+	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Signer: signer, Guard: guard,
 		Service: map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}}
+	if rs, names, err := private.LoadRecipients(cfg.RecipientsPath); err != nil {
+		s.privateErr = "private files off, so withheld values are not kept: " + err.Error()
+		log.Print(s.privateErr)
+	} else {
+		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
+	}
 	s.setUpManager(cfg, os.Getenv)
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
-		if a, err := newAnchorer(dc, cfg); err != nil {
+		if a, err := newAnchorer(dc, cfg, guard); err != nil {
 			s.anchorErr = "anchoring off: " + err.Error()
 			log.Print(s.anchorErr)
 		} else {
@@ -188,11 +205,12 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 
 // newAnchorer derives the anchor account inside the TEE. The key depends on the app's identity and
 // the domain, so it survives redeploys, and no person or system outside the TEE ever holds it.
-func newAnchorer(dc *dstack.Client, cfg config.Config) (*office.Anchorer, error) {
+func newAnchorer(dc *dstack.Client, cfg config.Config, guard *private.Guard) (*office.Anchorer, error) {
 	seed, err := dc.GetKey(office.AnchorDomain, "secp256k1")
 	if err != nil {
 		return nil, err
 	}
+	guard.AddBytes(seed)
 	acct, err := eth.NewAccount(seed)
 	if err != nil {
 		return nil, err

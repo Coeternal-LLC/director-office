@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -78,5 +79,48 @@ func TestMirrorCopiesOnlyCheckedNewEntries(t *testing.T) {
 	var ue *UnreachableError
 	if _, err := Run("http://127.0.0.1:1", repo, false); !errors.As(err, &ue) {
 		t.Fatalf("unreachable source: %v", err)
+	}
+}
+
+func TestMirrorPrivateFiles(t *testing.T) {
+	entries := log(t, 2)
+	files := map[int]string{0: "-----BEGIN AGE ENCRYPTED FILE-----\nabc\n-----END AGE ENCRYPTED FILE-----\n",
+		1: "not age", 5: "-----BEGIN AGE ENCRYPTED FILE-----\nlater\n"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/entries":
+			for _, e := range entries {
+				b, _ := jcs.Encode(e)
+				w.Write(append(b, '\n'))
+			}
+		case r.URL.Path == "/private":
+			w.Write([]byte(`{"seqs":[0,5]}`))
+		case strings.HasPrefix(r.URL.Path, "/private/"):
+			n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/private/"))
+			w.Write([]byte(files[n]))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	repo := t.TempDir()
+	if _, err := Run(srv.URL, repo, false); err != nil {
+		t.Fatal(err)
+	}
+	added, err := RunPrivate(srv.URL, repo)
+	if err != nil || len(added) != 1 || added[0] != 0 {
+		t.Fatalf("want only seq 0 (seq 5 has no mirrored entry yet): %v %v", added, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, PrivateDir, "000000.age"))
+	if string(b) != files[0] {
+		t.Fatal("private file not copied as served")
+	}
+	if again, err := RunPrivate(srv.URL, repo); err != nil || len(again) != 0 {
+		t.Fatal("an existing private file must not be fetched again", again, err)
+	}
+	// a file that is not age is refused
+	files[0] = "not age"
+	os.Remove(filepath.Join(repo, PrivateDir, "000000.age"))
+	var ce *CheckError
+	if _, err := RunPrivate(srv.URL, repo); !errors.As(err, &ce) {
+		t.Fatalf("a non-age file was accepted: %v", err)
 	}
 }

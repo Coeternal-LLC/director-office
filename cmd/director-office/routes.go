@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,7 +40,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager":      s.managerInfo(),
+		"manager": s.managerInfo(), "private_files": s.privateInfo(),
 		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -248,9 +250,50 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /identity", s.identity)
 	mux.HandleFunc("GET /entries", s.entries)
 	mux.HandleFunc("GET /entries/latest", s.latest)
+	mux.HandleFunc("GET /private", s.privateList)
+	mux.HandleFunc("GET /private/{seq}", s.privateFile)
 	mux.HandleFunc("POST /decide", s.decide)
 	mux.HandleFunc("POST /anchor", s.anchorNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
 	return mux
+}
+
+// privateInfo says whether entries' private files are being written, and to whom.
+func (s *server) privateInfo() map[string]any {
+	if s.office.Private == nil {
+		return map[string]any{"on": false, "why": nilIfEmpty(s.privateErr)}
+	}
+	return map[string]any{"on": true, "recipients": s.office.Private.Names}
+}
+
+// privateList lists the seqs that have a private file. The files are encrypted to the record's
+// readers, so they are served to anyone; the mirror copies them beside the entries.
+func (s *server) privateList(w http.ResponseWriter, _ *http.Request) {
+	seqs := []int{}
+	if s.office.Private != nil {
+		files, _ := filepath.Glob(filepath.Join(s.office.Private.Dir, "*.age"))
+		for _, f := range files {
+			if n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".age")); err == nil {
+				seqs = append(seqs, n)
+			}
+		}
+	}
+	sort.Ints(seqs)
+	writeJSON(w, http.StatusOK, map[string]any{"seqs": seqs})
+}
+
+func (s *server) privateFile(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil || n < 0 || s.office.Private == nil {
+		http.Error(w, "no such private file", http.StatusNotFound)
+		return
+	}
+	b, err := os.ReadFile(s.office.Private.Path(n))
+	if err != nil {
+		http.Error(w, "no such private file", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write(b)
 }

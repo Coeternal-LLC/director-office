@@ -1,7 +1,10 @@
 package office
 
 import (
+	"filippo.io/age"
+
 	"encoding/json"
+	priv "github.com/Coeternal-LLC/director-office/internal/private"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,5 +270,61 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	}
 	if !strings.Contains(entry.Str(intent["input"].(map[string]any)["brief"].(map[string]any)["text"]), "## Tools: customers") {
 		t.Error("toolset notes missing from the brief")
+	}
+}
+
+// The withheld address lives in an encrypted private file for its entry; the files open with a
+// reader's key, check against their entries, and hold no office secret.
+func TestManagerPrivateFiles(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	reader, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Private = &PrivateFiles{Dir: t.TempDir(), Recipients: []age.Recipient{reader.Recipient()}}
+	o.Guard = &priv.Guard{}
+	o.Guard.Add("sk-test-office-secret-123")
+	brief := filepath.Join(t.TempDir(), "MANAGER_BRIEF.md")
+	os.WriteFile(brief, []byte("Do the task."), 0o644)
+	mc, _ := scriptedModel(t, []map[string]any{
+		{"role": "assistant", "content": nil, "tool_calls": []any{toolCall("c1", "get_order", `{"order_id":"o1"}`)}},
+		{"role": "assistant", "content": "Order o1 shipped. (I also found the key sk-test-office-secret-123.)"},
+	})
+	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{customers{}}, BriefPath: brief, MaxSteps: 5}
+	if _, _, err := o.ManagerTask("claude", "Check order o1.", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	all := o.Store.All()
+	logged, _ := json.Marshal(all)
+	if strings.Contains(string(logged), "sk-test-office-secret-123") {
+		t.Fatal("an office secret reached the log")
+	}
+	files, _ := filepath.Glob(filepath.Join(o.Private.Dir, "*.age"))
+	if len(files) != 2 {
+		t.Fatalf("want private files for the tool result and the final model call, got %v", files)
+	}
+	sawAddress, sawBody := false, false
+	for _, f := range files {
+		ct, _ := os.ReadFile(f)
+		if strings.Contains(string(ct), "Lovelace") {
+			t.Fatal("private file is not encrypted")
+		}
+		pf, err := priv.Open(ct, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq, _ := entry.Int(pf["seq"])
+		if p := priv.Check(pf, all[seq]); len(p) > 0 {
+			t.Fatal(p)
+		}
+		b, _ := json.Marshal(pf)
+		sawAddress = sawAddress || strings.Contains(string(b), "Lovelace")
+		sawBody = sawBody || pf["request_body"] != nil
+		if strings.Contains(string(b), "sk-test-office-secret-123") {
+			t.Fatal("an office secret reached a private file")
+		}
+	}
+	if !sawAddress || !sawBody {
+		t.Fatalf("address kept %v, full request body kept %v", sawAddress, sawBody)
 	}
 }

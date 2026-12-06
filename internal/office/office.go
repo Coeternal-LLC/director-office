@@ -16,9 +16,12 @@ import (
 	"strings"
 	"sync"
 
+	"filippo.io/age"
+
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
+	"github.com/Coeternal-LLC/director-office/internal/private"
 	"github.com/Coeternal-LLC/director-office/internal/signing"
 	"github.com/Coeternal-LLC/director-office/internal/store"
 )
@@ -37,10 +40,35 @@ type Office struct {
 	Service     map[string]any  // version, app_id, compose_hash
 	Anchorer    *Anchorer       // nil: no anchoring (outside a TEE, or turned off)
 	Manager     *Manager        // nil: no manager configured
-	mu          sync.Mutex      // one entry at a time keeps the chain linear
+	// Private: where entries' private files go, encrypted to the record's readers. nil: private
+	// values are withheld from entries and not kept anywhere.
+	Private *PrivateFiles
+	Guard   *private.Guard // the office's own secrets, kept out of entries and private files
+	mu      sync.Mutex     // one entry at a time keeps the chain linear
+}
+
+// PrivateFiles writes each entry's private file, encrypted to Recipients, as Dir/<seq>.age.
+type PrivateFiles struct {
+	Dir        string
+	Recipients []age.Recipient
+	Names      []string // the recipients as written, for /identity
+}
+
+// Path is where an entry's private file lives.
+func (p *PrivateFiles) Path(seq int) string {
+	return filepath.Join(p.Dir, fmt.Sprintf("%06d.age", seq))
 }
 
 func (o *Office) appendEntry(fields map[string]any) (entry.Entry, error) {
+	return o.appendEntryP(fields, nil)
+}
+
+// appendEntryP appends an entry and, when part withholds anything, its private file. The office's
+// own secrets are replaced in both before anything is written.
+func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.Entry, error) {
+	if cleaned, n := o.Guard.Clean(map[string]any(fields)); n > 0 {
+		fields = cleaned.(map[string]any)
+	}
 	e := map[string]any{}
 	for _, f := range entry.Fields {
 		e[f] = nil
@@ -71,7 +99,24 @@ func (o *Office) appendEntry(fields map[string]any) (entry.Entry, error) {
 	if err := entry.Seal(pe, o.Signer); err != nil {
 		return nil, err
 	}
-	return pe, o.Store.Append(pe)
+	if err := o.Store.Append(pe); err != nil {
+		return nil, err
+	}
+	if !part.Empty() && o.Private != nil {
+		file, _ := o.Guard.Clean(private.File("company", pe, part))
+		ct, err := private.Seal(file.(map[string]any), o.Private.Recipients)
+		if err != nil {
+			return pe, fmt.Errorf("entry %v written, but its private file could not be sealed: %w", pe["seq"], err)
+		}
+		seq, _ := entry.Int(pe["seq"])
+		if err := os.MkdirAll(o.Private.Dir, 0o700); err != nil {
+			return pe, err
+		}
+		if err := os.WriteFile(o.Private.Path(seq), ct, 0o600); err != nil {
+			return pe, fmt.Errorf("entry %v written, but its private file was not: %w", pe["seq"], err)
+		}
+	}
+	return pe, nil
 }
 
 // AttestStartup logs a fresh attestation on every boot, with a new quote. When the keys, app
