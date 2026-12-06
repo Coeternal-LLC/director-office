@@ -1,0 +1,83 @@
+# The company record
+
+One public record of everything done on or by the company, in one git repo (`Coeternal-LLC/company-log`) outside the CVM. Nothing canonical lives only inside the CVM.
+
+It holds two kinds of file:
+- entries: signed, public-safe from the start. Anything private is withheld in the entry itself (`{"withheld": "private", "commitment": ...}`, or `request_body_public` beside `request_sha256`), so redaction never changes a signed entry
+- private files: what entries withhold (full model inputs and outputs, customer details, the originals of imported rows), each encrypted to the people who may read the private record: Rachel and the kill switch key holders. Encrypted with post-quantum hybrid keys; each file names its own recipients, so a change of readers applies to files written after it
+
+Anyone can copy and check the whole record; only the recipients can read the private files. The TEE's own secret keys never enter either kind of file.
+
+## Writers
+Each entry has one writer, told apart by signature, not by file.
+- `company`: the office. Entries signed inside the TEE, by the keys its attestation entries name (seq 0 onward)
+- `operator/<name>`: a person outside the company, or an agent working for them. Entries signed by that operator's keys in the operator registry (below)
+
+Each writer keeps its own hash chain: its own `seq` from 0 and `prev_entry_sha256`. Chains do not link to each other; entries from different writers interleave by `time`.
+
+How entries reach the repo:
+- company: the office writes, signs and holds its entries; the mirror pulls them from `/entries` and commits them. No deploy key in the TEE
+- operators: commit their own signed entries straight to the repo, so they can log while the office is down
+
+## Types
+- `company act`: anything the office does or attests to
+- `operator act`: an operator's action, logged at the time
+- `operator report`: an operator's action logged after the fact; `time_quality` says how well its time is known (`exact`, `minute`, `estimated`)
+
+## Company entries
+Schema `coeternal.company.entry/v1`, as in the [README](../README.md#company-log-v1). Every such entry is a `company act` by writer `company`.
+
+## Operator entries
+Schema `coeternal.operator.entry/v2`. Same fields and meanings as operator log v1, with:
+- `entry_sha256`: sha256 over the RFC 8785 canonical JSON of every field except `entry_sha256` and `signatures` (v1 used Python's sorted keys and compact separators, which differ from RFC 8785 for some numbers and strings)
+- `writer`: `operator/<name>`, name in lowercase letters, digits and dashes; `operator` holds the same name
+- `type`: `operator act` or `operator report`
+- `refers_to`: `{writer, seq, relation}`; `writer` may name another writer, so a report can correct or complete a company entry. Without `writer`, the same writer
+- `evidence`: `null`, or an object for registry changes and attestations (below)
+- `imported`: `null`, or where an imported entry came from: `{from, original_seq, original_sha256}`
+- signed with `ssh-ed25519` (SSH signature, namespace `coeternal-operator`) and `slh-dsa-sha2-128s` (context `coeternal-operator`), over the `entry_sha256` hex string
+
+Fields: `schema`, `writer`, `seq`, `prev_entry_sha256`, `type`, `time`, `time_quality`, `recorded_at`, `kind`, `operation`, `action`, `operator`, `agent`, `system`, `via`, `amount`, `outcome`, `basis`, `refers_to`, `reference`, `source`, `source_id`, `evidence`, `imported`, `entry_sha256`, `signatures`.
+
+## Operator registry
+Kept in the record itself, as operator entries with `system` `operator registry` and `evidence.registry`:
+- `{"change": "add", "operator": <name>, "keys": [{alg, public_key}, ...]}`: adds keys
+- `{"change": "rotate", ...}`: replaces that operator's keys with `keys`
+- `{"change": "revoke", "operator": <name>, "keys": [...]}`: removes the listed keys, or all of them when `keys` is empty
+
+A key is valid for an operator's entries recorded from its registry entry's `recorded_at` until revoked. The first registry entry in the record signs itself with the keys it adds; every later one must be signed by an operator already active. A signed operator entry needs a valid signature for every algorithm its operator has an active key for.
+
+## Unsigned entries
+Only imported entries may be unsigned. An operator covers them with a signed attestation in the same chain: `kind` `attestation`, `evidence.covers` `{seq, entry_sha256}`, naming an earlier entry in that chain. It covers every unsigned imported entry up to that seq. Reconstructed history is vouched for by a signature made now, never signed backdated.
+
+## Repo layout
+- `record.json`: `{"schema": "coeternal.record/v1"}`, which marks a directory as a record for `cmd/verify`
+- `entries/YYYY/MM/DD/<HHMMSS>-<writer>-<seq>-<hash12>.json`: one entry per file, by its `time` in UTC; writer with `/` as `-`
+- `private/<writer>/<seq>.age`: the private file for that entry, if it has one (format in a later change)
+
+## Checking
+```
+go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <record repo dir>
+```
+- every writer's chain is complete and in order, every hash checks out
+- company entries are signed by keys the company's own attestations name
+- operator entries are signed by keys the registry names for that operator at the time
+- every unsigned entry is imported and covered by a later signed attestation
+- every `refers_to` points at an entry that exists
+
+## Importing history
+```
+go run ./cmd/record-import -out <record dir> -company <company-log clone> -operator-log <operator-log/entries.jsonl>
+```
+- company log entries are copied unchanged, byte for byte the mirror's files
+- operator log v1 entries become unsigned `operator report`s in that operator's chain, re-hashed with RFC 8785, `imported` naming their original seq and hash; `refers_to` renumbered into the new chain
+- the sources are only read; nothing is written unless the whole record passes its check; running it again adds only new company entries
+- the Drive Sheet's rows after operator log seq 68 come in a later change, from a final CSV export, with their private details moved to encrypted sidecars
+
+## Operator tools
+`cmd/record-op` writes an operator's own entries and never sees a private key:
+- `add-key`: a registry entry adding your SSH key (`ssh-keygen -t ed25519 -f ~/.ssh/coeternal_operator`)
+- `cover`: an attestation vouching for your chain so far, which covers its imported entries
+- `attach`: adds the signature you made with `ssh-keygen -Y sign -n coeternal-operator`, after checking it
+
+Each command prints the exact signing command to run.
