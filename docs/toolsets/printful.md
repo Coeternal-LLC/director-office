@@ -1,5 +1,7 @@
 # Printful (print-on-demand), in drafts
 
+**Deprecated (2026-12-08).** This branch is retained for historical reference. Active print-on-demand work uses [Printify](https://github.com/Coeternal-LLC/director-office/tree/feature/printify-orders).
+
 The manager can browse Printful's catalog, render mockups, quote shipping and costs, and make draft orders. Printful neither charges nor produces a draft; confirming an order (which charges the account and starts production) is not built.
 
 ## Tools

@@ -1,5 +1,7 @@
 # Director office
 
+**Deprecated (2026-12-08).** This branch is retained for historical reference. Active print-on-demand work uses [Printify](https://github.com/Coeternal-LLC/director-office/tree/feature/printify-orders).
+
 The always-on service that houses Coeternal's Director: it receives requests, calls the Director model, and writes the company log. The Director is the model; this is its office. Dry-run stage.
 
 Written in Go: one static binary, standard library plus Cloudflare's circl for SLH-DSA, in an image built from `scratch` that rebuilds to the same digest (see `deploy/README.md`).
