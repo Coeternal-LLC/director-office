@@ -305,3 +305,24 @@ func TestManagerSetUpFromToolsets(t *testing.T) {
 		t.Fatalf("identity %v", info)
 	}
 }
+
+func TestToolsetKeys(t *testing.T) {
+	cfg := testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t))
+	cfg.ManagerAPIKey = "m"
+	s, _ := start(t, cfg)
+	env := func(k string) string { return map[string]string{"MERCH_STABLEMERCH": "on"}[k] }
+
+	// No TEE here: a toolset that needs its own key is off, and says why.
+	s.office.Manager, s.managerErr, s.tsKeys, s.tsAccounts = nil, "", nil, nil
+	s.setUpManager(cfg, env)
+	if !strings.Contains(s.toolsetsOff["merch"], "TEE") || s.office.Manager != nil {
+		t.Fatalf("%v %q", s.toolsetsOff, s.managerErr)
+	}
+	// With a key function, it is on and its account is listed for the attestation.
+	s.office.Manager, s.managerErr = nil, ""
+	s.tsKeys = func(domain, alg string) ([]byte, error) { return bytes.Repeat([]byte{7}, 32), nil }
+	s.setUpManager(cfg, env)
+	if s.office.Manager == nil || len(s.tsAccounts) != 1 {
+		t.Fatalf("%q %v", s.managerErr, s.tsAccounts)
+	}
+}

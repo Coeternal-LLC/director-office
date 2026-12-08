@@ -65,6 +65,10 @@ jobs:
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
+          # Print-on-demand drafts through StableMerch (internal/toolsets/merch); the paid step is not
+          # built. The test ship-to address comes from a secret, and never reaches the log.
+          sed -i '/REASONING_EFFORT:/a\      MERCH_STABLEMERCH: "on"\n      MERCH_TEST_SHIP_TO: ${MERCH_TEST_SHIP_TO}' staging-compose.yml
+          grep -q 'MERCH_STABLEMERCH: "on"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -78,6 +82,8 @@ jobs:
           MANAGER_API_KEY: ${{ secrets.STAGING_OPENROUTER_API_KEY }}
           # toolset: bank
           INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
+          # toolset: merch (staging only)
+          MERCH_TEST_SHIP_TO: ${{ secrets.STAGING_MERCH_TEST_SHIP_TO }}
           # toolset: browser
           # toolset: design
           # toolset: printify
@@ -94,6 +100,8 @@ jobs:
             echo "TRIGGER_TOKEN="
             # toolset: bank
             echo "INCREASE_API_KEY=$INCREASE_API_KEY"
+            # toolset: merch (staging only); single quotes keep the JSON whole
+            echo "MERCH_TEST_SHIP_TO='$MERCH_TEST_SHIP_TO'"
             # toolset: browser
             # toolset: design
             # toolset: printify
