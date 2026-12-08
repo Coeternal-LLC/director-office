@@ -67,14 +67,14 @@ jobs:
           grep -q 'ANCHOR_CHAIN_ID: "84532"' staging-compose.yml
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
+          sed -i '/SHOP: testnet/a\      STOREFRONT_BUCKET: ${STOREFRONT_BUCKET}\n      STOREFRONT_PUBLIC_URL: ${STOREFRONT_PUBLIC_URL}\n      STOREFRONT_ACCESS_KEY_ID: ${STOREFRONT_ACCESS_KEY_ID}\n      STOREFRONT_SECRET_ACCESS_KEY: ${STOREFRONT_SECRET_ACCESS_KEY}' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
-          # Print-on-demand through StableMerch and Printify (internal/toolsets/merch, printify); neither
-          # can pay. The test ship-to address comes from a secret and never reaches the log.
+          # Printify is the demo print connector. The test ship-to address comes from a secret and never reaches the log.
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
           # Printify shop to manual order approval (new shops send orders to production, and charge,
           # after 24 hours).
-          sed -i '/REASONING_EFFORT:/a\      MERCH_STABLEMERCH: "on"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
-          grep -q 'MERCH_STABLEMERCH: "on"' staging-compose.yml
+          sed -i '/REASONING_EFFORT:/a\      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
+          grep -q 'BANK_TRANSFER_LIMIT_CENTS: "0"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       # A GitHub-signed (Sigstore) statement that this workflow run, at this commit, built this
@@ -99,6 +99,10 @@ jobs:
           # toolset: bank
           INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
           # toolsets: merch and printify (staging only)
+          STOREFRONT_BUCKET: ${{ vars.STAGING_STOREFRONT_BUCKET }}
+          STOREFRONT_PUBLIC_URL: ${{ vars.STAGING_STOREFRONT_PUBLIC_URL }}
+          STOREFRONT_ACCESS_KEY_ID: ${{ secrets.STAGING_STOREFRONT_ACCESS_KEY_ID }}
+          STOREFRONT_SECRET_ACCESS_KEY: ${{ secrets.STAGING_STOREFRONT_SECRET_ACCESS_KEY }}
           TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
           PRINTIFY_API_TOKEN: ${{ secrets.STAGING_PRINTIFY_API_TOKEN }}
           # toolset: browser
@@ -127,6 +131,16 @@ jobs:
             # toolset: design
             # toolset: printify
           } > staging.env
+          python3 - <<'STORE_ENV'
+          import os
+          from pathlib import Path
+          with Path("staging.env").open("a") as dest:
+              for name in ("STOREFRONT_BUCKET", "STOREFRONT_PUBLIC_URL", "STOREFRONT_ACCESS_KEY_ID", "STOREFRONT_SECRET_ACCESS_KEY"):
+                  value = os.environ.get(name, "")
+                  if any(c in value for c in "\r\n"):
+                      raise ValueError("Invalid multiline storefront setting")
+                  dest.write(f"{name}={value}\n")
+          STORE_ENV
           if $phala cvms get "$CVM" --json > before.json 2>/dev/null && jq -e '.success != false' before.json >/dev/null; then
             # Never touch production: the CVM found must be staging, not the on-chain app.
             jq -e --arg n "$CVM" '[.. | objects | .name? // empty] | index($n) != null' before.json >/dev/null \

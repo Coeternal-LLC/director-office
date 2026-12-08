@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	_ "github.com/Coeternal-LLC/director-office/internal/toolsets/merch" // Test the generic TEE-key injection path.
 	"net"
 	"net/http"
 	"net/http/httptest"

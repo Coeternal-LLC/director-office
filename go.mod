@@ -11,5 +11,7 @@ require (
 require (
 	filippo.io/age v1.4.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
+	github.com/aws/aws-sdk-go-v2 v1.39.6 // indirect
+	github.com/aws/smithy-go v1.23.2 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 )

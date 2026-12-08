@@ -30,6 +30,7 @@ import (
 type Model interface {
 	Describe() map[string]any
 	Complete(messages []map[string]any) (model.Call, error)
+	CompleteWith(messages []map[string]any, extra map[string]any) (model.Call, error)
 }
 
 type Office struct {
@@ -182,6 +183,14 @@ func Messages(bundle map[string]any) ([]map[string]any, error) {
 // even when the call fails, so no intent is left open unless the process dies mid-call. caller is
 // the authenticated caller's name; it is recorded in the intent's input but not shown to the model.
 func (o *Office) Decide(caller string, request map[string]any) (intent, result entry.Entry, err error) {
+	return o.DecideForm(caller, request, nil)
+}
+
+// DecideForm is Decide with a decision form: the form's acts are offered as tools, the form is
+// recorded in the intent's input (as decision_form), and the act filed is read into the result's
+// output as `decision` (see decision.go). With a form, the answer is the act: a response that
+// filed one counts as an answer even with no text.
+func (o *Office) DecideForm(caller string, request map[string]any, form *DecisionForm) (intent, result entry.Entry, err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	ch, err := o.charter()
@@ -189,6 +198,13 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 		return nil, nil, fmt.Errorf("reading charter: %w", err)
 	}
 	bundle := map[string]any{"charter": ch, "request": request, "caller": caller}
+	bundle["decision_form"] = nil // A new advisory call cannot change board standing.
+	var extra map[string]any
+	if form != nil {
+		choice := "auto"
+		bundle["decision_form"] = map[string]any{"name": form.Name, "tools": form.Tools(), "tool_choice": choice}
+		extra = map[string]any{"tools": form.Tools(), "tool_choice": choice}
+	}
 	ref, err := jcs.Hash(bundle)
 	if err != nil {
 		return nil, nil, err
@@ -216,7 +232,11 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	outcome, output := "failure", any(nil)
 	msgs, err := Messages(bundle)
 	if err == nil {
-		call, err = o.Model.Complete(msgs)
+		if extra != nil {
+			call, err = o.Model.CompleteWith(msgs, extra)
+		} else {
+			call, err = o.Model.Complete(msgs)
+		}
 	}
 	switch ce := err.(type) {
 	case nil:
@@ -225,7 +245,13 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 		out := model.ExtractOutput(call["response"])
 		out["receipt"] = model.ReceiptStatus(call)
 		outcome = "success"
-		if strings.TrimSpace(entry.Str(out["content"])) == "" {
+		answered := strings.TrimSpace(entry.Str(out["content"])) != ""
+		if form != nil {
+			d := form.Read(call["response"])
+			out["decision"] = d
+			answered = answered || d["status"] != "missing"
+		}
+		if !answered {
 			outcome, out["problem"] = "failure", "the provider responded, but the response holds no answer"
 		}
 		output = out
