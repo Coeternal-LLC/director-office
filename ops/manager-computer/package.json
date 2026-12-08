@@ -1,0 +1,18 @@
+{
+  "name": "manager-computer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p . && node --experimental-strip-types --test test/*.test.ts",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/sandbox": "1.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261207.1",
+    "typescript": "6.0.3",
+    "wrangler": "4.171.1"
+  }
+}
