@@ -11,6 +11,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g wrangler@4.171.1 \
   && mkdir -p /workspace
+COPY --chmod=0755 webfront.mjs /usr/local/bin/webfront
 COPY step.sh /usr/local/bin/step
 RUN chmod 0755 /usr/local/bin/step
 WORKDIR /workspace

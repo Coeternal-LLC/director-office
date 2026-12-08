@@ -19,3 +19,8 @@ The manager can browse Printful's catalog, render mockups, quote shipping and co
 
 ## Settings
 - `PRINTFUL_API_KEY` (staging secret `STAGING_PRINTFUL_API_KEY`), `PRINTFUL_STORE_ID` (optional when the token sees one store), `PRINTFUL_DESIGN_BASE_URL`, `TEST_SHIP_TO` (staging secret `STAGING_TEST_SHIP_TO`, shared with the merch toolset)
+
+The manager can use `printful_stores` and `printful_select_store` before its first
+catalog or draft-order call. A successful selection is recorded in the company
+log and survives an office restart. If staging sets the optional repository
+variable `STAGING_PRINTFUL_STORE_ID`, the manager can only select that store.

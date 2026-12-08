@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -27,8 +29,9 @@ type Printful struct {
 	client     *printful.Client
 	designBase string
 	ship       *printful.Recipient
-	storeOnce  sync.Once
-	storeErr   error
+	mu         sync.Mutex
+	log        tools.LogReader
+	pinned     string
 }
 
 func New(env tools.Env) (tools.Toolset, string, error) {
@@ -44,7 +47,7 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	p := &Printful{client: c, designBase: strings.TrimRight(env("PRINTFUL_DESIGN_BASE_URL"), "/")}
+	p := &Printful{client: c, pinned: c.StoreID, designBase: strings.TrimRight(env("PRINTFUL_DESIGN_BASE_URL"), "/")}
 	if v := env("TEST_SHIP_TO"); v != "" {
 		var r printful.Recipient
 		if err := json.Unmarshal([]byte(v), &r); err != nil {
@@ -73,7 +76,7 @@ func (p *Printful) Notes() string {
 	if p.designBase == "" {
 		n += " No design address is set, so mockups, quotes and draft orders will refuse."
 	}
-	return n
+	return n + " Use printful_stores to inspect available stores and printful_select_store to set the active store for subsequent tools."
 }
 
 var (
@@ -92,6 +95,8 @@ func (p *Printful) Specs() []tools.Spec {
 		withShip[k] = v
 	}
 	return []tools.Spec{
+		{Name: "printful_stores", Operation: "read", Description: "List available Printful store IDs and names, and the selected store."},
+		{Name: "printful_select_store", Operation: "configure", Description: "Select an available Printful store for subsequent operations.", Params: map[string]any{"store_id": tools.Integer("Printful store ID")}, Required: []string{"store_id"}},
 		{Name: "printful_catalog", Operation: "read", Description: "Browse Printful's catalog of products.",
 			Params: map[string]any{"limit": tools.Integer("1 to 100, default 20"), "offset": tools.Integer("from 0"),
 				"category_ids": tools.String("optional comma-separated category ids")}},
@@ -115,29 +120,50 @@ func (p *Printful) Specs() []tools.Spec {
 	}
 }
 
-// store finds the store id once, when the token can see exactly one store.
-func (p *Printful) store() error {
-	if p.client.StoreID != "" {
-		return nil
+func (p *Printful) UseLog(log tools.LogReader) { p.log = log }
+
+func (p *Printful) selected() string {
+	if p.pinned != "" {
+		return p.pinned
 	}
-	p.storeOnce.Do(func() {
-		s, err := p.client.Stores()
-		if err != nil {
-			p.storeErr = fmt.Errorf("finding the store: %w", err)
-			return
+	if p.log != nil {
+		all := p.log.All()
+		for i := len(all) - 1; i >= 0; i-- {
+			e := all[i]
+			if e["action"] == "manager tool: printful_select_store" && e["kind"] == "result" && e["role"] == "manager" && e["outcome"] == "success" {
+				out, _ := e["output"].(map[string]any)
+				r, _ := out["result"].(map[string]any)
+				if id := entry.Str(r["store_id"]); id != "" {
+					return id
+				}
+			}
 		}
-		d, _ := s["data"].([]any)
-		if len(d) != 1 {
-			p.storeErr = fmt.Errorf("the token sees %d stores; set PRINTFUL_STORE_ID", len(d))
-			return
+	}
+	return ""
+}
+
+func (p *Printful) stores() ([]map[string]string, error) {
+	c := *p.client
+	c.StoreID = ""
+	reply, err := c.Stores()
+	if err != nil {
+		return nil, err
+	}
+	data, _ := reply["data"].([]any)
+	list := []map[string]string{}
+	for _, v := range data {
+		row, _ := v.(map[string]any)
+		id, ok := entry.Int(row["id"])
+		if !ok || id <= 0 {
+			return nil, fmt.Errorf("invalid Printful store ID")
 		}
-		st, _ := d[0].(map[string]any)
-		p.client.StoreID = strings.TrimSuffix(fmt.Sprint(st["id"]), ".0")
-		if f, ok := st["id"].(float64); ok {
-			p.client.StoreID = fmt.Sprintf("%d", int64(f))
+		sid := strconv.Itoa(id)
+		if p.pinned != "" && p.pinned != sid {
+			continue
 		}
-	})
-	return p.storeErr
+		list = append(list, map[string]string{"id": sid, "name": entry.Str(row["name"])})
+	}
+	return list, nil
 }
 
 func (p *Printful) item(a map[string]any, ext string) (printful.Item, string, error) {
@@ -222,8 +248,38 @@ func withhold(v any) any {
 }
 
 func (p *Printful) Run(c tools.Call) (tools.Result, error) {
-	if err := p.store(); err != nil {
-		return tools.Result{}, err
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	selected := p.selected()
+	if c.Name == "printful_stores" || c.Name == "printful_select_store" {
+		list, err := p.stores()
+		if err != nil {
+			return tools.Result{}, err
+		}
+		if c.Name == "printful_stores" {
+			return tools.Result{Output: map[string]any{"stores": list, "selected": selected}}, nil
+		}
+		id, ok := tools.Int(c.Args, "store_id")
+		if ok && p.log != nil {
+			for _, s := range list {
+				if s["id"] == strconv.FormatInt(int64(id), 10) {
+					return tools.Result{Output: map[string]any{"store_id": s["id"]}}, nil
+				}
+			}
+		}
+		return tools.Result{}, fmt.Errorf("choose an available store with the office log enabled")
+	}
+	if selected != "" {
+		p.client.StoreID = selected
+	} else if p.client.StoreID == "" {
+		list, err := p.stores()
+		if err != nil {
+			return tools.Result{}, err
+		}
+		if len(list) != 1 {
+			return tools.Result{}, fmt.Errorf("use printful_select_store to choose one of %d available stores", len(list))
+		}
+		p.client.StoreID = list[0]["id"]
 	}
 	a := c.Args
 	var out any

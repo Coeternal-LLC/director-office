@@ -27,3 +27,10 @@ command is logged before it runs and its report after.
 ## Not yet
 - payments: card numbers held in Core, card forms filled by the harness (needs the browser toolset)
 - the Director's `freeze_manager` act calling `POST /token/revoke` (needs decision forms)
+
+In the sandbox, `webfront init` creates an editable index.html in the working
+directory. Use inline styles and scripts for this single-file site. Run
+`webfront preview` and check localhost:8787 in the same shell step. With the
+Sites dispatcher and a routed hostname provisioned, `webfront publish HOST`
+uploads the page as a user Worker in the dispatcher's sites namespace. Supply
+the manager's deployed sandbox URL in the repository variable STAGING_COMPUTER_URL.

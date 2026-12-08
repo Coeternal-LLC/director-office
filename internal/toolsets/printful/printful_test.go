@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
 
@@ -124,5 +125,49 @@ func TestRun(t *testing.T) {
 	orderStatus = "pending"
 	if _, err := p.Run(tools.Call{Name: "printful_delete_draft_order", Args: map[string]any{"order_id": "987"}}); err == nil {
 		t.Fatal("a charged order must not be deleted here")
+	}
+}
+
+type recordedStores []entry.Entry
+
+func (r recordedStores) All() []entry.Entry { return r }
+
+func TestManagerStoreSelection(t *testing.T) {
+	var header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get("X-PF-Store-Id")
+		if r.URL.Path == "/v2/stores" {
+			io.WriteString(w, `{"data":[{"id":3,"name":"One"},{"id":4,"name":"Two"}]}`)
+			return
+		}
+		io.WriteString(w, `{"data":[]}`)
+	}))
+	defer srv.Close()
+	conf := map[string]string{"PRINTFUL_API_KEY": "test", "PRINTFUL_BASE_URL": srv.URL}
+	create := func() *Printful {
+		ts, _, err := New(envOf(conf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ts.(*Printful)
+	}
+	p := create()
+	p.UseLog(recordedStores{})
+	choose := tools.Call{Name: "printful_select_store", Args: map[string]any{"store_id": float64(4)}}
+	res, err := p.Run(choose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := recordedStores{{"kind": "result", "role": "manager", "action": "manager tool: printful_select_store", "outcome": "success", "output": map[string]any{"result": res.Output}}}
+	p = create()
+	p.UseLog(log)
+	if _, err = p.Run(tools.Call{Name: "printful_catalog"}); err != nil || header != "4" {
+		t.Fatalf("restored store %q: %v", header, err)
+	}
+	conf["PRINTFUL_STORE_ID"] = "3"
+	p = create()
+	p.UseLog(log)
+	if _, err = p.Run(choose); err == nil {
+		t.Fatal("overrode operator pin")
 	}
 }

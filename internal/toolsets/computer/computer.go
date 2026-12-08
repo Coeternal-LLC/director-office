@@ -80,6 +80,8 @@ func (c *Computer) Notes() string {
 		"The internet is reachable only through the office's proxy: package registries, GitHub and the Cloudflare API. "+
 		"Use wrangler for Cloudflare, against the company's Sites account (CLOUDFLARE_ACCOUNT_ID is set); "+
 		"the proxy adds your credentials, so never set or ask for a token. "+
+		"For a storefront, run webfront init in an empty project folder, author index.html with write_file, "+
+		"test it with webfront preview on localhost:8787, then run webfront publish <routed company hostname>. "+
 		"Everything you run, write and send is recorded.", c.TimeoutS)
 }
 
