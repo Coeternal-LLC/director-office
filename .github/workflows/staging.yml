@@ -34,6 +34,7 @@ env:
   PRODUCTION_APP_ID: 3e3b98d2063fe0568e0ad99763e49527023dac72
 jobs:
   ship:
+    environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -52,6 +53,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push (one build; staging skips the reproducibility check)
+        env:
+          ASTRA_CALLER_SHA256: ${{ vars.STAGING_ASTRA_TRIGGER_SHA256 }}
         run: |
           set -euo pipefail
           docker buildx build --provenance=false --sbom=false -f deploy/Dockerfile \
@@ -62,6 +65,20 @@ jobs:
           # Same compose as production, pointing at the staging image.
           sed "s#director-office@sha256:[0-9a-f]\{64\}#director-office@$digest#" deploy/docker-compose.yml > staging-compose.yml
           grep -q "$digest" staging-compose.yml
+          python3 - <<'CALLERS'
+          import json, os, re
+          from pathlib import Path
+          digest = os.environ.get("ASTRA_CALLER_SHA256")
+          if digest:
+              if not re.fullmatch("[a-f0-9]{64}", digest):
+                  raise ValueError("Invalid Astra caller digest")
+              path = Path("staging-compose.yml")
+              text = path.read_text()
+              callers = re.search(r"TRIGGER_TOKENS_SHA256: '([^']+)'", text)
+              value = json.loads(callers[1])
+              value["astra"] = digest
+              path.write_text(text[:callers.start(1)] + json.dumps(value) + text[callers.end(1):])
+          CALLERS
           # Staging anchors to Base Sepolia (free test ETH) every 10 minutes when anything changed.
           sed -i '/REASONING_EFFORT:/a\      ANCHOR_CHAIN_ID: "84532"\n      ANCHOR_RPC_URL: https://sepolia.base.org\n      ANCHOR_INTERVAL: 10m' staging-compose.yml
           grep -q 'ANCHOR_CHAIN_ID: "84532"' staging-compose.yml
