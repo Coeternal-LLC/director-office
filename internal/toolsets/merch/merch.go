@@ -145,6 +145,8 @@ func (m *Merch) Specs() []tools.Spec {
 			Params: map[string]any{"draft_id": tools.String("Draft id"),
 				"ship_to": tools.String(`"test": the test address in the office's settings (the only choice for now)`)},
 			Required: []string{"draft_id", "ship_to"}},
+		{Name: "merch_retry_draft", Operation: "update", Description: "Retry a draft whose status is failed_retryable.",
+			Params: map[string]any{"draft_id": tools.String("Draft id")}, Required: []string{"draft_id"}},
 		{Name: "merch_cancel_draft", Operation: "cancel", Description: "Cancel an unpaid draft.",
 			Params: map[string]any{"draft_id": tools.String("Draft id")}, Required: []string{"draft_id"}},
 	}
@@ -218,6 +220,8 @@ func (m *Merch) Run(c tools.Call) (tools.Result, error) {
 			// The body can echo the address back (ADDRESS_CORRECTION_REQUIRED): keep only the code.
 			err = fmt.Errorf("stablemerch %d %s: the order was not prepared", e.Status, e.Code)
 		}
+	case "merch_retry_draft":
+		out, err = m.client.Retry(tools.Str(a, "draft_id"))
 	case "merch_cancel_draft":
 		out, err = m.client.Cancel(tools.Str(a, "draft_id"))
 	default:

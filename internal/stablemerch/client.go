@@ -201,6 +201,15 @@ func (c *Client) Drafts(page int) (map[string]any, error) {
 	return out, c.do("GET", fmt.Sprintf("/api/drafts?page=%d&per_page=20", page), nil, &out)
 }
 
+// Retry asks StableMerch to retry a draft that failed in a retryable way.
+func (c *Client) Retry(id string) (map[string]any, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	return out, c.do("POST", "/api/drafts/"+id+"/retry", map[string]any{}, &out)
+}
+
 func (c *Client) Cancel(id string) (map[string]any, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
