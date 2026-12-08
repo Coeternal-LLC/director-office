@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"io"
 	"net/http"
 	"sort"
@@ -255,5 +256,26 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /shop/products", s.shopProducts)
 	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
 	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
+	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	return mux
+}
+
+// serveDesign serves the company's built-in designs (internal/designs), for printers that fetch
+// print files by URL. The ETag is the file's SHA-256, the digest the log names.
+func serveDesign(w http.ResponseWriter, r *http.Request) {
+	name, ok := strings.CutSuffix(r.PathValue("file"), ".png")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := designs.PNG(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	sum, _ := designs.SHA256(name)
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("ETag", `"`+sum+`"`)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(b)
 }

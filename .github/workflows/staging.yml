@@ -65,9 +65,10 @@ jobs:
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
-          # Print-on-demand drafts through StableMerch (internal/toolsets/merch); the paid step is not
-          # built. The test ship-to address comes from a secret, and never reaches the log.
-          sed -i '/REASONING_EFFORT:/a\      MERCH_STABLEMERCH: "on"\n      MERCH_TEST_SHIP_TO: ${MERCH_TEST_SHIP_TO}' staging-compose.yml
+          # Print-on-demand drafts through StableMerch and Printful (internal/toolsets/merch, printful);
+          # neither can pay. The test ship-to address comes from a secret and never reaches the log;
+          # Printful fetches the company's designs from this office's /designs route.
+          sed -i '/REASONING_EFFORT:/a\      MERCH_STABLEMERCH: "on"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTFUL_API_KEY: ${PRINTFUL_API_KEY}\n      PRINTFUL_DESIGN_BASE_URL: https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network/designs' staging-compose.yml
           grep -q 'MERCH_STABLEMERCH: "on"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
@@ -82,8 +83,9 @@ jobs:
           MANAGER_API_KEY: ${{ secrets.STAGING_OPENROUTER_API_KEY }}
           # toolset: bank
           INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
-          # toolset: merch (staging only)
-          MERCH_TEST_SHIP_TO: ${{ secrets.STAGING_MERCH_TEST_SHIP_TO }}
+          # toolsets: merch and printful (staging only)
+          TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
+          PRINTFUL_API_KEY: ${{ secrets.STAGING_PRINTFUL_API_KEY }}
           # toolset: browser
           # toolset: design
           # toolset: printify
@@ -100,8 +102,9 @@ jobs:
             echo "TRIGGER_TOKEN="
             # toolset: bank
             echo "INCREASE_API_KEY=$INCREASE_API_KEY"
-            # toolset: merch (staging only); single quotes keep the JSON whole
-            echo "MERCH_TEST_SHIP_TO='$MERCH_TEST_SHIP_TO'"
+            # toolsets: merch and printful (staging only); single quotes keep the JSON whole
+            echo "TEST_SHIP_TO='$TEST_SHIP_TO'"
+            echo "PRINTFUL_API_KEY=$PRINTFUL_API_KEY"
             # toolset: browser
             # toolset: design
             # toolset: printify
