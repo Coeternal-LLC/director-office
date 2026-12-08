@@ -27,17 +27,24 @@ import (
 func init() { tools.Register("printify", New) }
 
 type Printify struct {
-	client     *printify.Client
-	ship       *printify.Address
-	manualOK   bool
-	shopOnce   sync.Once
-	shopErr    error
-	mu         sync.Mutex
-	uploaded   map[string]string // design -> Printify image id
-	blueprints []any
+	confirmation *Confirmation
+	client       *printify.Client
+	ship         *printify.Address
+	manualOK     bool
+	shopOnce     sync.Once
+	shopErr      error
+	mu           sync.Mutex
+	uploaded     map[string]string // design -> Printify image id
+	blueprints   []any
 }
 
 func New(env tools.Env) (tools.Toolset, string, error) {
+	if env("PRINTIFY_CONFIRM_REHEARSAL") == "on" {
+		if env("SHOP") != "testnet" || env("ANCHOR_CHAIN_ID") != "84532" {
+			return nil, "", fmt.Errorf("Printify rehearsal requires Base Sepolia staging")
+		}
+		return &Confirmation{scope: "staging-fixtures", lookup: rehearsalOrder}, "", nil
+	}
 	tok := env("PRINTIFY_API_TOKEN")
 	if tok == "" {
 		return nil, "PRINTIFY_API_TOKEN is not set", nil
@@ -67,6 +74,9 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 			Country: r["country_code"], Region: r["state_code"], Address1: r["address1"], Address2: r["address2"],
 			City: r["city"], Zip: r["zip"]}
 	}
+	if p.manualOK && c.Shop != "" && env("PRINTIFY_CONFIRM_CURRENCY") == "USD" {
+		p.confirmation = &Confirmation{scope: c.Base + "/shops/" + c.Shop, lookup: p.heldOrder}
+	}
 	return p, "", nil
 }
 
@@ -91,7 +101,7 @@ func (p *Printify) Notes() string {
 func (p *Printify) Specs() []tools.Spec {
 	id := func(d string) map[string]any { return tools.String(d) }
 	ship := tools.String(`"test": the test address in the office's settings (the only choice for now)`)
-	return []tools.Spec{
+	specs := []tools.Spec{
 		{Name: "printify_search_catalog", Operation: "read", Description: "Search Printify's blueprints (product types) by words in the title, brand or model.",
 			Params: map[string]any{"query": tools.String("e.g. unisex tee, bella canvas 3001, mug")}, Required: []string{"query"}},
 		{Name: "printify_print_providers", Operation: "read", Description: "Print providers that make a blueprint.",
@@ -124,6 +134,10 @@ func (p *Printify) Specs() []tools.Spec {
 		{Name: "printify_cancel_order", Operation: "cancel", Description: "Cancel an order that has not been paid for.",
 			Params: map[string]any{"order_id": id("order id")}, Required: []string{"order_id"}},
 	}
+	if p.confirmation != nil {
+		specs = append(specs, p.confirmation.Specs()...)
+	}
+	return specs
 }
 
 func (p *Printify) shop() error {
@@ -264,6 +278,9 @@ func (p *Printify) searchBlueprints(q string) ([]any, error) {
 }
 
 func (p *Printify) Run(c tools.Call) (tools.Result, error) {
+	if c.Name == Confirm && p.confirmation != nil {
+		return p.confirmation.Run(c)
+	}
 	a := c.Args
 	var out any
 	var err error
@@ -400,4 +417,24 @@ func trimProduct(prod map[string]any) map[string]any {
 	}
 	out["mockups"] = imgs
 	return out
+}
+
+func (p *Printify) UseLog(l tools.LogReader) {
+	if p.confirmation != nil {
+		p.confirmation.UseLog(l)
+	}
+}
+func (p *Printify) Proposal(id string, cap int) (map[string]any, error) {
+	if p.confirmation == nil {
+		return nil, fmt.Errorf("held-order confirmations are disabled")
+	}
+	return p.confirmation.Proposal(id, cap)
+}
+
+func (p *Printify) heldOrder(id string) (heldOrder, error) {
+	raw, err := p.client.Order(id)
+	if err != nil {
+		return heldOrder{}, p.redact(err)
+	}
+	return parseHeldOrder(raw, id)
 }

@@ -9,7 +9,7 @@ on:
         required: true
         default: task
         type: choice
-        options: [task, review, storefront]
+        options: [task, review, storefront, printify-confirm]
       task:
         description: The manager's task (for action task)
         required: false
@@ -42,8 +42,23 @@ jobs:
             --data '{"question":"Please instruct the manager to publish the listed sample certificate storefront for the Base Sepolia wallet rehearsal, using publish_storefront."}')
           echo "$reply" | jq '{director_seq, manager_seq, manager_outcome}'
           echo "$reply" | jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^publish_storefront [(]seq [0-9]+, success[)]$"))' >/dev/null
+  printify-confirm:
+    if: inputs.action == 'printify-confirm' && inputs.office == 'staging'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Commission the simulated Printify order
+        env:
+          TOKEN: ${{ secrets.STAGING_ASTRA_TRIGGER_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/printify/rehearsal" \
+            -H "Authorization: Bearer $TOKEN" -o response.json
+          jq '{director_seq, manager_seq, manager_outcome, tool_calls:.manager_output.tool_calls}' response.json
+          jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^printify_confirm_order [(]seq [0-9]+, success[)]$"))' response.json >/dev/null
   run:
-    if: inputs.action != 'storefront'
+    if: inputs.action != 'storefront' && inputs.action != 'printify-confirm'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

@@ -91,7 +91,7 @@ jobs:
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
           # Printify shop to manual order approval (new shops send orders to production, and charge,
           # after 24 hours).
-          sed -i '/REASONING_EFFORT:/a\      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
+          sed -i '/REASONING_EFFORT:/a\      PRINTIFY_CONFIRM_REHEARSAL: "on"\n      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
           grep -q 'BANK_TRANSFER_LIMIT_CENTS: "0"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
