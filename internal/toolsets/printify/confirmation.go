@@ -18,10 +18,11 @@ const (
 )
 
 type Confirmation struct {
-	log    tools.LogReader
-	lookup func(string) (heldOrder, error)
-	scope  string
-	mu     sync.Mutex
+	log             tools.LogReader
+	lookup          func(string) (heldOrder, error)
+	scope           string
+	simulateRelease func(string) error
+	mu              sync.Mutex
 	// Covers the interval between tool execution and the office appending its result.
 	pending map[string]bool
 }
@@ -160,7 +161,14 @@ func (p *Confirmation) Run(c tools.Call) (tools.Result, error) {
 		p.pending = map[string]bool{}
 	}
 	p.pending[id] = true
-	return tools.Result{Output: map[string]any{"status": "confirmed", "scope": p.scope, "order_id": id, "authorization_seq": seq, "product_id": o.product, "variant_id": o.variant, "quantity": o.quantity, "item_cents": o.item, "shipping_cents": o.shipping, "tax_cents": o.tax, "total_cents": total, "currency": "USD", "sent_to_production": false}}, nil
+	simulated := false
+	if p.simulateRelease != nil {
+		if err := p.simulateRelease(id); err != nil {
+			return tools.Result{}, fmt.Errorf("simulated confirmation outcome uncertain: %w", err)
+		}
+		simulated = true
+	}
+	return tools.Result{Output: map[string]any{"status": "confirmed", "scope": p.scope, "order_id": id, "authorization_seq": seq, "product_id": o.product, "variant_id": o.variant, "quantity": o.quantity, "item_cents": o.item, "shipping_cents": o.shipping, "tax_cents": o.tax, "total_cents": total, "currency": "USD", "sent_to_production": false, "simulated_vendor_acceptance": simulated}}, nil
 }
 
 func parseHeldOrder(raw map[string]any, id string) (heldOrder, error) {

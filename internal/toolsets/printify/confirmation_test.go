@@ -139,3 +139,32 @@ func TestHeldOrderConfirmationOnlyReadsVendor(t *testing.T) {
 		t.Fatalf("err=%v reads=%d", err, calls.Load())
 	}
 }
+
+func TestRehearsalExercisesSimulatedVendorAcceptance(t *testing.T) {
+	p, err := newRehearsalConfirmation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := grantFor(p, SampleOrder, 1500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.UseLog(h)
+	accepted := 0
+	send := p.simulateRelease
+	p.simulateRelease = func(id string) error { accepted++; return send(id) }
+	if _, err = p.Run(confirmCall("staging-shirt-order")); err == nil {
+		t.Fatal("accepted unauthorized order")
+	}
+	r, err := p.Run(confirmCall(SampleOrder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Run(confirmCall(SampleOrder)); err == nil {
+		t.Fatal("accepted replay")
+	}
+	out := r.Output.(map[string]any)
+	if accepted != 1 || out["simulated_vendor_acceptance"] != true || out["sent_to_production"] != false {
+		t.Fatal(out, accepted)
+	}
+}

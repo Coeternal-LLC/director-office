@@ -43,7 +43,8 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 		if env("SHOP") != "testnet" || env("ANCHOR_CHAIN_ID") != "84532" {
 			return nil, "", fmt.Errorf("Printify rehearsal requires Base Sepolia staging")
 		}
-		return &Confirmation{scope: "staging-fixtures", lookup: rehearsalOrder}, "", nil
+		c, err := newRehearsalConfirmation()
+		return c, "", err
 	}
 	tok := env("PRINTIFY_API_TOKEN")
 	if tok == "" {
