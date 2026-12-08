@@ -82,6 +82,9 @@ func (c *Computer) Notes() string {
 		"the proxy adds your credentials, so never set or ask for a token. "+
 		"For a storefront, run webfront init in an empty project folder, author index.html with write_file, "+
 		"test it with webfront preview on localhost:8787, then run webfront publish <routed company hostname>. "+
+		"For a site with server-side routes, write a module Worker and wrangler config in /workspace, "+
+		"then run wrangler deploy --dispatch-namespace sites. Name the Worker after the routed hostname, "+
+		"dropping leading www. and replacing dots with double hyphens. "+
 		"Everything you run, write and send is recorded.", c.TimeoutS)
 }
 

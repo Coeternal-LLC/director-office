@@ -68,7 +68,6 @@ jobs:
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           sed -i 's/COMPUTER_URL: ""/COMPUTER_URL: ${COMPUTER_URL}/' staging-compose.yml
-          sed -i '/SHOP: testnet/a\      PRINTFUL_API_KEY: ${PRINTFUL_API_KEY}\n      PRINTFUL_STORE_ID: ${PRINTFUL_STORE_ID}\n      PRINTFUL_DESIGN_BASE_URL: https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network/designs' staging-compose.yml
           grep -q 'SHOP: testnet'  staging-compose.yml
           # Print-on-demand through StableMerch and Printify (internal/toolsets/merch, printify); neither
           # can pay. The test ship-to address comes from a secret and never reaches the log.
@@ -103,8 +102,6 @@ jobs:
           # toolsets: merch and printify (staging only)
           TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
           COMPUTER_URL: ${{ vars.STAGING_COMPUTER_URL }}
-          PRINTFUL_STORE_ID: ${{ vars.STAGING_PRINTFUL_STORE_ID }}
-          PRINTFUL_API_KEY: ${{ secrets.STAGING_PRINTFUL_API_KEY }}
           PRINTIFY_API_TOKEN: ${{ secrets.STAGING_PRINTIFY_API_TOKEN }}
           # toolset: browser
           # toolset: computer
@@ -130,8 +127,6 @@ jobs:
             # toolsets: merch and printify (staging only); single quotes keep the JSON whole
             echo "TEST_SHIP_TO='$TEST_SHIP_TO'"
             echo "COMPUTER_URL=$COMPUTER_URL"
-            echo "PRINTFUL_STORE_ID=$PRINTFUL_STORE_ID"
-            echo "PRINTFUL_API_KEY=$PRINTFUL_API_KEY"
             echo "PRINTIFY_API_TOKEN=$PRINTIFY_API_TOKEN"
             # toolset: browser
             # toolset: computer
