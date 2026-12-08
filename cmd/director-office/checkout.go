@@ -147,12 +147,7 @@ func (s *server) storeDecision(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "staging shop or manager unavailable", 503)
 		return
 	}
-	var pub *storefront.Publisher
-	for _, ts := range s.office.Manager.Toolsets {
-		if p, ok := ts.(*storefront.Publisher); ok {
-			pub = p
-		}
-	}
+	pub := s.publisher()
 	if pub == nil {
 		http.Error(w, "storefront publisher not configured", 503)
 		return
@@ -198,4 +193,15 @@ func (s *server) storeDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *server) publisher() *storefront.Publisher {
+	if s.office.Manager != nil {
+		for _, toolset := range s.office.Manager.Toolsets {
+			if p, ok := toolset.(*storefront.Publisher); ok {
+				return p
+			}
+		}
+	}
+	return nil
 }

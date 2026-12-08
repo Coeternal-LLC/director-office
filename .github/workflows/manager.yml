@@ -41,7 +41,7 @@ jobs:
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
             --data '{"question":"Please instruct the manager to publish the listed sample certificate storefront for the Base Sepolia wallet rehearsal, using publish_storefront."}')
           echo "$reply" | jq '{director_seq, manager_seq, manager_outcome}'
-          echo "$reply" | jq -e '.manager_outcome == "success"' >/dev/null
+          echo "$reply" | jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^publish_storefront [(]seq [0-9]+, success[)]$"))' >/dev/null
   run:
     if: inputs.action != 'storefront'
     runs-on: ubuntu-24.04

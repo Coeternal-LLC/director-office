@@ -208,6 +208,14 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
 		return
 	}
+	if office.ValidAct(result) == "replace_manager" {
+		if p := s.publisher(); p != nil {
+			if _, err := p.Maintenance(); err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"result_seq": result["seq"], "detail": err.Error()})
+				return
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
 		"outcome": result["outcome"], "decision": office.Decision(result), "output": result["output"]})
 }

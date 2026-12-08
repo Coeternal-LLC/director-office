@@ -44,6 +44,7 @@ jobs:
           go-version-file: go.mod
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
+          node --test tools/test/checkout.test.mjs
           go vet ./... && go test -race -count=1 ./...
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0

@@ -51,3 +51,10 @@ func TestPublishAndFreeze(t *testing.T) {
 		t.Fatal(err, body)
 	}
 }
+
+func TestBoardReplacementFreezesStore(t *testing.T) {
+	result := entry.Entry{"kind": "result", "role": "director", "outcome": "success", "output": map[string]any{"decision": map[string]any{"form": "board review", "status": "valid", "act": "replace_manager"}}}
+	if !Frozen([]entry.Entry{result}) {
+		t.Fatal("valid replacement left checkout open")
+	}
+}

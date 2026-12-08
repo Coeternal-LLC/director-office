@@ -64,7 +64,7 @@ func Frozen(all []entry.Entry) bool {
 		}
 		o, _ := e["output"].(map[string]any)
 		d, _ := o["decision"].(map[string]any)
-		if d["form"] == Form && d["status"] == "valid" && d["act"] == "freeze_storefront" {
+		if d["status"] == "valid" && ((d["form"] == Form && d["act"] == "freeze_storefront") || (d["form"] == "board review" && d["act"] == "replace_manager")) {
 			return true
 		}
 	}
