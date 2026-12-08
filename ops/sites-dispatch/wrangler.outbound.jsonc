@@ -1,0 +1,15 @@
+// The outbound Worker for the sites namespace, deployed to Coeternal Sites. Director side.
+{
+  "name": "sites-outbound",
+  "account_id": "d460eb5d690f004321c84010859576de",
+  "main": "src/outbound.ts",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": false,
+  "vars": {
+    "CONTROL_URL": "https://sites-control.example.invalid",
+    // Record-only for now: every host allowed, every request recorded. Narrow it by pull request.
+    "EGRESS_ALLOW": "[\"*\"]"
+  },
+  // Secret: SITES_LOG_TOKEN, the token sites-control accepts on POST /egress.
+  "observability": { "enabled": true }
+}

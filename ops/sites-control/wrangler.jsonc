@@ -1,0 +1,12 @@
+// Deployed to Coeternal Core. The dispatcher and sites-outbound in Coeternal Sites call it.
+{
+  "name": "sites-control",
+  "account_id": "3d93b7eaf6bb5ac9039688a5540b82f3",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  // Secrets: OFFICE_TOKEN (the office, for POST /disabled), SITES_LOG_TOKEN (sites-outbound).
+  "kv_namespaces": [{ "binding": "CONTROL", "id": "set-after-creating-the-namespace" }],
+  "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "coeternal-archive" }],
+  "observability": { "enabled": true }
+}
