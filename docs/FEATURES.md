@@ -46,3 +46,6 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/sites-platform`: the Director's side of the company's websites (`ops/sites-dispatch`, `ops/sites-control`)
+  - dispatcher routes each hostname to its user Worker; disabled sites and freezes get a maintenance page
+  - outbound Worker records every request a site makes, in the Core archive
