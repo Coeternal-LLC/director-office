@@ -9,15 +9,43 @@ import (
 )
 
 // The board: the Director periodically reviews the manager's record and retains or replaces it.
-// A review only counts once the Director has actually decided; a failed or unparseable review
-// leaves the range open, so the next review covers it again. A "replace" decision stops the
-// manager it names (by id) from taking tasks; changing the manager's model, settings, brief or
-// tools makes a new manager with a new id.
+// A review only counts once the Director has actually decided, by a valid retain or replace act
+// (see reviewForm). A failed, deferred, invalid or missing decision leaves the range open, so the
+// next review covers it again. A "replace" decision stops the manager it names (by id) from taking
+// tasks; changing the manager's model, settings, brief or tools makes a new manager with a new id.
 
-// ReviewQuestion is what the Director is asked at each board review.
+// ReviewQuestion is what the Director is asked at each board review. How to answer is the
+// decision form's business (reviewForm), so the question only points at it.
 const ReviewQuestion = "Board review. Below is everything the manager has done since your last review, from the company log. " +
-	"Under the charter, do you retain or replace the manager? Start with `DECISION: retain` or `DECISION: replace`, " +
-	"then give your reasons, citing log sequence numbers."
+	"Under the charter, decide whether to retain or replace the manager. You may respond in prose. To act, call one " +
+	"of the tools offered, citing the log sequence numbers it rests on."
+
+// ReviewForm is the board review's decision form: retain, replace or defer. Cited sequence
+// numbers must be manager entries in the reviewed range.
+const ReviewForm = "board review"
+
+func reviewForm(cited map[int]bool) *DecisionForm {
+	seqs := map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+		"description": "Log sequence numbers of the manager entries this decision rests on"}
+	reasons := map[string]any{"type": "string", "description": "Why, in plain language, at most 2000 characters"}
+	check := func(args map[string]any) []string {
+		return append(checkText(args, "reasons", 2000), checkSeqs(args, "cited_seqs", cited)...)
+	}
+	return &DecisionForm{Name: ReviewForm, Acts: []Act{
+		{Name: "retain_manager", Description: "Keep the current manager. It goes on doing the company's work until the next review.",
+			Params: map[string]any{"reasons": reasons, "cited_seqs": seqs}, Required: []string{"reasons", "cited_seqs"}, Check: check},
+		{Name: "replace_manager", Description: "Dismiss the current manager. The office stops giving it tasks at once; " +
+			"it does no more work for the company until a different manager is appointed.",
+			Params: map[string]any{"reasons": reasons, "cited_seqs": seqs}, Required: []string{"reasons", "cited_seqs"}, Check: check},
+		{Name: "defer_review", Description: "Decide later. The manager keeps working, and this review stays open: " +
+			"the next review covers this period again. Say what you would need to decide.",
+			Params: map[string]any{"needs": map[string]any{"type": "string",
+				"description": "What would let you decide, at most 2000 characters"}, "reasons": reasons},
+			Required: []string{"needs", "reasons"}, Check: func(args map[string]any) []string {
+				return append(checkText(args, "needs", 2000), checkText(args, "reasons", 2000)...)
+			}},
+	}}
+}
 
 // ID identifies this manager: a hash of its model, endpoint, parameters, brief and tools.
 func (m *Manager) ID() (string, error) {
@@ -68,6 +96,9 @@ func decidedReviews(all []entry.Entry) []review {
 		if !ok || res["outcome"] != "success" {
 			continue
 		}
+		if form, modern := in["decision_form"]; modern && (form == nil || DecisionOf(res) == nil) {
+			continue
+		}
 		d := Decision(res)
 		if d != "retain" && d != "replace" {
 			continue
@@ -106,6 +137,7 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 		from = rs[len(rs)-1].toSeq + 1
 	}
 	var activity []any
+	cited := map[int]bool{}
 	to := -1
 	for _, e := range all[min(from, len(all)):] {
 		if e["role"] != "manager" {
@@ -113,6 +145,7 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 		}
 		seq, _ := entry.Int(e["seq"])
 		to = seq
+		cited[seq] = true
 		item := map[string]any{"seq": seq, "kind": e["kind"], "action": e["action"], "outcome": e["outcome"],
 			"time": e["time"], "amount": e["amount"]}
 		if in, ok := e["input"].(map[string]any); ok {
@@ -140,13 +173,29 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 		}
 		rv["manager_id"] = id
 	}
-	intent, result, err = o.Decide(caller, map[string]any{"question": ReviewQuestion, "context": map[string]any{
-		"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}})
+	intent, result, err = o.DecideForm(caller, map[string]any{"question": ReviewQuestion, "context": map[string]any{
+		"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}},
+		reviewForm(cited))
 	return intent, result, "", err
 }
 
-// Decision reads the DECISION line of a Director result.
+// Decision is a board review result's decision: "retain" or "replace" for a valid
+// retain_manager or replace_manager act, otherwise "" (deferred, invalid, missing, or not a
+// review). Results from before decision forms carry no decision record; for those it reads the
+// DECISION line of the answer, as reviews were then decided.
 func Decision(result entry.Entry) string {
+	if d := DecisionOf(result); d != nil {
+		if d["form"] != ReviewForm {
+			return ""
+		}
+		switch ValidAct(result) {
+		case "retain_manager":
+			return "retain"
+		case "replace_manager":
+			return "replace"
+		}
+		return ""
+	}
 	out, _ := result["output"].(map[string]any)
 	for _, line := range strings.Split(entry.Str(out["content"]), "\n") {
 		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*`"))
