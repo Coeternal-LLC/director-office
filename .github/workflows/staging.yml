@@ -89,6 +89,8 @@ jobs:
           # toolset: bank
           INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
           # toolset: browser
+          # toolset: computer
+          COMPUTER_TOKEN: ${{ secrets.STAGING_COMPUTER_TOKEN }}
           # toolset: design
           # toolset: printify
         run: |
@@ -108,6 +110,8 @@ jobs:
             # toolset: bank
             echo "INCREASE_API_KEY=$INCREASE_API_KEY"
             # toolset: browser
+            # toolset: computer
+            echo "COMPUTER_TOKEN=$COMPUTER_TOKEN"
             # toolset: design
             # toolset: printify
           } > staging.env

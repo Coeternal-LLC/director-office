@@ -24,6 +24,11 @@ services:
       # toolset: bank
       INCREASE_API_KEY: ${INCREASE_API_KEY}
       # toolset: browser
+      # toolset: computer
+      # Set once manager-computer is deployed in Coeternal Core (no workers.dev subdomain there yet);
+      # empty keeps the toolset off.
+      COMPUTER_URL: ""
+      COMPUTER_TOKEN: ${COMPUTER_TOKEN}
       # toolset: design
       # toolset: printify
 volumes:
