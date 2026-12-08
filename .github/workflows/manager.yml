@@ -9,7 +9,16 @@ on:
         required: true
         default: task
         type: choice
-        options: [task, review, storefront, printify-confirm]
+        options: [task, review, storefront, printify-confirm, printify-held]
+      order_id:
+        description: Existing Printify API order ID for printify-held
+        required: false
+        type: string
+      max_total_cents:
+        description: All-in USD ceiling for printify-held (max 2000)
+        required: false
+        type: string
+        default: '2000'
       task:
         description: The manager's task (for action task)
         required: false
@@ -43,22 +52,33 @@ jobs:
           echo "$reply" | jq '{director_seq, manager_seq, manager_outcome}'
           echo "$reply" | jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^publish_storefront [(]seq [0-9]+, success[)]$"))' >/dev/null
   printify-confirm:
-    if: inputs.action == 'printify-confirm' && inputs.office == 'staging'
+    if: (inputs.action == 'printify-confirm' || inputs.action == 'printify-held') && inputs.office == 'staging'
     environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Commission the simulated Printify order
+      - name: Commission the staging Printify order
         env:
+          ACTION: ${{ inputs.action }}
+          ORDER_ID: ${{ inputs.order_id }}
+          CAP: ${{ inputs.max_total_cents }}
           TOKEN: ${{ secrets.STAGING_ASTRA_TRIGGER_TOKEN }}
         run: |
           set -euo pipefail
-          curl --fail-with-body --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/printify/rehearsal" \
-            -H "Authorization: Bearer $TOKEN" -o response.json
+          endpoint=rehearsal
+          body='{}'
+          if [ "$ACTION" = printify-held ]; then
+            endpoint=decision
+            [[ -n "$ORDER_ID" && "$CAP" =~ ^[1-9][0-9]{0,3}$ && "$CAP" -le 2000 ]]
+            body=$(jq -nc --arg id "$ORDER_ID" --argjson cap "$CAP" '{order_id:$id,max_total_cents:$cap}')
+          fi
+          curl --fail-with-body --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/printify/$endpoint" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data "$body" -o response.json
+          if [ "$ACTION" = printify-held ]; then jq -e '.vendor_status_after == "on-hold"' response.json; fi
           jq '{director_seq, manager_seq, manager_outcome, tool_calls:.manager_output.tool_calls}' response.json
           jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^printify_confirm_order [(]seq [0-9]+, success[)]$"))' response.json >/dev/null
   run:
-    if: inputs.action != 'storefront' && inputs.action != 'printify-confirm'
+    if: inputs.action != 'storefront' && inputs.action != 'printify-confirm' && inputs.action != 'printify-held'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

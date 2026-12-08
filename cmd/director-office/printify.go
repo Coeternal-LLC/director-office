@@ -55,7 +55,7 @@ func (s *server) printifyDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, ts := range s.office.Manager.Toolsets {
-		if p, ok := ts.(*printtools.Printify); ok {
+		if p, ok := ts.(*printtools.HeldShop); ok {
 			s.commissionPrintify(w, caller, p, req.Order, req.Cap, false)
 			return
 		}
@@ -90,5 +90,15 @@ func (s *server) commissionPrintify(w http.ResponseWriter, caller string, provid
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"director_seq": d["seq"], "manager_seq": m["seq"], "manager_outcome": m["outcome"], "manager_output": m["output"]})
+	out := map[string]any{"director_seq": d["seq"], "manager_seq": m["seq"], "manager_outcome": m["outcome"], "manager_output": m["output"]}
+	if !rehearsal {
+		// A fresh vendor read verifies the hold independently of the manager's report.
+		if _, err := provider.Proposal(id, cap); err != nil {
+			out["detail"] = "unable to verify the held order after the manager task"
+			writeJSON(w, 409, out)
+			return
+		}
+		out["vendor_status_after"] = "on-hold"
+	}
+	writeJSON(w, 200, out)
 }

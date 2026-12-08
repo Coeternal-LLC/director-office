@@ -39,9 +39,17 @@ type Printify struct {
 }
 
 func New(env tools.Env) (tools.Toolset, string, error) {
-	if env("PRINTIFY_CONFIRM_REHEARSAL") == "on" {
+	mode := env("PRINTIFY_CONFIRM_REHEARSAL")
+	if mode == "on" || mode == "held-read-only" {
 		if env("SHOP") != "testnet" || env("ANCHOR_CHAIN_ID") != "84532" {
 			return nil, "", fmt.Errorf("Printify rehearsal requires Base Sepolia staging")
+		}
+		if mode == "held-read-only" {
+			p, err := newHeldShop(env)
+			if err != nil {
+				return nil, "", err
+			}
+			return p, "", nil
 		}
 		c, err := newRehearsalConfirmation()
 		return c, "", err

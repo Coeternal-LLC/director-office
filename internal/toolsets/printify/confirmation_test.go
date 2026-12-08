@@ -2,6 +2,7 @@ package printify
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -166,5 +167,47 @@ func TestRehearsalExercisesSimulatedVendorAcceptance(t *testing.T) {
 	out := r.Output.(map[string]any)
 	if accepted != 1 || out["simulated_vendor_acceptance"] != true || out["sent_to_production"] != false {
 		t.Fatal(out, accepted)
+	}
+}
+
+type heldRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f heldRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestHeldShopModeDoesOnlyOrderReads(t *testing.T) {
+	env := map[string]string{"SHOP": "testnet", "ANCHOR_CHAIN_ID": "84532", "PRINTIFY_CONFIRM_REHEARSAL": "held-read-only", "PRINTIFY_CONFIRM_CURRENCY": "USD", "PRINTIFY_SHOP_ID": "42", "PRINTIFY_API_TOKEN": "fixture"}
+	ts, _, err := New(envOf(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ts.(*HeldShop)
+	if specs := p.Specs(); len(specs) != 1 || specs[0].Name != Confirm {
+		t.Fatal(specs)
+	}
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	var reads int
+	http.DefaultTransport = heldRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.String() != "https://api.printify.com/v1/shops/42/orders/abc.json" {
+			t.Fatalf("unexpected %s %s", r.Method, r.URL)
+		}
+		reads++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"abc","status":"on-hold","line_items":[{"product_id":"mug","variant_id":101,"quantity":1,"cost":950}],"total_shipping":350,"total_tax":104,"address_to":{"address1":"private"}}`))}, nil
+	})
+	h, err := grantFor(p.Confirmation, "abc", 1500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.UseLog(h)
+	res, err := p.Run(confirmCall("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Proposal("abc", 1500); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprint(res.Output)
+	if reads != 3 || strings.Contains(payload, "private") || res.Output.(map[string]any)["sent_to_production"] != false {
+		t.Fatalf("reads=%d output=%s", reads, payload)
 	}
 }
