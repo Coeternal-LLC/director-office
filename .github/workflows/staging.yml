@@ -83,6 +83,7 @@ jobs:
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           MODEL_API_KEY: ${{ secrets.STAGING_MODEL_API_KEY }}
           MANAGER_API_KEY: ${{ secrets.STAGING_OPENROUTER_API_KEY }}
+          AUDITOR_API_KEY: ${{ secrets.STAGING_AUDITOR_API_KEY }}
           PHALA_READ_API_KEY: ${{ secrets.STAGING_PHALA_READ_API_KEY }}
           GITHUB_READ_TOKEN: ${{ secrets.STAGING_GITHUB_READ_TOKEN }}
           CLOUDFLARE_AUDIT_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_AUDIT_TOKEN }}
@@ -101,6 +102,7 @@ jobs:
           {
             echo "MODEL_API_KEY=$MODEL_API_KEY"
             echo "MANAGER_API_KEY=$MANAGER_API_KEY"
+            echo "AUDITOR_API_KEY=$AUDITOR_API_KEY"
             echo "TRIGGER_TOKEN="
             echo "PHALA_READ_API_KEY=$PHALA_READ_API_KEY"
             echo "GITHUB_READ_TOKEN=$GITHUB_READ_TOKEN"
