@@ -13,13 +13,11 @@
 package merch
 
 import (
-	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
+	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
 	"github.com/Coeternal-LLC/director-office/internal/stablemerch"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
@@ -30,30 +28,10 @@ func init() { tools.Register("merch", New) }
 // IdentityDomain is the dstack key domain of the sign-in account.
 const IdentityDomain = "coeternal/company/merch-identity/v1"
 
-//go:embed designs/*.png
-var designFiles embed.FS
+// Designs are the company's own artwork (internal/designs): the only images it will print.
+func Designs() []string { return designs.Names() }
 
-// Designs are the company's own artwork, built into the office: the only images it will print.
-func Designs() []string {
-	ents, _ := designFiles.ReadDir("designs")
-	var out []string
-	for _, e := range ents {
-		out = append(out, strings.TrimSuffix(e.Name(), ".png"))
-	}
-	sort.Strings(out)
-	return out
-}
-
-func designDataURL(name string) (string, error) {
-	if name == "" || strings.ContainsAny(name, "/.\\") {
-		return "", fmt.Errorf("design %q is not one of %v", name, Designs())
-	}
-	b, err := designFiles.ReadFile("designs/" + name + ".png")
-	if err != nil {
-		return "", fmt.Errorf("design %q is not one of %v", name, Designs())
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b), nil
-}
+func designDataURL(name string) (string, error) { return designs.DataURL(name) }
 
 type Merch struct {
 	base     string
@@ -70,7 +48,18 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 	if m.base == "" {
 		m.base = stablemerch.Base
 	}
-	if v := env("MERCH_TEST_SHIP_TO"); v != "" {
+	if v := env("MERCH_TEST_SHIP_TO"); v == "" && env("TEST_SHIP_TO") != "" {
+		// The shared test address is in Printful's fields; StableMerch names them differently.
+		var r struct{ Name, Address1, Address2, City, StateCode, Zip, CountryCode, Phone string }
+		var raw map[string]string
+		if err := json.Unmarshal([]byte(env("TEST_SHIP_TO")), &raw); err != nil {
+			return nil, "", fmt.Errorf("TEST_SHIP_TO: not a JSON recipient: %v", err)
+		}
+		r.Name, r.Address1, r.Address2, r.City = raw["name"], raw["address1"], raw["address2"], raw["city"]
+		r.StateCode, r.Zip, r.CountryCode, r.Phone = raw["state_code"], raw["zip"], raw["country_code"], raw["phone"]
+		m.testShip = &stablemerch.Destination{FullName: r.Name, StreetAddress: r.Address1, ExtendedAddress: r.Address2,
+			Locality: r.City, Region: r.StateCode, PostalCode: r.Zip, Country: r.CountryCode, Phone: r.Phone}
+	} else if v != "" {
 		var d stablemerch.Destination
 		if err := json.Unmarshal([]byte(v), &d); err != nil {
 			return nil, "", fmt.Errorf("MERCH_TEST_SHIP_TO: not a JSON address: %v", err)

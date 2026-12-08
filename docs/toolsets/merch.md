@@ -5,7 +5,7 @@ The manager can make unpaid t-shirt and mug drafts through [StableMerch](https:/
 ## Tools
 - `merch_catalog`: products, sizes, colors, prices
 - `merch_create_draft`: `product_slug`, `design`, optional `size`, `color`, `placement`
-  - `design` is one of the company's own designs, built into the office (`internal/toolsets/merch/designs/*.png`); nothing else can be printed
+  - `design` is one of the company's own designs, built into the office (`internal/designs`); nothing else can be printed
   - the call's intent hash is the draft's `client_request_id`, so a retried call finds the same draft
 - `merch_get_draft`, `merch_list_drafts`: status, preview images, price
 - `merch_prepare_order`: `draft_id`, `ship_to: "test"`; makes the unpaid order
@@ -22,5 +22,5 @@ The manager can make unpaid t-shirt and mug drafts through [StableMerch](https:/
 - anything StableMerch echoes back of the address or buyer is withheld from the log; address errors keep only their code
 
 ## Settings
-- `MERCH_STABLEMERCH=on` (staging only for now), `STABLEMERCH_BASE_URL`, `MERCH_TEST_SHIP_TO` (staging secret `STAGING_MERCH_TEST_SHIP_TO`)
+- `MERCH_STABLEMERCH=on` (staging only for now), `STABLEMERCH_BASE_URL`, `MERCH_TEST_SHIP_TO`, or the shared `TEST_SHIP_TO` in Printful's fields (staging secret `STAGING_TEST_SHIP_TO`)
 - off without a TEE to derive the sign-in key in

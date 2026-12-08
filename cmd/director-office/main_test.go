@@ -329,3 +329,17 @@ func TestToolsetKeys(t *testing.T) {
 		t.Fatalf("%q %v", s.managerErr, s.tsAccounts)
 	}
 }
+
+func TestServeDesign(t *testing.T) {
+	cfg := testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t))
+	_, srv := start(t, cfg)
+	resp, err := http.Get(srv.URL + "/designs/test-print.png")
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || len(resp.Header.Get("ETag")) != 66 {
+		t.Fatal(resp, err)
+	}
+	for _, p := range []string{"/designs/test-print", "/designs/..%2Fmain.go.png", "/designs/nope.png"} {
+		if r, _ := http.Get(srv.URL + p); r.StatusCode != 404 {
+			t.Fatalf("%s: %d", p, r.StatusCode)
+		}
+	}
+}
