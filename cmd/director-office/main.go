@@ -59,8 +59,12 @@ type server struct {
 	sources    []collect.Source
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
-	shop        *office.Shop // nil: the shop is off (shopOff says why)
-	shopOff     string
+	// tsKeys derives toolsets' own keys in the TEE; nil without one
+	tsKeys tools.KeyFunc
+	// tsAccounts: accounts the toolsets hold, for the startup attestation
+	tsAccounts []any
+	shop       *office.Shop // nil: the shop is off (shopOff says why)
+	shopOff    string
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -154,9 +158,12 @@ func newServer(cfg config.Config) (*server, error) {
 	} else {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
 	}
+	if dc.Available() {
+		s.tsKeys = dc.GetKey
+	}
 	s.setUpManager(cfg, os.Getenv)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
-	var accounts []any
+	accounts := append([]any{}, s.tsAccounts...)
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg, guard); err != nil {
 			s.anchorErr = "anchoring off: " + err.Error()
@@ -183,6 +190,31 @@ func newServer(cfg config.Config) (*server, error) {
 	return s, nil
 }
 
+// giveKeys hands each toolset that holds keys its key function, turning off any that cannot get
+// one, and collects the accounts they hold for the startup attestation.
+func (s *server) giveKeys(on []tools.Toolset) []tools.Toolset {
+	var kept []tools.Toolset
+	for _, ts := range on {
+		if u, ok := ts.(tools.UsesKeys); ok {
+			if s.tsKeys == nil {
+				s.toolsetsOff[ts.Name()] = "needs a key derived in the TEE, and there is none here"
+				continue
+			}
+			if err := u.UseKeys(s.tsKeys); err != nil {
+				s.toolsetsOff[ts.Name()] = "cannot derive its key in the TEE: " + err.Error()
+				continue
+			}
+		}
+		if h, ok := ts.(tools.HasAccounts); ok {
+			for _, a := range h.Accounts() {
+				s.tsAccounts = append(s.tsAccounts, a)
+			}
+		}
+		kept = append(kept, ts)
+	}
+	return kept
+}
+
 // directorModel is the Director's model client, from the office settings.
 func directorModel(cfg config.Config) *model.Client {
 	params := map[string]any{
@@ -203,6 +235,9 @@ func directorModel(cfg config.Config) *model.Client {
 func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	on, off, err := tools.Build(env)
 	s.toolsetsOff = off
+	if err == nil {
+		on = s.giveKeys(on)
+	}
 	switch {
 	case err != nil:
 		s.managerErr = err.Error()
