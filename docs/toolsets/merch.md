@@ -9,6 +9,7 @@ The manager can make unpaid t-shirt and mug drafts through [StableMerch](https:/
   - the call's intent hash is the draft's `client_request_id`, so a retried call finds the same draft
 - `merch_get_draft`, `merch_list_drafts`: status, preview images, price
 - `merch_prepare_order`: `draft_id`, `ship_to: "test"`; makes the unpaid order
+- `merch_retry_draft`: for a draft that failed in a retryable way
 - `merch_cancel_draft`
 
 ## Sign-in
