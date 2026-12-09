@@ -76,7 +76,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 		shopError(w, err)
 		return
 	}
-	if view["status"] == "issued" {
+	if view["status"] == "issued" || view["status"] == "on-hold" {
 		writeJSON(w, 200, view)
 		return
 	}
@@ -89,7 +89,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	pay := view["pay"].(map[string]any)
 	// Stable across retries. The authorization itself must expire by the order deadline.
 	req := map[string]any{"scheme": "exact", "network": "eip155:84532", "asset": pay["token"], "amount": pay["amount_base_units"], "payTo": pay["to"], "maxTimeoutSeconds": 60, "extra": map[string]any{"name": "USDC", "version": "2"}}
-	resource := map[string]any{"url": storefront.Origin + r.URL.Path, "description": "Sample certificate", "mimeType": "application/json"}
+	resource := map[string]any{"url": storefront.Origin + r.URL.Path, "description": view["product"].(map[string]any)["title"], "mimeType": "application/json"}
 	nonce := fmt.Sprintf("0x%x", sha256.Sum256([]byte("coeternal/x402/order/"+id)))
 	raw := r.Header.Get("PAYMENT-SIGNATURE")
 	if raw == "" {
@@ -134,7 +134,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "settlement not confirmed; check order status", 502)
 		return
 	}
-	writeJSON(w, 202, map[string]any{"status": "waiting for certificate", "transaction": result["transaction"]})
+	writeJSON(w, 202, map[string]any{"status": "payment submitted", "transaction": result["transaction"]})
 }
 
 func (s *server) storeDecision(w http.ResponseWriter, r *http.Request) {

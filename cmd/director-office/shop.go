@@ -125,6 +125,9 @@ func (s *server) shopLoop() {
 		if err := s.shop.Watch(30); err != nil {
 			log.Printf("shop: %v", err)
 		}
+		if err := s.shop.FulfillPrint(); err != nil {
+			log.Printf("held order: %v", err)
+		}
 		if err := s.shop.Sweep(); err != nil {
 			log.Printf("shop sweep: %v", err)
 		}

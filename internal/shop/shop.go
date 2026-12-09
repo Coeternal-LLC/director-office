@@ -41,6 +41,8 @@ const (
 
 // Product is one certificate product, as created in the log.
 type Product struct {
+	VendorID         string `json:"vendor_id,omitempty"`
+	Variant          int64  `json:"variant,omitempty"`
 	ID               string `json:"id"`
 	Title            string `json:"title"`
 	Description      string `json:"description"`
@@ -52,14 +54,24 @@ type Product struct {
 
 // Map is the product as the manager tool returns it (and the log records it).
 func (p Product) Map() map[string]any {
-	return map[string]any{"id": p.ID, "kind": "certificate", "title": p.Title, "description": p.Description,
-		"price_cents": p.PriceCents, "max_supply": p.MaxSupply, "authorization_seq": p.AuthorizationSeq, "notice": Notice}
+	kind, notice := "certificate", Notice
+	if p.VendorID != "" {
+		kind, notice = "printify", PrintNotice
+	}
+	return map[string]any{"id": p.ID, "kind": kind, "title": p.Title, "description": p.Description,
+		"price_cents": p.PriceCents, "max_supply": p.MaxSupply, "authorization_seq": p.AuthorizationSeq, "notice": notice}
 }
 
 // Products returns every product created in the log, by id.
 func Products(all []entry.Entry) map[string]Product {
 	out := map[string]Product{}
 	for _, e := range all {
+		if p, ok := authorizedDraft(all, e); ok {
+			if _, exists := out[p.ID]; !exists {
+				out[p.ID] = p
+			}
+			continue
+		}
 		if e["kind"] != "result" || e["action"] != ProductAction || e["outcome"] != "success" {
 			continue
 		}

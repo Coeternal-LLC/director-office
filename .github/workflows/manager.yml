@@ -9,7 +9,11 @@ on:
         required: true
         default: task
         type: choice
-        options: [task, review, storefront, printify-confirm, printify-held, printify-shops, prepare-print]
+        options: [task, review, storefront, printify-confirm, printify-held, printify-shops, prepare-print, publish-print]
+      draft_seq:
+        description: Signed manager draft result for publish-print
+        required: false
+        type: string
       order_id:
         description: Existing Printify API order ID for printify-held
         required: false
@@ -35,13 +39,14 @@ env:
   OFFICE_URL: ${{ inputs.office == 'production' && 'https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network' || 'https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network' }}
 jobs:
   storefront:
-    if: (inputs.action == 'storefront' || inputs.action == 'prepare-print') && inputs.office == 'staging'
+    if: (inputs.action == 'storefront' || inputs.action == 'prepare-print' || inputs.action == 'publish-print') && inputs.office == 'staging'
     environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Ask the staging Director to commission the certificate storefront
         env:
+          DRAFT: ${{ inputs.draft_seq }}
           ACTION: ${{ inputs.action }}
           TOKEN: ${{ secrets.STAGING_ASTRA_TRIGGER_TOKEN }}
         run: |
@@ -54,10 +59,17 @@ jobs:
             question="Please instruct the manager to publish the listed sample certificate storefront for the Base Sepolia wallet rehearsal, using publish_storefront."
             expected=publish_storefront
           fi
-          reply=$(curl --fail --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/storefront/decision" \
+          endpoint=storefront/decision
+          body=$(jq -nc --arg q "$question" '{question:$q}')
+          if [ "$ACTION" = publish-print ]; then
+            [[ "$DRAFT" =~ ^[1-9][0-9]*$ ]]
+            endpoint=printify/sale
+            body=$(jq -nc --argjson draft "$DRAFT" '{draft_seq:$draft}')
+          fi
+          reply=$(curl --fail --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/$endpoint" \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-            --data "$(jq -nc --arg q "$question" '{question:$q}')")
-          echo "$reply" | jq '{director_seq, manager_seq, manager_outcome}'
+            --data "$body")
+          echo "$reply" | jq '{director_seq, manager_seq, manager_outcome, product_id, calls:.manager_output.tool_calls}'
           echo "$reply" | jq -e --arg expected "$expected" '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^"+$expected+" [(]seq [0-9]+, success[)]$"))' >/dev/null
   printify-confirm:
     if: (inputs.action == 'printify-confirm' || inputs.action == 'printify-held') && inputs.office == 'staging'
@@ -101,7 +113,7 @@ jobs:
             -H "Authorization: Bearer $TOKEN" -H 'User-Agent: Coeternal staging' |
             jq -c 'map({id, title, sales_channel})'
   run:
-    if: inputs.action != 'prepare-print' && inputs.action != 'printify-shops' && inputs.action != 'storefront' && inputs.action != 'printify-confirm' && inputs.action != 'printify-held'
+    if: inputs.action != 'publish-print' && inputs.action != 'prepare-print' && inputs.action != 'printify-shops' && inputs.action != 'storefront' && inputs.action != 'printify-confirm' && inputs.action != 'printify-held'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

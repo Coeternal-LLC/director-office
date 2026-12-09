@@ -250,3 +250,20 @@ func checkID(id string) error {
 	}
 	return nil
 }
+
+// OrderByExternalID reconciles submissions after a restart or an uncertain response.
+func (c *Client) OrderByExternalID(ext string) (M, error) {
+	var page struct {
+		Data []M `json:"data"`
+	}
+	if err := c.do("GET", "/v1/shops/"+c.Shop+"/orders.json?external_id="+url.QueryEscape(ext), nil, &page); err != nil {
+		return nil, err
+	}
+	for _, o := range page.Data {
+		meta, _ := o["metadata"].(map[string]any)
+		if meta["shop_order_id"] == ext {
+			return o, nil
+		}
+	}
+	return nil, nil
+}

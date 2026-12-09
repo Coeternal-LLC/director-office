@@ -51,10 +51,10 @@ func (p *Publisher) Name() string             { return "storefront" }
 func (p *Publisher) Host() string             { return account + ".r2.cloudflarestorage.com" }
 func (p *Publisher) System() string           { return "Coeternal Sites staging storefront" }
 func (p *Publisher) Notes() string {
-	return "Publish a listed certificate using publish_storefront. Copy accepts plain paragraphs and ## headings. The office builds the payment link and notice."
+	return "Publish a listed product using publish_storefront. Copy accepts plain paragraphs and ## headings. The office builds the payment link and notice."
 }
 func (p *Publisher) Specs() []tools.Spec {
-	return []tools.Spec{{Name: "publish_storefront", Operation: "publish", Description: p.Notes(), Params: map[string]any{"product_id": tools.String("listed certificate ID"), "copy": tools.String("up to 1600 characters of public editorial copy")}, Required: []string{"product_id", "copy"}}}
+	return []tools.Spec{{Name: "publish_storefront", Operation: "publish", Description: p.Notes(), Params: map[string]any{"product_id": tools.String("listed product ID"), "copy": tools.String("up to 1600 characters of public editorial copy")}, Required: []string{"product_id", "copy"}}}
 }
 func Frozen(all []entry.Entry) bool {
 	for i := len(all) - 1; i >= 0; i-- {
@@ -100,7 +100,7 @@ func (p *Publisher) Run(c tools.Call) (tools.Result, error) {
 			lines = append(lines, line{strings.HasPrefix(s, "## "), strings.TrimPrefix(s, "## ")})
 		}
 	}
-	return p.upload(map[string]any{"Title": prod.Title, "Lines": lines, "URL": Origin + "/checkout?product=" + url.QueryEscape(id), "Notice": shop.Notice, "Price": shop.FormatUSDC(shop.BaseUnits(prod.PriceCents))})
+	return p.upload(map[string]any{"Title": prod.Title, "Lines": lines, "URL": Origin + "/checkout?product=" + url.QueryEscape(id), "Notice": prod.Map()["notice"], "Price": shop.FormatUSDC(shop.BaseUnits(prod.PriceCents))})
 }
 func (p *Publisher) Maintenance() (tools.Result, error) {
 	p.mu.Lock()
