@@ -69,7 +69,7 @@ jobs:
           reply=$(curl --fail --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/$endpoint" \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
             --data "$body")
-          echo "$reply" | jq '{director_seq, manager_seq, manager_outcome, product_id, calls:.manager_output.tool_calls}'
+          echo "$reply" | jq '{director_seq, manager_seq, manager_outcome, product_id, configured_recipient_quote_verified, calls:.manager_output.tool_calls}'
           echo "$reply" | jq -e --arg expected "$expected" '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^"+$expected+" [(]seq [0-9]+, success[)]$"))' >/dev/null
   printify-confirm:
     if: (inputs.action == 'printify-confirm' || inputs.action == 'printify-held') && inputs.office == 'staging'

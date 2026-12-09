@@ -70,6 +70,10 @@ func authorizedDraft(all []entry.Entry, e entry.Entry) (Product, bool) {
 		return Product{}, false
 	}
 	p, ok := Draft(all, draft)
+	args, _ := d["arguments"].(map[string]any)
+	if title := strings.TrimSpace(entry.Str(args["listing_title"])); title != "" && len(title) <= 100 {
+		p.Title = title
+	}
 	p.AuthorizationSeq = int64(seq)
 	return p, ok
 }
