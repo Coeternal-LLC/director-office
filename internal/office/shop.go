@@ -37,6 +37,7 @@ import (
 // service, so the funds stay recoverable by this app and no person holds the keys. Nothing here
 // spends from them yet.
 type PrintSale interface {
+	SaleReady() bool
 	QuoteSale(shop.Product) error
 	EnsureHeld(string, shop.Product) (string, error)
 }
@@ -173,17 +174,22 @@ func (s *Shop) productView(p shop.Product, orders []*order) map[string]any {
 func (s *Shop) Products() []any {
 	all := s.Office.Store.All()
 	orders := readOrders(all)
+	delisted := shop.Delisted(all)
+	products := shop.Products(all)
 	var out []any
 	for _, e := range all { // log order, so the list is stable
 		if (e["action"] != shop.ProductAction && e["action"] != shop.PrintDraft) || e["kind"] != "result" {
 			continue
 		}
 		seq, _ := entry.Int(e["seq"])
-		delisted := shop.Delisted(all)
-		for _, p := range shop.Products(all) {
+		for _, p := range products {
 			if int(p.ProductSeq) == seq {
 				v := s.productView(p, orders)
 				v["listed"] = !delisted[p.ID]
+				if p.VendorID != "" && s.PrintSale == nil {
+					v["available"] = int64(0)
+					v["checkout_message"] = "Waiting for the staging test recipient."
+				}
 				if delisted[p.ID] {
 					v["available"] = int64(0)
 				}

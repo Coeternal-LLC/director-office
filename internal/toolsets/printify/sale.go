@@ -23,7 +23,7 @@ func (p *Printify) QuoteSale(prod shop.Product) error {
 	for _, item := range vs {
 		v, _ := item.(map[string]any)
 		id, _ := entry.Int(v["id"])
-		if int64(id) != prod.Variant || v["is_enabled"] != true {
+		if int64(id) != prod.Variant || v["is_enabled"] != true || v["is_available"] == false {
 			continue
 		}
 		cost, ok := entry.Int(v["cost"])

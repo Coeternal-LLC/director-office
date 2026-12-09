@@ -111,7 +111,7 @@ func (s *server) printSaleDecision(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad token", 401)
 		return
 	}
-	if s.shop == nil || s.shop.PrintSale == nil || s.publisher() == nil || s.startupErr != "" {
+	if s.shop == nil || s.publisher() == nil || s.startupErr != "" {
 		http.Error(w, "staging sale unavailable", 503)
 		return
 	}

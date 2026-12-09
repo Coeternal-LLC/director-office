@@ -99,6 +99,9 @@ func (p *Printify) System() string { return "Printify" }
 func (p *Printify) Host() string   { return p.client.Host() }
 
 func (p *Printify) Notes() string {
+	if p.walletSale {
+		return "Prepare one-variant unpublished product drafts using these company designs: " + strings.Join(designs.Names(), ", ") + ". The office handles payment and held-order creation. Publish Director-authorized office listings with the storefront tool."
+	}
 	n := "Printify print-on-demand, short of payment. You can search the catalog (blueprints) and print providers, " +
 		"upload the company's designs, make unpublished products (which come with mockup images), quote shipping, " +
 		"and place orders that wait on hold. Sending an order to production, which is when Printify charges, is not " +
@@ -302,7 +305,7 @@ func (p *Printify) searchBlueprints(q string) ([]any, error) {
 
 func walletTool(name string) bool {
 	switch name {
-	case "printify_search_catalog", "printify_print_providers", "printify_variants", "printify_create_product", "printify_get_product", "printify_shipping_cost", Confirm:
+	case "printify_search_catalog", "printify_print_providers", "printify_variants", "printify_create_product", "printify_get_product", Confirm:
 		return true
 	}
 	return false

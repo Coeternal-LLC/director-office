@@ -177,7 +177,7 @@ func newServer(cfg config.Config) (*server, error) {
 		s.shop, s.shopOff = newShop(s.office, dc, cfg.DataDir, os.Getenv)
 		if s.shop != nil && s.office.Manager != nil {
 			for _, ts := range s.office.Manager.Toolsets {
-				if v, ok := ts.(office.PrintSale); ok {
+				if v, ok := ts.(office.PrintSale); ok && v.SaleReady() {
 					s.shop.PrintSale = v
 				}
 			}
