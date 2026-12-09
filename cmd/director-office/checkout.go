@@ -158,7 +158,7 @@ func (s *server) storeDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := &office.DecisionForm{Name: storefront.Form, Acts: []office.Act{
-		{Name: "instruct_manager", Description: "Instruct the manager to publish the staging certificate storefront.", Params: map[string]any{"brief": map[string]any{"type": "string"}}, Required: []string{"brief"}, Check: func(a map[string]any) []string {
+		{Name: "instruct_manager", Description: "Instruct the manager to prepare or publish the requested staging product within the available tools.", Params: map[string]any{"brief": map[string]any{"type": "string"}}, Required: []string{"brief"}, Check: func(a map[string]any) []string {
 			v, _ := a["brief"].(string)
 			if strings.TrimSpace(v) == "" || len(v) > 4000 {
 				return []string{"brief must be 1 to 4000 bytes"}

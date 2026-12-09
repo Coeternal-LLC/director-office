@@ -25,7 +25,7 @@ on:
         description: Printify mode for this staging deployment
         type: choice
         default: simulation
-        options: [simulation, held-read-only]
+        options: [simulation, held-read-only, wallet-sale]
 concurrency:
   group: staging
   cancel-in-progress: true
@@ -101,6 +101,8 @@ jobs:
           sed -i '/REASONING_EFFORT:/a\      PRINTIFY_CONFIRM_REHEARSAL: "on"\n      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
           if [ "$PRINTIFY_MODE" = held-read-only ]; then
             sed -i 's/PRINTIFY_CONFIRM_REHEARSAL: "on"/PRINTIFY_CONFIRM_REHEARSAL: "held-read-only"\n      PRINTIFY_SHOP_ID: ${PRINTIFY_SHOP_ID}\n      PRINTIFY_CONFIRM_CURRENCY: "USD"/' staging-compose.yml
+          elif [ "$PRINTIFY_MODE" = wallet-sale ]; then
+            sed -i 's/PRINTIFY_CONFIRM_REHEARSAL: "on"/PRINTIFY_CONFIRM_REHEARSAL: "wallet-sale"\n      PRINTIFY_SHOP_ID: ${PRINTIFY_SHOP_ID}\n      PRINTIFY_CONFIRM_CURRENCY: "USD"/; s/PRINTIFY_MANUAL_APPROVAL: "off"/PRINTIFY_MANUAL_APPROVAL: "on"/' staging-compose.yml
           fi
           grep -q 'BANK_TRANSFER_LIMIT_CENTS: "0"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
@@ -134,7 +136,7 @@ jobs:
           TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
           PRINTIFY_MODE: ${{ inputs.printify_mode }}
           PRINTIFY_SHOP_ID: ${{ vars.STAGING_PRINTIFY_SHOP_ID }}
-          PRINTIFY_API_TOKEN: ${{ inputs.printify_mode == 'held-read-only' && secrets.STAGING_PRINTIFY_API_TOKEN || '' }}
+          PRINTIFY_API_TOKEN: ${{ (inputs.printify_mode == 'held-read-only' || inputs.printify_mode == 'wallet-sale') && secrets.STAGING_PRINTIFY_API_TOKEN || '' }}
           # toolset: browser
           # toolset: design
           # toolset: printify
