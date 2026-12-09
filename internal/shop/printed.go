@@ -3,6 +3,8 @@ package shop
 import (
 	"fmt"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"net/url"
+	"strings"
 )
 
 const PrintForm = "Staging Printify product sale"
@@ -31,7 +33,17 @@ func Draft(all []entry.Entry, seq int) (Product, bool) {
 	if !ok || variant < 1 || id == "" || title == "" || v["price"] != float64(100) {
 		return Product{}, false
 	}
-	return Product{ID: fmt.Sprintf("print-%d", seq), Title: title, VendorID: id, Variant: int64(variant), MaxSupply: 1, PriceCents: 100, ProductSeq: int64(seq)}, true
+	var mockup string
+	images, _ := prod["mockups"].([]any)
+	for _, img := range images {
+		m, _ := img.(map[string]any)
+		u, err := url.Parse(entry.Str(m["src"]))
+		if err == nil && u.Scheme == "https" && u.Host == "images-api.printify.com" && u.User == nil && strings.HasPrefix(u.Path, "/mockup/"+id+"/") {
+			mockup = u.String()
+			break
+		}
+	}
+	return Product{Mockup: mockup, ID: fmt.Sprintf("print-%d", seq), Title: title, VendorID: id, Variant: int64(variant), MaxSupply: 1, PriceCents: 100, ProductSeq: int64(seq)}, true
 }
 
 func authorizedDraft(all []entry.Entry, e entry.Entry) (Product, bool) {

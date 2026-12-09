@@ -41,6 +41,7 @@ const (
 
 // Product is one certificate product, as created in the log.
 type Product struct {
+	Mockup           string `json:"mockup,omitempty"`
 	VendorID         string `json:"vendor_id,omitempty"`
 	Variant          int64  `json:"variant,omitempty"`
 	ID               string `json:"id"`

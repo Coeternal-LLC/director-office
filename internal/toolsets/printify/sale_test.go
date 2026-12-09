@@ -50,10 +50,10 @@ func TestWalletSaleRecoversLostCreateResponse(t *testing.T) {
 	}
 	vendor := &Printify{client: client, walletSale: true, manualOK: true, ship: &api.Address{Email: "buyer@example.invalid"}}
 	prod := shop.Product{VendorID: "mug", Variant: 23}
-	if _, err := vendor.EnsureHeld("abc", prod,*vendor.ship); err == nil {
+	if _, err := vendor.EnsureHeld("abc", prod, *vendor.ship); err == nil {
 		t.Fatal("reported a hold after an uncertain response")
 	}
-	if id, err := vendor.EnsureHeld("abc", prod,*vendor.ship); err != nil || id != "vendorabc" || created != 1 {
+	if id, err := vendor.EnsureHeld("abc", prod, *vendor.ship); err != nil || id != "vendorabc" || created != 1 {
 		t.Fatal("reconciliation", id, err, created)
 	}
 	for _, name := range []string{"printify_create_order", "printify_delete_product", "printify_cancel_order", "printify_send_to_production"} {
