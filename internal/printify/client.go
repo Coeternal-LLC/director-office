@@ -1,6 +1,6 @@
 // Package printify is a small client for Printify's API v1 (api.printify.com/v1): the catalog,
 // image uploads, products (with their mockups), shipping costs and orders. Sending an order to
-// production, which is when Printify charges for it, is deliberately absent.
+// production is exercised only through an isolated staging transport.
 package printify
 
 import (
@@ -225,6 +225,14 @@ func (c *Client) Order(id string) (M, error) {
 	}
 	var out M
 	return out, c.do("GET", "/v1/shops/"+c.Shop+"/orders/"+id+".json", nil, &out)
+}
+
+// SendToProduction is bound only to the in-process rehearsal client by the office.
+func (c *Client) SendToProduction(id string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	return c.do("POST", "/v1/shops/"+c.Shop+"/orders/"+id+"/send_to_production.json", nil, nil)
 }
 
 // CancelOrder cancels an order that has not been paid for.

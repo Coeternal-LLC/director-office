@@ -20,6 +20,12 @@ on:
   push:
     branches: [staging]
   workflow_dispatch:
+    inputs:
+      printify_mode:
+        description: Printify mode for this staging deployment
+        type: choice
+        default: simulation
+        options: [simulation, held-read-only]
 concurrency:
   group: staging
   cancel-in-progress: true
@@ -55,6 +61,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push (one build; staging skips the reproducibility check)
         env:
+          PRINTIFY_MODE: ${{ inputs.printify_mode }}
           ASTRA_CALLER_SHA256: ${{ vars.STAGING_ASTRA_TRIGGER_SHA256 }}
         run: |
           set -euo pipefail
@@ -91,7 +98,10 @@ jobs:
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
           # Printify shop to manual order approval (new shops send orders to production, and charge,
           # after 24 hours).
-          sed -i '/REASONING_EFFORT:/a\      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
+          sed -i '/REASONING_EFFORT:/a\      PRINTIFY_CONFIRM_REHEARSAL: "on"\n      BANK_TRANSFER_LIMIT_CENTS: "0"\n      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_MANUAL_APPROVAL: "off"' staging-compose.yml
+          if [ "$PRINTIFY_MODE" = held-read-only ]; then
+            sed -i 's/PRINTIFY_CONFIRM_REHEARSAL: "on"/PRINTIFY_CONFIRM_REHEARSAL: "held-read-only"\n      PRINTIFY_SHOP_ID: ${PRINTIFY_SHOP_ID}\n      PRINTIFY_CONFIRM_CURRENCY: "USD"/' staging-compose.yml
+          fi
           grep -q 'BANK_TRANSFER_LIMIT_CENTS: "0"' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
@@ -122,12 +132,17 @@ jobs:
           STOREFRONT_ACCESS_KEY_ID: ${{ secrets.STAGING_STOREFRONT_ACCESS_KEY_ID }}
           STOREFRONT_SECRET_ACCESS_KEY: ${{ secrets.STAGING_STOREFRONT_SECRET_ACCESS_KEY }}
           TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
-          PRINTIFY_API_TOKEN: ${{ secrets.STAGING_PRINTIFY_API_TOKEN }}
+          PRINTIFY_MODE: ${{ inputs.printify_mode }}
+          PRINTIFY_SHOP_ID: ${{ vars.STAGING_PRINTIFY_SHOP_ID }}
+          PRINTIFY_API_TOKEN: ${{ inputs.printify_mode == 'held-read-only' && secrets.STAGING_PRINTIFY_API_TOKEN || '' }}
           # toolset: browser
           # toolset: design
           # toolset: printify
         run: |
           set -euo pipefail
+          if [ "$PRINTIFY_MODE" = held-read-only ]; then
+            [[ "$PRINTIFY_SHOP_ID" =~ ^[0-9]+$ && -n "$PRINTIFY_API_TOKEN" ]] || { echo "::error::Missing shop ID or Printify read token"; exit 1; }
+          fi
           phala=deploy/ci/node_modules/.bin/phala
           [ -n "$MODEL_API_KEY" ] || echo "::warning::STAGING_MODEL_API_KEY is not set; /decide will fail at the model call"
           [ -n "$MANAGER_API_KEY" ] || echo "::warning::STAGING_OPENROUTER_API_KEY is not set; the manager stays off"
@@ -145,6 +160,7 @@ jobs:
             # toolsets: merch and printify (staging only); single quotes keep the JSON whole
             echo "TEST_SHIP_TO='$TEST_SHIP_TO'"
             echo "PRINTIFY_API_TOKEN=$PRINTIFY_API_TOKEN"
+            echo "PRINTIFY_SHOP_ID=$PRINTIFY_SHOP_ID"
             # toolset: browser
             # toolset: design
             # toolset: printify
