@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const script = readFileSync(new URL('../../cmd/director-office/checkout.js', import.meta.url),'utf8');
 const id = 'demo', asset = '0x'+'1'.repeat(40), to='0x'+'2'.repeat(40), from='0x'+'3'.repeat(40);
-const terms={scheme:'exact',network:'eip155:84532',asset,amount:'1000000',payTo:to,maxTimeoutSeconds:60,extra:{name:'USDC',version:'2'}};
+const terms={scheme:'exact',network:'eip155:84532',asset,amount:'1000000',payTo:to,maxTimeoutSeconds:300,extra:{name:'USDC',version:'2'}};
 async function fixture(mode){
  const printed=mode==="printify";
  const fields=Object.entries({first_name:"Test",last_name:"Buyer",email:"buyer@example.invalid",city:"Test City",country:"us",region:"ca"}).map(([name,value])=>({name,value,reportValidity:()=>true}));
@@ -25,7 +25,7 @@ async function fixture(mode){
  assert.equal(path,'/checkout/orders/o/payment');assert.equal(opts.headers['X-Order-Token'],'private-token');
  if(!opts.headers['PAYMENT-SIGNATURE']){
  if(mode==='expired')return new Response('order is closed',{status:410});
- return Response.json({expires_at:new Date(Date.now()+120000).toISOString(),nonce:'0x'+'4'.repeat(64)},{status:402,headers:{'PAYMENT-REQUIRED':btoa(JSON.stringify({x402Version:2,resource:{url:path},accepts:[terms]}))}})}
+ return Response.json({expires_at:new Date(Date.now()+(mode==="near-deadline"?120000:600000)).toISOString(),nonce:'0x'+'4'.repeat(64)},{status:402,headers:{'PAYMENT-REQUIRED':btoa(JSON.stringify({x402Version:2,resource:{url:path},accepts:[terms]}))}})}
  const payload=JSON.parse(atob(opts.headers['PAYMENT-SIGNATURE']));assert.deepEqual(payload.accepted,terms);assert.equal(payload.payload.authorization.to,to);
  settled=true;return Response.json({status:'waiting for certificate'},{status:202});}});
  vm.runInContext(script,ctx);await new Promise(setImmediate);await nodes.buy.onclick();return {nodes,signed,settled}
@@ -40,3 +40,12 @@ test('wallet checkout submits a private recipient and displays the verified hold
  assert.equal(signed[0].message.value,'1000000');
  assert.equal(nodes.certificate.textContent,'Printify order vendor-o is on hold.');
 });
+
+for(const [mode,seconds] of [["full-window",300],["near-deadline",120]]){
+ test(mode+" bounds the wallet authorization",async()=>{
+  const start=Math.floor(Date.now()/1000);
+  const {signed}=await fixture(mode);
+  const deadline=Number(signed[0].message.validBefore);
+  assert.ok(deadline>=start+seconds && deadline<=Math.floor(Date.now()/1000)+seconds);
+ });
+}

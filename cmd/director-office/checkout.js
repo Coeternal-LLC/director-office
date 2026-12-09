@@ -34,7 +34,7 @@ async function buy(){
  const path="/checkout/orders/"+order.order_id+"/payment",headers={"X-Order-Token":order.status_token};
  const challenge=await fetch(path,{method:"POST",headers});if(challenge.status!==402)throw Error(await challenge.text());
  const offer=JSON.parse(atob(challenge.headers.get("PAYMENT-REQUIRED"))),terms=offer.accepts[0],hint=await challenge.json();
- const deadline=Math.min(Math.floor(Date.parse(hint.expires_at)/1000),Math.floor(Date.now()/1000)+60);
+ const deadline=Math.min(Math.floor(Date.parse(hint.expires_at)/1000),Math.floor(Date.now()/1000)+terms.maxTimeoutSeconds);
  const authorization={from,to:terms.payTo,value:terms.amount,validAfter:"0",validBefore:String(deadline),nonce:hint.nonce};
  const fields=(pairs)=>pairs.map(([name,type])=>({name,type}));
  const typed={types:{EIP712Domain:fields([["name","string"],["version","string"],["chainId","uint256"],["verifyingContract","address"]]),TransferWithAuthorization:fields([["from","address"],["to","address"],["value","uint256"],["validAfter","uint256"],["validBefore","uint256"],["nonce","bytes32"]])},domain:{...terms.extra,chainId:84532,verifyingContract:terms.asset},primaryType:"TransferWithAuthorization",message:authorization};

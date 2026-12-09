@@ -105,7 +105,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	}
 	pay := view["pay"].(map[string]any)
 	// Stable across retries. The authorization itself must expire by the order deadline.
-	req := map[string]any{"scheme": "exact", "network": "eip155:84532", "asset": pay["token"], "amount": pay["amount_base_units"], "payTo": pay["to"], "maxTimeoutSeconds": 60, "extra": map[string]any{"name": "USDC", "version": "2"}}
+	req := map[string]any{"scheme": "exact", "network": "eip155:84532", "asset": pay["token"], "amount": pay["amount_base_units"], "payTo": pay["to"], "maxTimeoutSeconds": 300, "extra": map[string]any{"name": "USDC", "version": "2"}}
 	resource := map[string]any{"url": storefront.Origin + r.URL.Path, "description": view["product"].(map[string]any)["title"], "mimeType": "application/json"}
 	nonce := fmt.Sprintf("0x%x", sha256.Sum256([]byte("coeternal/x402/order/"+id)))
 	raw := r.Header.Get("PAYMENT-SIGNATURE")
