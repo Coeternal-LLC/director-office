@@ -2,6 +2,7 @@ package office
 
 import (
 	"fmt"
+	api "github.com/Coeternal-LLC/director-office/internal/printify"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -14,10 +15,14 @@ import (
 
 type fakeHeldVendor struct{ calls int }
 
-func (*fakeHeldVendor) SaleReady() bool              { return true }
-func (*fakeHeldVendor) QuoteSale(shop.Product) error { return nil }
-func (v *fakeHeldVendor) EnsureHeld(_ string, p shop.Product) (string, error) {
-	if p.VendorID != "mug" || p.Variant != 12 {
+func (*fakeHeldVendor) SaleReady() bool      { return true }
+func (*fakeHeldVendor) FixedRecipient() bool { return true }
+func (*fakeHeldVendor) Recipient(api.Address) (api.Address, error) {
+	return api.Address{Email: "buyer@example.invalid"}, nil
+}
+func (*fakeHeldVendor) QuoteSale(shop.Product, api.Address) error { return nil }
+func (v *fakeHeldVendor) EnsureHeld(_ string, p shop.Product, recipient api.Address) (string, error) {
+	if p.VendorID != "mug" || p.Variant != 12 || recipient.Email != "buyer@example.invalid" {
 		return "", fmt.Errorf("unexpected variant")
 	}
 	v.calls++

@@ -15,10 +15,20 @@ async function check(){
  return v.status
 }
 async function buy(){
+ let recipient;
+ if(printed&&!order&&!el("recipient").hidden){
+  recipient={};
+  for(const input of el("recipient").querySelectorAll("input")){
+   if(!input.reportValidity())return;
+   recipient[input.name]=input.value.trim();
+  }
+  recipient.country=recipient.country.toUpperCase();
+  if(recipient.country==="US")recipient.region=recipient.region.toUpperCase();
+ }
  const wallet=window.ethereum;if(!wallet)throw Error("Open checkout in a browser with an Ethereum wallet.");
  const [from]=await wallet.request({method:"eth_requestAccounts"});
  await wallet.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x14a34"}]});
- if(!order){order=await json("/shop/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({product_id:product,inscription:el("inscription").value})});sessionStorage.setItem(key,JSON.stringify(order))}
+ if(!order){order=await json("/shop/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({product_id:product,recipient,inscription:el("inscription").value})});sessionStorage.setItem(key,JSON.stringify(order))}
  el("check").hidden=false;
  if(await check()!=="awaiting payment")return;
  const path="/checkout/orders/"+order.order_id+"/payment",headers={"X-Order-Token":order.status_token};
@@ -36,4 +46,4 @@ async function buy(){
 }
 el("buy").onclick=async()=>{el("buy").disabled=true;try{await buy()}catch(e){status(e.message)}finally{if(!el("certificate").textContent)el("buy").disabled=false}};
 el("check").onclick=()=>check().catch(e=>status(e.message));
-(async()=>{const catalog=await json("/shop/products"),p=catalog.products.find(p=>p.id===product&&p.listed);if(!p)throw Error("This product is unavailable.");printed=p.kind==="printify";el("inscriptionLabel").hidden=printed;el("title").textContent=p.title;el("terms").textContent=p.price+" on Base Sepolia. "+(p.notice||catalog.notice);el("buy").disabled=p.available<1&&!order;if(p.checkout_message)status(p.checkout_message);if(order){el("check").hidden=false;await check()}})().catch(e=>status(e.message));
+(async()=>{const catalog=await json("/shop/products"),p=catalog.products.find(p=>p.id===product&&p.listed);if(!p)throw Error("This product is unavailable.");printed=p.kind==="printify";el("inscriptionLabel").hidden=printed;el("recipient").hidden=!p.recipient_required||!!order;el("title").textContent=p.title;el("terms").textContent=p.price+" on Base Sepolia. "+(p.notice||catalog.notice);el("buy").disabled=p.available<1&&!order;if(p.checkout_message)status(p.checkout_message);if(order){el("check").hidden=false;await check()}})().catch(e=>status(e.message));

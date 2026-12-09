@@ -21,8 +21,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	api "github.com/Coeternal-LLC/director-office/internal/printify"
 	"io"
 	"log"
 	"net/http"
@@ -182,7 +184,15 @@ func (s *server) shopPlaceOrder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": `body must be {"product_id": string, "inscription": string}`})
 		return
 	}
-	view, token, err := s.shop.PlaceOrder(pid, text)
+	var recipient api.Address
+	if v := body["recipient"]; v != nil {
+		raw, _ := json.Marshal(v)
+		if json.Unmarshal(raw, &recipient) != nil {
+			http.Error(w, "invalid recipient", 422)
+			return
+		}
+	}
+	view, token, err := s.shop.PlaceOrderTo(pid, text, recipient)
 	if err != nil {
 		shopError(w, err)
 		return

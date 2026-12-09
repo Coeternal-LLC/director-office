@@ -8,7 +8,7 @@ import (
 const PrintForm = "Staging Printify product sale"
 const PrintAct = "authorize_and_publish_print"
 const PrintDraft = "manager tool: printify_create_product"
-const PrintNotice = "Staging rehearsal. One item for 1.00 test USDC on Base Sepolia. Payment creates a Printify order for the configured test recipient. Fulfillment stays on hold."
+const PrintNotice = "Staging rehearsal. One item for 1.00 test USDC on Base Sepolia. Payment creates a Printify order for the test recipient. Fulfillment stays on hold."
 
 func Draft(all []entry.Entry, seq int) (Product, bool) {
 	if seq < 0 || seq >= len(all) {

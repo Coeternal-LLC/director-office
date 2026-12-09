@@ -127,7 +127,7 @@ func (s *server) printSaleDecision(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected a manager-created one-variant, 100-cent Printify draft", 422)
 		return
 	}
-	form := &office.DecisionForm{Name: shop.PrintForm, Acts: []office.Act{{Name: shop.PrintAct, Description: "Authorize the exact draft and instruct the manager to publish its staging checkout. Supply one, one test USDC, fixed test recipient, manual approval.", Params: map[string]any{"brief": map[string]any{"type": "string"}}, Required: []string{"brief"}}, {Name: "decline", Description: "Decline the sale.", Params: map[string]any{}}}}
+	form := &office.DecisionForm{Name: shop.PrintForm, Acts: []office.Act{{Name: shop.PrintAct, Description: "Authorize the exact draft and instruct the manager to publish its staging checkout. Supply one, one test USDC, private test recipient, manual approval.", Params: map[string]any{"brief": map[string]any{"type": "string"}}, Required: []string{"brief"}}, {Name: "decline", Description: "Decline the sale.", Params: map[string]any{}}}}
 	_, d, err := s.office.DecideForm(caller, map[string]any{"question": "Review the exact Printify sample and instruct the manager to publish it using publish_storefront with its office product ID. Keep fulfillment on hold.", "context": map[string]any{"draft_seq": req.Draft, "product": product, "office_product_id": product.ID, "terms": shop.PrintNotice}}, form)
 	if err != nil {
 		http.Error(w, err.Error(), 502)

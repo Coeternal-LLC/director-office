@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	api "github.com/Coeternal-LLC/director-office/internal/printify"
 	"math/big"
 	"net/url"
 	"strings"
@@ -38,8 +40,10 @@ import (
 // spends from them yet.
 type PrintSale interface {
 	SaleReady() bool
-	QuoteSale(shop.Product) error
-	EnsureHeld(string, shop.Product) (string, error)
+	FixedRecipient() bool
+	Recipient(api.Address) (api.Address, error)
+	QuoteSale(shop.Product, api.Address) error
+	EnsureHeld(string, shop.Product, api.Address) (string, error)
 }
 type Shop struct {
 	PrintSale     PrintSale
@@ -188,7 +192,10 @@ func (s *Shop) Products() []any {
 				v["listed"] = !delisted[p.ID]
 				if p.VendorID != "" && s.PrintSale == nil {
 					v["available"] = int64(0)
-					v["checkout_message"] = "Waiting for the staging test recipient."
+					v["checkout_message"] = "Printify checkout is unavailable."
+				}
+				if p.VendorID != "" && s.PrintSale != nil {
+					v["recipient_required"] = !s.PrintSale.FixedRecipient()
 				}
 				if delisted[p.ID] {
 					v["available"] = int64(0)
@@ -228,6 +235,9 @@ func randomHex(n int) (string, error) {
 // PlaceOrder opens an order. It returns the order's public details and the buyer's status token,
 // which is shown once and lets the buyer read the order back with its inscription.
 func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string, error) {
+	return s.PlaceOrderTo(productID, inscription, api.Address{})
+}
+func (s *Shop) PlaceOrderTo(productID, inscription string, recipient api.Address) (map[string]any, string, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -256,7 +266,12 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 		if s.PrintSale == nil {
 			return nil, "", &UserError{"Printify checkout unavailable"}
 		}
-		if err := s.PrintSale.QuoteSale(p); err != nil {
+		var err error
+		recipient, err = s.PrintSale.Recipient(recipient)
+		if err != nil {
+			return nil, "", &UserError{err.Error()}
+		}
+		if err := s.PrintSale.QuoteSale(p, recipient); err != nil {
 			return nil, "", &UserError{err.Error()}
 		}
 		inscription = ""
@@ -282,8 +297,12 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 	tokenHash := sha256.Sum256([]byte(token))
 	// The private record is written before the log entry, so no public entry ever points at a
 	// record that does not exist.
-	if err := s.Vault.Save(id, map[string]any{"order_id": id, "inscription": inscription,
-		"status_token_sha256": hex.EncodeToString(tokenHash[:]), "placed_at": s.now().UTC().Format(time.RFC3339)}); err != nil {
+	privateRecord := map[string]any{"order_id": id, "inscription": inscription,
+		"status_token_sha256": hex.EncodeToString(tokenHash[:]), "placed_at": s.now().UTC().Format(time.RFC3339)}
+	if p.VendorID != "" {
+		privateRecord["recipient"] = recipient
+	}
+	if err := s.Vault.Save(id, privateRecord); err != nil {
 		return nil, "", fmt.Errorf("saving the private record: %w", err)
 	}
 	amount := shop.BaseUnits(p.PriceCents)
@@ -561,7 +580,16 @@ func (s *Shop) FulfillPrint() error {
 		if out["printify_paid"] != true {
 			continue
 		}
-		id, err := s.PrintSale.EnsureHeld(o.id, prod)
+		record, err := s.Vault.Load(o.id)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(record["recipient"])
+		var recipient api.Address
+		if err != nil || json.Unmarshal(raw, &recipient) != nil || recipient.Email == "" {
+			return fmt.Errorf("missing private Printify recipient")
+		}
+		id, err := s.PrintSale.EnsureHeld(o.id, prod, recipient)
 		if err != nil {
 			return err
 		}
