@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,22 @@ func facilitator(path string, body []byte) (map[string]any, error) {
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out)
 	return out, err
 }
+
+var facilitatorReason = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
+var transactionHash = regexp.MustCompile(`^0x[[:xdigit:]]{64}$`)
+
+// Expose diagnostic identifiers only. The wallet authorization stays private.
+func settlementFailure(result map[string]any) string {
+	message := "Settlement was not confirmed."
+	if reason, ok := result["errorReason"].(string); ok && facilitatorReason.MatchString(reason) {
+		message += " Facilitator reason: " + reason + "."
+	}
+	if tx, ok := result["transaction"].(string); ok && transactionHash.MatchString(tx) {
+		message += " Transaction: " + tx + "."
+	}
+	return message + " Use Check order before signing again."
+}
+
 func enc(v any) string { b, _ := json.Marshal(v); return base64.StdEncoding.EncodeToString(b) }
 func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	if !s.checkoutOpen(w) {
@@ -131,7 +148,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("PAYMENT-RESPONSE", enc(result))
 	if result["success"] != true {
-		http.Error(w, "settlement not confirmed; check order status", 502)
+		http.Error(w, settlementFailure(result), 502)
 		return
 	}
 	writeJSON(w, 202, map[string]any{"status": "payment submitted", "transaction": result["transaction"]})
