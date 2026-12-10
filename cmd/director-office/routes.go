@@ -257,6 +257,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /collect", s.collectNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
+	s.cardRoutes(mux)
 	return mux
 }
 

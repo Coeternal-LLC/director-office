@@ -59,6 +59,10 @@ type server struct {
 	sources    []collect.Source
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
+	// cards: card payments through Stripe (cards.go); nil when off, with why in cardsOff
+	cards       *office.Cards
+	cardsOff    string
+	cardsSecret string
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -154,6 +158,9 @@ func newServer(cfg config.Config) (*server, error) {
 	}
 	s.setUpManager(cfg, os.Getenv)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
+	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
+		log.Printf("cards: off: %s", s.cardsOff)
+	}
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg, guard); err != nil {

@@ -46,3 +46,5 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
+  - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
