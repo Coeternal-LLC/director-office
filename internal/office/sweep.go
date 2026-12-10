@@ -100,6 +100,9 @@ func (s *Shop) Sweep() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.reconcileTreasury(); err != nil {
+		return err
+	}
 	all := s.Office.Store.All()
 	sweeps := readSweeps(all)
 	for _, o := range readOrders(all) {
@@ -196,36 +199,26 @@ func (s *Shop) sweepOne(o *order, st *sweepState) error {
 	if err != nil {
 		return s.sweepResult(intentSeq, "failure", map[string]any{"error": "estimating gas: " + err.Error()}, "")
 	}
-	txNonce, err := s.RPC.PendingNonce(s.Treasury.Address)
+	tx := &eth.Tx{ChainID: s.ChainID, MaxPriorityFeePerGas: tip, MaxFeePerGas: maxFee,
+		Gas: gas * 12 / 10, To: s.Token, Value: new(big.Int), Data: data}
+	h, err := s.submitTreasury(fmt.Sprintf("sweep/%d", intentSeq), tx)
 	if err != nil {
 		return err
 	}
-	tx := &eth.Tx{ChainID: s.ChainID, Nonce: txNonce, MaxPriorityFeePerGas: tip, MaxFeePerGas: maxFee,
-		Gas: gas * 12 / 10, To: s.Token, Value: new(big.Int), Data: data}
-	raw, hash, err := s.Treasury.Sign(tx)
-	if err != nil {
-		return s.sweepResult(intentSeq, "failure", map[string]any{"error": err.Error()}, "")
-	}
-	h := eth.Hex(hash)
 	out := map[string]any{"tx_hash": h, "explorer": explorer(s.ChainID) + h, "from": acct.Hex(),
 		"to": s.Treasury.Hex(), "amount_base_units": bal.String(), "submitted_by": s.Treasury.Hex()}
-	if _, err := s.RPC.SendRaw(raw); err != nil {
-		out["error"] = err.Error()
-		return s.sweepResult(intentSeq, "failure", out, h)
+	r, err := s.RPC.Receipt(h)
+	if err != nil {
+		return err
 	}
-	deadline := time.Now().Add(90 * time.Second)
-	for time.Now().Before(deadline) {
-		r, err := s.RPC.Receipt(h)
-		if err == nil && r != nil {
-			fee := r.Fee()
-			out["block_number"], out["status"], out["fee_eth"] = r.BlockNumber, r.Status, eth.FormatEther(fee)
-			if r.Status == "0x1" {
-				return s.sweepResult(intentSeq, "success", out, h)
-			}
-			out["error"] = "the transaction reverted"
-			return s.sweepResult(intentSeq, "failure", out, h)
+	if r != nil {
+		fee := r.Fee()
+		out["block_number"], out["status"], out["fee_eth"] = r.BlockNumber, r.Status, eth.FormatEther(fee)
+		if r.Status == "0x1" {
+			return s.sweepResult(intentSeq, "success", out, h)
 		}
-		time.Sleep(3 * time.Second)
+		out["error"] = "the transaction reverted"
+		return s.sweepResult(intentSeq, "failure", out, h)
 	}
 	// Not mined yet: leave the intent open. The next pass sees the nonce used, or sends again
 	// with the same nonce, which cannot pay twice.

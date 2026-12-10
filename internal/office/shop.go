@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	api "github.com/Coeternal-LLC/director-office/internal/printify"
 	"math/big"
 	"net/url"
 	"strings"
@@ -36,7 +38,15 @@ import (
 // Each order address's key is HMAC(root, order id) with the root derived from the dstack key
 // service, so the funds stay recoverable by this app and no person holds the keys. Nothing here
 // spends from them yet.
+type PrintSale interface {
+	SaleReady() bool
+	FixedRecipient() bool
+	Recipient(api.Address) (api.Address, error)
+	QuoteSale(shop.Product, api.Address) error
+	EnsureHeld(string, shop.Product, api.Address) (string, error)
+}
 type Shop struct {
+	PrintSale     PrintSale
 	Office        *Office
 	RPC           *eth.RPC
 	ChainID       uint64
@@ -168,17 +178,25 @@ func (s *Shop) productView(p shop.Product, orders []*order) map[string]any {
 func (s *Shop) Products() []any {
 	all := s.Office.Store.All()
 	orders := readOrders(all)
+	delisted := shop.Delisted(all)
+	products := shop.Products(all)
 	var out []any
 	for _, e := range all { // log order, so the list is stable
-		if e["action"] != shop.ProductAction || e["kind"] != "result" {
+		if (e["action"] != shop.ProductAction && e["action"] != shop.PrintDraft) || e["kind"] != "result" {
 			continue
 		}
 		seq, _ := entry.Int(e["seq"])
-		delisted := shop.Delisted(all)
-		for _, p := range shop.Products(all) {
+		for _, p := range products {
 			if int(p.ProductSeq) == seq {
 				v := s.productView(p, orders)
 				v["listed"] = !delisted[p.ID]
+				if p.VendorID != "" && s.PrintSale == nil {
+					v["available"] = int64(0)
+					v["checkout_message"] = "Printify checkout is unavailable."
+				}
+				if p.VendorID != "" && s.PrintSale != nil {
+					v["recipient_required"] = !s.PrintSale.FixedRecipient()
+				}
 				if delisted[p.ID] {
 					v["available"] = int64(0)
 				}
@@ -217,9 +235,10 @@ func randomHex(n int) (string, error) {
 // PlaceOrder opens an order. It returns the order's public details and the buyer's status token,
 // which is shown once and lets the buyer read the order back with its inscription.
 func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string, error) {
-	if why := ValidInscription(inscription); why != "" {
-		return nil, "", &UserError{why}
-	}
+	return s.PlaceOrderTo(productID, inscription, api.Address{})
+}
+func (s *Shop) PlaceOrderTo(productID, inscription string, recipient api.Address) (map[string]any, string, error) {
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := s.Office.Store.All()
@@ -243,6 +262,22 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 	if v := s.productView(p, orders); v["available"].(int64) <= 0 {
 		return nil, "", &UserError{"sold out"}
 	}
+	if p.VendorID != "" {
+		if s.PrintSale == nil {
+			return nil, "", &UserError{"Printify checkout unavailable"}
+		}
+		var err error
+		recipient, err = s.PrintSale.Recipient(recipient)
+		if err != nil {
+			return nil, "", &UserError{err.Error()}
+		}
+		if err := s.PrintSale.QuoteSale(p, recipient); err != nil {
+			return nil, "", &UserError{err.Error()}
+		}
+		inscription = ""
+	} else if why := ValidInscription(inscription); why != "" {
+		return nil, "", &UserError{why}
+	}
 	id, err := randomHex(8)
 	if err != nil {
 		return nil, "", err
@@ -262,8 +297,12 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 	tokenHash := sha256.Sum256([]byte(token))
 	// The private record is written before the log entry, so no public entry ever points at a
 	// record that does not exist.
-	if err := s.Vault.Save(id, map[string]any{"order_id": id, "inscription": inscription,
-		"status_token_sha256": hex.EncodeToString(tokenHash[:]), "placed_at": s.now().UTC().Format(time.RFC3339)}); err != nil {
+	privateRecord := map[string]any{"order_id": id, "inscription": inscription,
+		"status_token_sha256": hex.EncodeToString(tokenHash[:]), "placed_at": s.now().UTC().Format(time.RFC3339)}
+	if p.VendorID != "" {
+		privateRecord["recipient"] = recipient
+	}
+	if err := s.Vault.Save(id, privateRecord); err != nil {
 		return nil, "", fmt.Errorf("saving the private record: %w", err)
 	}
 	amount := shop.BaseUnits(p.PriceCents)
@@ -319,6 +358,15 @@ func (s *Shop) Order(id, token string) (map[string]any, error) {
 			out, _ := res["output"].(map[string]any)
 			view["status"], view["certificate"] = "issued", out["certificate"]
 			view["certificate_entry_sha256"] = res["entry_sha256"]
+			if out["printify_paid"] == true {
+				delete(view, "certificate")
+				delete(view, "certificate_entry_sha256")
+				view["status"] = "paid; waiting for Printify hold"
+				if id := heldReceipts(all)[o.id]; id != "" {
+					view["status"] = "on-hold"
+					view["printify_order_id"] = id
+				}
+			}
 		} else {
 			view["status"] = "expired"
 		}
@@ -460,10 +508,14 @@ func (s *Shop) issue(o *order, p *payment) error {
 		"payment": map[string]any{"chain_id": s.ChainID, "token": eth.ChecksumAddress(s.Token), "to": eth.ChecksumAddress(o.payTo),
 			"transfers": p.txs, "amount_base_units": p.total.String(), "amount": amount},
 		"inscription": map[string]any{"withheld": "private", "commitment": o.commitment}}
+	output := map[string]any{"certificate": cert}
+	if prod.VendorID != "" {
+		output = map[string]any{"printify_paid": true, "payment": cert["payment"]}
+	}
 	_, err := s.Office.append(map[string]any{"kind": "result", "operation": "create", "action": shop.OrderAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": "success",
 		"refers_to": map[string]any{"seq": o.seq, "relation": "completes"}, "reference": p.txs[len(p.txs)-1].(map[string]any)["tx_hash"],
-		"amount": amount + " (testnet)", "output": map[string]any{"certificate": cert}})
+		"amount": amount + " (testnet)", "output": output})
 	return err
 }
 
@@ -495,4 +547,56 @@ func (s *Shop) treasuryView() any {
 		}
 	}
 	return v
+}
+
+const heldReceiptAction = "Printify held purchase"
+
+func heldReceipts(all []entry.Entry) map[string]string {
+	receipts := map[string]string{}
+	for _, e := range all {
+		if e["action"] == heldReceiptAction && e["role"] == "service" && e["outcome"] == "success" {
+			out, _ := e["output"].(map[string]any)
+			receipts[entry.Str(out["order_id"])] = entry.Str(out["printify_order_id"])
+		}
+	}
+	return receipts
+}
+
+func (s *Shop) FulfillPrint() error {
+	if s.PrintSale == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.Office.Store.All()
+	receipts := heldReceipts(all)
+	prods := shop.Products(all)
+	for _, o := range readOrders(all) {
+		prod := prods[o.productID]
+		if prod.VendorID == "" || o.resultSeq < 0 || o.outcome != "success" || receipts[o.id] != "" {
+			continue
+		}
+		out, _ := all[o.resultSeq]["output"].(map[string]any)
+		if out["printify_paid"] != true {
+			continue
+		}
+		record, err := s.Vault.Load(o.id)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(record["recipient"])
+		var recipient api.Address
+		if err != nil || json.Unmarshal(raw, &recipient) != nil || recipient.Email == "" {
+			return fmt.Errorf("missing private Printify recipient")
+		}
+		id, err := s.PrintSale.EnsureHeld(o.id, prod, recipient)
+		if err != nil {
+			return err
+		}
+		_, err = s.Office.append(map[string]any{"kind": "result", "operation": "create", "role": "service", "system": "Printify", "via": "api.printify.com", "action": heldReceiptAction, "outcome": "success", "reference": o.id, "refers_to": map[string]any{"seq": o.seq, "relation": "completes"}, "output": map[string]any{"order_id": o.id, "payment_seq": o.resultSeq, "printify_order_id": id, "status": "on-hold"}})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

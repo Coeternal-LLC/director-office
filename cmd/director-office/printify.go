@@ -4,7 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	api "github.com/Coeternal-LLC/director-office/internal/printify"
+	"github.com/Coeternal-LLC/director-office/internal/shop"
 	"net/http"
+	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/office"
 	printtools "github.com/Coeternal-LLC/director-office/internal/toolsets/printify"
@@ -101,4 +104,69 @@ func (s *server) commissionPrintify(w http.ResponseWriter, caller string, provid
 		out["vendor_status_after"] = "on-hold"
 	}
 	writeJSON(w, 200, out)
+}
+
+// The Director sees the exact signed draft and chooses whether to commission its publication.
+func (s *server) printSaleDecision(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.authenticate(r.Header.Get("Authorization"))
+	if !ok {
+		http.Error(w, "bad token", 401)
+		return
+	}
+	if s.shop == nil || s.publisher() == nil || s.startupErr != "" {
+		http.Error(w, "staging sale unavailable", 503)
+		return
+	}
+	var req struct {
+		Draft int `json:"draft_seq"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		http.Error(w, "draft_seq required", 422)
+		return
+	}
+	product, ok := shop.Draft(s.office.Store.All(), req.Draft)
+	if !ok {
+		http.Error(w, "expected a manager-created one-variant, 100-cent Printify draft", 422)
+		return
+	}
+	if s.shop.PrintSale == nil {
+		http.Error(w, "staging vendor unavailable", 503)
+		return
+	}
+	checkedRecipient := s.shop.PrintSale.FixedRecipient()
+	if checkedRecipient {
+		recipient, err := s.shop.PrintSale.Recipient(api.Address{})
+		if err == nil {
+			err = s.shop.PrintSale.QuoteSale(product, recipient)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), 422)
+			return
+		}
+	}
+	form := &office.DecisionForm{Name: shop.PrintForm, Acts: []office.Act{{Name: shop.PrintAct, Description: "Authorize the exact draft and instruct the manager to publish its staging checkout. Supply one, one test USDC, private test recipient, manual approval.", Params: map[string]any{"brief": map[string]any{"type": "string"}, "listing_title": map[string]any{"type": "string", "description": "Buyer-facing name for this specific rehearsal item"}}, Required: []string{"brief", "listing_title"}, Check: func(a map[string]any) []string {
+		brief, _ := a["brief"].(string)
+		title, _ := a["listing_title"].(string)
+		if strings.TrimSpace(brief) == "" || len(brief) > 4000 || strings.TrimSpace(title) == "" || len(title) > 100 {
+			return []string{"A short public product title and explicit manager instruction are required."}
+		}
+		return nil
+	}}, {Name: "decline", Description: "Decline the sale.", Params: map[string]any{}}}}
+	_, d, err := s.office.DecideForm(caller, map[string]any{"question": "Review the exact Printify sample and instruct the manager to publish it using publish_storefront with its office product ID. Keep fulfillment on hold.", "context": map[string]any{"draft_seq": req.Draft, "product": product, "office_product_id": product.ID, "terms": shop.PrintNotice, "configured_recipient_quote_verified": checkedRecipient}}, form)
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	if office.ValidAct(d) != shop.PrintAct {
+		http.Error(w, "Director declined publication", 409)
+		return
+	}
+	args, _ := office.DecisionOf(d)["arguments"].(map[string]any)
+	brief, _ := args["brief"].(string)
+	_, m, err := s.office.ManagerTask("director", brief, map[string]any{"director_seq": d["seq"], "product_id": product.ID, "terms": shop.PrintNotice})
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"director_seq": d["seq"], "manager_seq": m["seq"], "manager_outcome": m["outcome"], "manager_output": m["output"], "product_id": product.ID, "configured_recipient_quote_verified": checkedRecipient})
 }

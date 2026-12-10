@@ -51,10 +51,10 @@ func (p *Publisher) Name() string             { return "storefront" }
 func (p *Publisher) Host() string             { return account + ".r2.cloudflarestorage.com" }
 func (p *Publisher) System() string           { return "Coeternal Sites staging storefront" }
 func (p *Publisher) Notes() string {
-	return "Publish a listed certificate using publish_storefront. Copy accepts plain paragraphs and ## headings. The office builds the payment link and notice."
+	return "Publish a listed product using publish_storefront. Copy accepts plain paragraphs and ## headings. The office builds the payment link and notice."
 }
 func (p *Publisher) Specs() []tools.Spec {
-	return []tools.Spec{{Name: "publish_storefront", Operation: "publish", Description: p.Notes(), Params: map[string]any{"product_id": tools.String("listed certificate ID"), "copy": tools.String("up to 1600 characters of public editorial copy")}, Required: []string{"product_id", "copy"}}}
+	return []tools.Spec{{Name: "publish_storefront", Operation: "publish", Description: p.Notes(), Params: map[string]any{"product_id": tools.String("listed product ID"), "copy": tools.String("up to 1600 characters of public editorial copy")}, Required: []string{"product_id", "copy"}}}
 }
 func Frozen(all []entry.Entry) bool {
 	for i := len(all) - 1; i >= 0; i-- {
@@ -76,7 +76,7 @@ type line struct {
 	Text    string
 }
 
-var page = template.Must(template.New("store").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title><style>body{max-width:42rem;margin:12vh auto;padding:1.5rem;background:#faf7f0;color:#25231e;font:1.15rem/1.6 Georgia,serif}a{color:#154536}</style><main><h1>{{.Title}}</h1>{{range .Lines}}{{if .Heading}}<h2>{{.Text}}</h2>{{else}}<p>{{.Text}}</p>{{end}}{{end}}{{if .URL}}<p>{{.Notice}}</p><a href="{{.URL}}">Buy for {{.Price}} test USDC on Base Sepolia</a>{{end}}</main></html>`))
+var page = template.Must(template.New("store").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://images-api.printify.com; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title><style>body{max-width:42rem;margin:12vh auto;padding:1.5rem;background:#faf7f0;color:#25231e;font:1.15rem/1.6 Georgia,serif}a{color:#154536}img{max-width:100%;height:auto}</style><main><h1>{{.Title}}</h1>{{if .Mockup}}<img src="{{.Mockup}}" alt="{{.Title}}" width="480" referrerpolicy="no-referrer">{{end}}{{range .Lines}}{{if .Heading}}<h2>{{.Text}}</h2>{{else}}<p>{{.Text}}</p>{{end}}{{end}}{{if .URL}}<p>{{.Notice}}</p><a href="{{.URL}}">Buy for {{.Price}} test USDC on Base Sepolia</a>{{end}}</main></html>`))
 
 func (p *Publisher) Run(c tools.Call) (tools.Result, error) {
 	p.mu.Lock()
@@ -100,7 +100,7 @@ func (p *Publisher) Run(c tools.Call) (tools.Result, error) {
 			lines = append(lines, line{strings.HasPrefix(s, "## "), strings.TrimPrefix(s, "## ")})
 		}
 	}
-	return p.upload(map[string]any{"Title": prod.Title, "Lines": lines, "URL": Origin + "/checkout?product=" + url.QueryEscape(id), "Notice": shop.Notice, "Price": shop.FormatUSDC(shop.BaseUnits(prod.PriceCents))})
+	return p.upload(map[string]any{"Title": prod.Title, "Mockup": prod.Mockup, "Lines": lines, "URL": Origin + "/checkout?product=" + url.QueryEscape(id), "Notice": prod.Map()["notice"], "Price": shop.FormatUSDC(shop.BaseUnits(prod.PriceCents))})
 }
 func (p *Publisher) Maintenance() (tools.Result, error) {
 	p.mu.Lock()

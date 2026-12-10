@@ -27,6 +27,7 @@ import (
 func init() { tools.Register("printify", New) }
 
 type Printify struct {
+	walletSale   bool
 	confirmation *Confirmation
 	client       *printify.Client
 	ship         *printify.Address
@@ -54,6 +55,10 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 		c, err := newRehearsalConfirmation()
 		return c, "", err
 	}
+	walletSale := mode == "wallet-sale"
+	if walletSale && (env("SHOP") != "testnet" || env("ANCHOR_CHAIN_ID") != "84532" || env("PRINTIFY_SHOP_ID") != "30068673" || env("PRINTIFY_MANUAL_APPROVAL") != "on" || env("PRINTIFY_CONFIRM_CURRENCY") != "USD" || env("PRINTIFY_BASE_URL") != "") {
+		return nil, "", fmt.Errorf("wallet sale requires the manually approved USD staging shop on Base Sepolia")
+	}
 	tok := env("PRINTIFY_API_TOKEN")
 	if tok == "" {
 		return nil, "PRINTIFY_API_TOKEN is not set", nil
@@ -66,7 +71,7 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	p := &Printify{client: c, manualOK: env("PRINTIFY_MANUAL_APPROVAL") == "on", uploaded: map[string]string{}}
+	p := &Printify{walletSale: walletSale, client: c, manualOK: env("PRINTIFY_MANUAL_APPROVAL") == "on", uploaded: map[string]string{}}
 	if v := env("TEST_SHIP_TO"); v != "" {
 		var r map[string]string
 		if err := json.Unmarshal([]byte(v), &r); err != nil {
@@ -79,7 +84,7 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 		if last == "" {
 			last = first
 		}
-		p.ship = &printify.Address{FirstName: first, LastName: last, Company: r["company"], Phone: r["phone"],
+		p.ship = &printify.Address{FirstName: first, LastName: last, Company: r["company"], Email: r["email"], Phone: r["phone"],
 			Country: r["country_code"], Region: r["state_code"], Address1: r["address1"], Address2: r["address2"],
 			City: r["city"], Zip: r["zip"]}
 	}
@@ -94,6 +99,9 @@ func (p *Printify) System() string { return "Printify" }
 func (p *Printify) Host() string   { return p.client.Host() }
 
 func (p *Printify) Notes() string {
+	if p.walletSale {
+		return "Prepare one-variant unpublished product drafts using these company designs: " + strings.Join(designs.Names(), ", ") + ". The office handles payment and held-order creation. Publish Director-authorized office listings with the storefront tool."
+	}
 	n := "Printify print-on-demand, short of payment. You can search the catalog (blueprints) and print providers, " +
 		"upload the company's designs, make unpublished products (which come with mockup images), quote shipping, " +
 		"and place orders that wait on hold. Sending an order to production, which is when Printify charges, is not " +
@@ -142,6 +150,15 @@ func (p *Printify) Specs() []tools.Spec {
 			Params: map[string]any{"order_id": id("order id")}, Required: []string{"order_id"}},
 		{Name: "printify_cancel_order", Operation: "cancel", Description: "Cancel an order that has not been paid for.",
 			Params: map[string]any{"order_id": id("order id")}, Required: []string{"order_id"}},
+	}
+	if p.walletSale {
+		filtered := specs[:0]
+		for _, spec := range specs {
+			if walletTool(spec.Name) {
+				filtered = append(filtered, spec)
+			}
+		}
+		specs = filtered
 	}
 	if p.confirmation != nil {
 		specs = append(specs, p.confirmation.Specs()...)
@@ -286,7 +303,18 @@ func (p *Printify) searchBlueprints(q string) ([]any, error) {
 	return out, nil
 }
 
+func walletTool(name string) bool {
+	switch name {
+	case "printify_search_catalog", "printify_print_providers", "printify_variants", "printify_create_product", "printify_get_product", Confirm:
+		return true
+	}
+	return false
+}
+
 func (p *Printify) Run(c tools.Call) (tools.Result, error) {
+	if p.walletSale && !walletTool(c.Name) {
+		return tools.Result{}, fmt.Errorf("tool unavailable during wallet rehearsal")
+	}
 	if c.Name == Confirm && p.confirmation != nil {
 		return p.confirmation.Run(c)
 	}

@@ -274,6 +274,7 @@ func (s *server) routes() *http.ServeMux {
 			w.Write(checkoutJS)
 		})
 		mux.HandleFunc("POST /checkout/orders/{id}/payment", s.payment)
+		mux.HandleFunc("POST /printify/sale", s.printSaleDecision)
 		mux.HandleFunc("POST /printify/decision", s.printifyDecision)
 		mux.HandleFunc("POST /printify/rehearsal", s.printifyRehearsal)
 		mux.HandleFunc("POST /storefront/decision", s.storeDecision)
