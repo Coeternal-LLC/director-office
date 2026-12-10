@@ -27,20 +27,26 @@ func TestConcurrentCheckoutAndSweepRecoverSubmission(t *testing.T) {
 		}
 		return a
 	}
-	buyer, treasury := account("b"), account("t")
+	treasury := account("t")
 	token := mustAddr(t, "0x036CbD53842c5426634e7929541eC2318f3dCF7e")
 	domain := eth.DomainSeparator("USDC", "2", 84532, token)
 	chain := &tokenChain{head: 100, eth: map[[20]byte]int64{treasury.Address: 100000000000000}, token: token, domain: domain, txNonce: map[[20]byte]uint64{}, mined: map[string]string{}, usedNonce: map[string]bool{}}
 	// Drop the first broadcast before acceptance. Its private signed bytes must survive a restart.
+	var receiptsVisible atomic.Bool
 	var drop atomic.Bool
 	drop.Store(true)
 	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(b))
 		var req struct {
+			ID     int    `json:"id"`
 			Method string `json:"method"`
 		}
 		json.Unmarshal(b, &req)
+		if req.Method == "eth_getTransactionReceipt" && !receiptsVisible.Load() {
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": nil})
+			return
+		}
 		if req.Method == "eth_sendRawTransaction" && drop.Swap(false) {
 			http.Error(w, "unavailable", 502)
 			return
@@ -78,6 +84,8 @@ func TestConcurrentCheckoutAndSweepRecoverSubmission(t *testing.T) {
 			}
 			break
 		}
+		buyer := account(string(rune(65 + i)))
+		chain.pay(buyer.Hex(), 1000000, 100)
 		a := &eth.TransferAuthorization{From: buyer.Address, To: acct.Address, Value: big.NewInt(1000000), Nonce: OrderNonce(id), ValidAfter: new(big.Int), ValidBefore: big.NewInt(time.Now().Unix() + 240)}
 		if err := buyer.SignTransferAuthorization(a, domain); err != nil {
 			t.Fatal(err)
@@ -85,7 +93,7 @@ func TestConcurrentCheckoutAndSweepRecoverSubmission(t *testing.T) {
 		ids = append(ids, id)
 		auths = append(auths, a)
 	}
-	chain.pay(buyer.Hex(), count*1000000, 100)
+
 	if _, err = s.SettleOrder(ids[1], auths[0]); err == nil {
 		t.Fatal("accepted authorization for a different order")
 	}
@@ -113,6 +121,16 @@ func TestConcurrentCheckoutAndSweepRecoverSubmission(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+	// The relay accepted all submissions while receipts were unavailable. A retry
+	// after acceptance must recover the same hash even if the caller saw no reply.
+	h, err := s.SettleOrder(ids[0], auths[0])
+	if h != first || err != nil {
+		t.Fatal("pending retry", h, err)
+	}
+	receiptsVisible.Store(true)
+	if err := s.Sweep(); err != nil {
+		t.Fatal(err)
+	}
 	history := s.treasuryHistory()
 	if len(history) != count+1 {
 		t.Fatalf("signed %d transactions", len(history))
