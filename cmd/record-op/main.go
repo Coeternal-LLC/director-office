@@ -8,9 +8,14 @@
 //	    attestation vouching for the operator's chain so far, covering its unsigned imported entries
 //	record-op attach -record DIR -entry FILE -key KEY.pub -sig SIGFILE
 //	    adds an ssh-keygen signature to an entry, after checking it
-//	record-op sign-source -record DIR -operator NAME -source REPO -files A,B -document TITLE -entity NAME -capacity TEXT
-//	    decision adopting a document for an entity: names the committed source and the
-//	    SHA-256 of each listed file; refuses a source with uncommitted changes
+//	record-op attest-instrument -record DIR -operator NAME -instrument ID -seq SEQ
+//	    attestation that an instrument was executed, pointing at the entry that records it
+//	record-op sign-source -record DIR -operator NAME -key KEY.pub -source CHARTER -files A,B -document TITLE -as ROLE
+//	    decision adopting a document for an entity, signed in the capacity ROLE (holding,
+//	    operating or administrative-agent). It names the committed source and the SHA-256 of
+//	    each listed file, and carries a Lean certificate, checked by the kernel against the
+//	    charter at that commit, that the operator may sign in that capacity now. It refuses a
+//	    source with uncommitted changes, and writes nothing without a certificate.
 //
 // Signing, on the operator's own machine:
 //
@@ -26,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/record"
@@ -45,8 +51,9 @@ func main() {
 	source := fs.String("source", "", "git checkout holding the signed document")
 	files := fs.String("files", "", "comma separated paths in the source to hash")
 	document := fs.String("document", "", "title of the document adopted")
-	entity := fs.String("entity", "", "legal name of the entity adopting it")
-	capacity := fs.String("capacity", "", "capacity in which the operator signs for the entity")
+	as := fs.String("as", "", "capacity: holding, operating or administrative-agent")
+	instrument := fs.String("instrument", "", "instrument attested as executed")
+	seq := fs.Int("seq", -1, "seq of the operator entry recording the execution")
 	fs.Parse(os.Args[2:])
 	var err error
 	switch os.Args[1] {
@@ -56,8 +63,10 @@ func main() {
 		err = cover(*dir, *op)
 	case "attach":
 		err = attach(*dir, *entryFile, *keyFile, *sigFile)
+	case "attest-instrument":
+		err = attestInstrument(*dir, *op, *instrument, *seq)
 	case "sign-source":
-		err = signSource(*dir, *op, *source, *files, *document, *entity, *capacity)
+		err = signSource(*dir, *op, *keyFile, *source, *files, *document, *as)
 	default:
 		usage()
 	}
@@ -68,8 +77,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: record-op add-key|cover|attach|sign-source -record DIR [-operator NAME] [-key KEY.pub] [-entry FILE] [-sig SIGFILE]\n"+
-		"       [-source REPO -files A,B -document TITLE -entity NAME -capacity TEXT]")
+	fmt.Fprintln(os.Stderr, "usage: record-op add-key|cover|attach|attest-instrument|sign-source -record DIR [-operator NAME] [-key KEY.pub] [-entry FILE] [-sig SIGFILE]\n"+
+		"       [-instrument ID -seq SEQ] [-source CHARTER -files A,B -document TITLE -as ROLE]")
 	os.Exit(2)
 }
 
@@ -256,16 +265,34 @@ func sourceEvidence(repo, files string) (map[string]any, error) {
 	return map[string]any{"repository": remote, "commit": commit, "sha256": hashes}, nil
 }
 
-func signSource(dir, name, repo, files, document, entity, capacity string) error {
-	if document == "" || entity == "" || capacity == "" {
-		return fmt.Errorf("-document, -entity and -capacity are required")
+func signSource(dir, name, keyFile, repo, files, document, as string) error {
+	if document == "" || as == "" || keyFile == "" {
+		return fmt.Errorf("-document, -as and -key are required")
+	}
+	key, err := readKey(keyFile)
+	if err != nil {
+		return err
 	}
 	src, err := sourceEvidence(repo, files)
 	if err != nil {
 		return err
 	}
+	all, err := record.Load(dir)
+	if err != nil {
+		return err
+	}
+	cert, err := certify(all, repo, name, key, as, time.Now())
+	if err != nil {
+		return err
+	}
+	rows, _, _ := schedule(repo)
+	r := roles[as]
+	entity := rows[r.row]
+	sum := sha256.Sum256([]byte(cert))
 	return newEntry(dir, name, entry.Entry{"kind": "decision", "operation": "sign",
-		"action": fmt.Sprintf("adopted %s for %s, signing as %s", document, entity, capacity),
+		"action": fmt.Sprintf("adopted %s for %s, signing as %s", document, entity, r.capacity),
 		"system": "governance", "evidence": map[string]any{"adoption": map[string]any{
-			"document": document, "entity": entity, "capacity": capacity, "source": src}}})
+			"document": document, "entity": entity, "role": r.row, "capacity": r.capacity, "key": key,
+			"source": src, "certificate": map[string]any{"lean": cert, "sha256": hex.EncodeToString(sum[:]),
+				"checker": "Lean kernel, decide +kernel, run in the source checkout at its commit"}}}})
 }
