@@ -1,16 +1,18 @@
 package main
 
 import (
-	"bytes"
-	"crypto/sha256"
+	"encoding/hex"
+	"github.com/Coeternal-LLC/director-office/internal/eth"
+	"math/big"
+
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
+
 	"net/http"
 	"reflect"
-	"regexp"
+
 	"strconv"
 	"strings"
 	"time"
@@ -46,36 +48,6 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 	w.Write(checkoutPage)
 }
 
-func facilitator(path string, body []byte) (map[string]any, error) {
-	c := http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Post("https://x402.org/facilitator/"+path, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("facilitator %s HTTP %d", path, resp.StatusCode)
-	}
-	var out map[string]any
-	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out)
-	return out, err
-}
-
-var facilitatorReason = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
-var transactionHash = regexp.MustCompile(`^0x[[:xdigit:]]{64}$`)
-
-// Expose diagnostic identifiers only. The wallet authorization stays private.
-func settlementFailure(result map[string]any) string {
-	message := "Settlement was not confirmed."
-	if reason, ok := result["errorReason"].(string); ok && facilitatorReason.MatchString(reason) {
-		message += " Facilitator reason: " + reason + "."
-	}
-	if tx, ok := result["transaction"].(string); ok && transactionHash.MatchString(tx) {
-		message += " Transaction: " + tx + "."
-	}
-	return message + " Use Check order before signing again."
-}
-
 func enc(v any) string { b, _ := json.Marshal(v); return base64.StdEncoding.EncodeToString(b) }
 func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	if !s.checkoutOpen(w) {
@@ -107,7 +79,7 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 	// Stable across retries. The authorization itself must expire by the order deadline.
 	req := map[string]any{"scheme": "exact", "network": "eip155:84532", "asset": pay["token"], "amount": pay["amount_base_units"], "payTo": pay["to"], "maxTimeoutSeconds": 300, "extra": map[string]any{"name": "USDC", "version": "2"}}
 	resource := map[string]any{"url": storefront.Origin + r.URL.Path, "description": view["product"].(map[string]any)["title"], "mimeType": "application/json"}
-	nonce := fmt.Sprintf("0x%x", sha256.Sum256([]byte("coeternal/x402/order/"+id)))
+	nonce := fmt.Sprintf("0x%x", office.OrderNonce(id))
 	raw := r.Header.Get("PAYMENT-SIGNATURE")
 	if raw == "" {
 		w.Header().Set("PAYMENT-REQUIRED", enc(map[string]any{"x402Version": 2, "resource": resource, "accepts": []any{req}}))
@@ -131,27 +103,50 @@ func (s *server) payment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authorization does not match order", 422)
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"x402Version": 2, "paymentPayload": signed, "paymentRequirements": req})
-	valid, err := facilitator("verify", body)
-	if err != nil {
-		http.Error(w, err.Error(), 502)
+	from, fromErr := eth.ParseAddress(fmt.Sprint(auth["from"]))
+	to, toErr := eth.ParseAddress(fmt.Sprint(pay["to"]))
+	value, ok := new(big.Int).SetString(fmt.Sprint(pay["amount_base_units"]), 10)
+	sig, err := hex.DecodeString(strings.TrimPrefix(fmt.Sprint(p["signature"]), "0x"))
+	if fromErr != nil || toErr != nil || !ok || err != nil || len(sig) != 65 || auth["validAfter"] != "0" {
+		http.Error(w, "invalid USDC authorization", 422)
 		return
 	}
-	if valid["isValid"] != true {
-		http.Error(w, "facilitator refused authorization; check order status", 422)
+	a := &eth.TransferAuthorization{From: from, To: to, Value: value, Nonce: office.OrderNonce(id), ValidBefore: big.NewInt(before), ValidAfter: new(big.Int), V: sig[64]}
+	if a.V < 2 {
+		a.V += 27
+	}
+	if a.V != 27 && a.V != 28 {
+		http.Error(w, "invalid signature recovery ID", 422)
 		return
 	}
-	result, err := facilitator("settle", body)
-	if err != nil {
-		http.Error(w, "settlement uncertain; check order status", 502)
+	copy(a.R[:], sig[:32])
+	copy(a.S[:], sig[32:64])
+	hash, err := s.shop.SettleOrder(id, a)
+	if err != nil && hash == "" {
+		shopError(w, err)
 		return
 	}
-	w.Header().Set("PAYMENT-RESPONSE", enc(result))
-	if result["success"] != true {
-		http.Error(w, settlementFailure(result), 502)
-		return
+	// Receipt polling is outside the treasury lock. Other purchasers can submit immediately.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		receipt, readErr := s.shop.RPC.Receipt(hash)
+		if readErr == nil && receipt != nil {
+			if receipt.Status != "0x1" {
+				http.Error(w, "treasury transaction reverted; check order status", 422)
+				return
+			}
+			out := map[string]any{"success": true, "transaction": hash, "network": req["network"], "payer": eth.ChecksumAddress(from)}
+			w.Header().Set("PAYMENT-RESPONSE", enc(out))
+			writeJSON(w, 200, out)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Second):
+		}
 	}
-	writeJSON(w, 202, map[string]any{"status": "payment submitted", "transaction": result["transaction"]})
+	writeJSON(w, 202, map[string]any{"status": "payment pending confirmation", "transaction": hash})
 }
 
 func (s *server) storeDecision(w http.ResponseWriter, r *http.Request) {
