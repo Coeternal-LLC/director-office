@@ -5,6 +5,7 @@
 //	POST /anchor         bearer token of a named caller; anchor log heads now if they changed
 //	POST /manager/task   bearer token of a named caller; {"task": "...", "context": {...}} for the manager
 //	POST /review         bearer token of a named caller; the Director retains or replaces the manager
+//	POST /audit          bearer token of a named caller; reconciliation checks, and the auditor's findings
 //	POST /collect        bearer token of a named caller; record what the vendors' APIs show now
 //	GET  /health         liveness and entry count
 //	GET  /identity       TEE app identity and the company log signing keys
@@ -57,6 +58,8 @@ type server struct {
 	managerErr string
 	privateErr string // why entries' private files are not being written
 	sources    []collect.Source
+	auditor    office.Model // nil: audits log the office's checks only
+	auditorOff string       // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 }
@@ -153,6 +156,15 @@ func newServer(cfg config.Config) (*server, error) {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
 	}
 	s.setUpManager(cfg, os.Getenv)
+	switch {
+	case cfg.AuditorAPIKey == "":
+		s.auditorOff = "AUDITOR_API_KEY is not set: audits log the office's checks only"
+	case cfg.AuditorModel == "":
+		s.auditorOff = "AUDITOR_MODEL is not set: choose the auditor; audits log the office's checks only"
+	default:
+		s.auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
+			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+	}
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {

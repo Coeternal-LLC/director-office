@@ -40,7 +40,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager": s.managerInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
+		"manager": s.managerInfo(), "auditor": s.auditorInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
 		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -155,6 +155,35 @@ func (s *server) managerInfo() any {
 	return out
 }
 
+func (s *server) auditorInfo() any {
+	if s.auditor == nil {
+		return map[string]any{"model": nil, "why": s.auditorOff}
+	}
+	return s.auditor.Describe()
+}
+
+// audit: POST /audit by a named caller; the office reconciles the period since the last audit and
+// the auditor model, if configured, writes findings.
+func (s *server) audit(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.authenticate(r.Header.Get("Authorization"))
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
+		return
+	}
+	if s.startupErr != "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
+		return
+	}
+	intent, result, err := s.office.Audit(caller, s.auditor)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		return
+	}
+	in, _ := intent["input"].(map[string]any)
+	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
+		"outcome": result["outcome"], "failed_checks": in["failed"], "checks": in["checks"], "output": result["output"]})
+}
+
 // managerTask: POST /manager/task {"task": "...", "context": {...}} by a named caller.
 func (s *server) managerTask(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.authenticate(r.Header.Get("Authorization"))
@@ -257,6 +286,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /collect", s.collectNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
+	mux.HandleFunc("POST /audit", s.audit)
 	return mux
 }
 
