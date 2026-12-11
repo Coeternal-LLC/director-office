@@ -46,3 +46,8 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/approvals`: how the office reads the Director's say over the manager (internal/approval)
+  - per-action approvals: a Director decision of exactly "authorize" on a proposal, matched to the call's terms, used once
+  - operating parameters: the Director's standing limits; the manager loop offers and runs only the tools they permit, and passes each its limits
+  - with no parameters in force the manager can use no tool, so production needs a parameters decision right after this merges
+  - `feature/printify-orders` carries an identical copy, since its product approvals use it; once this is in `main`, merging `main` into that branch is clean
