@@ -34,6 +34,7 @@ env:
   PRODUCTION_APP_ID: 3e3b98d2063fe0568e0ad99763e49527023dac72
 jobs:
   ship:
+    environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
