@@ -239,6 +239,7 @@ func TestCertificateSlice(t *testing.T) {
 		{"role": "assistant", "content": "Created the Witness certificate."},
 	})
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{cert}, BriefPath: brief, MaxSteps: 6}
+	permitAll(t, o)
 	if _, res, err := o.ManagerTask("claude", "Create the authorized product.", map[string]any{}); err != nil || res["outcome"] != "success" {
 		t.Fatalf("manager: %v %v", err, res)
 	}

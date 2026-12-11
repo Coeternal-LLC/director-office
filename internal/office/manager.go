@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
@@ -54,6 +55,22 @@ func (m *Manager) schemas() []any {
 	for _, ts := range m.Toolsets {
 		for _, s := range ts.Specs() {
 			out = append(out, s.Schema())
+		}
+	}
+	return out
+}
+
+// permittedSchemas are the schemas of the tools the operating parameters permit (charter 2.6).
+func (m *Manager) permittedSchemas(p approval.Parameters, ok bool) []any {
+	out := []any{}
+	if !ok {
+		return out
+	}
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			if _, yes := p.Permits(s.Name); yes {
+				out = append(out, s.Schema())
+			}
 		}
 	}
 	return out
@@ -117,9 +134,19 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	if err != nil {
 		return nil, nil, err
 	}
+	// The operating parameters in force when the task starts decide which tools are offered; each
+	// call is checked again against those in force when it is made.
+	params, paramsOK, paramsErr := approval.InForce(o.Store.All())
+	offered := m.permittedSchemas(params, paramsOK && paramsErr == nil)
+	paramsNote := map[string]any{"in_force": paramsOK && paramsErr == nil}
+	if paramsOK && paramsErr == nil {
+		paramsNote["seq"] = params.Seq
+	} else if paramsErr != nil {
+		paramsNote["problem"] = paramsErr.Error()
+	}
 	input := map[string]any{"brief": map[string]any{"path": filepath.Base(m.BriefPath), "sha256": hex.EncodeToString(sum[:]),
 		"text": text}, "task": task, "context": context, "caller": caller, "manager_id": id,
-		"tools": m.schemas(), "toolsets": m.Describe()["toolsets"]}
+		"tools": offered, "toolsets": m.Describe()["toolsets"], "operating_parameters": paramsNote}
 	plain, err := jcs.Plain(input)
 	if err != nil {
 		return nil, nil, err
@@ -169,7 +196,11 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	}
 	var done []string
 	for step := 0; step < m.MaxSteps; step++ {
-		call, cerr := m.Model.CompleteWith(messages, map[string]any{"tools": m.schemas(), "tool_choice": "auto"})
+		opts := map[string]any{"tools": offered, "tool_choice": "auto"}
+		if len(offered) == 0 {
+			opts = nil // nothing permitted: the model can only report
+		}
+		call, cerr := m.Model.CompleteWith(messages, opts)
 		if cerr != nil {
 			if ce, ok := cerr.(*model.CallError); ok {
 				call = ce.Call
@@ -198,6 +229,12 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			argErr := json.Unmarshal([]byte(entry.Str(fn["arguments"])), &args)
 			in := map[string]any{"task_seq": taskSeq, "tool": name, "arguments_text": entry.Str(fn["arguments"]),
 				"tool_call_id": tcm["id"]}
+			cp, cpOK, cpErr := approval.InForce(o.Store.All())
+			limits, _ := cp.Permits(name)
+			paramErr := approval.Refusal(cp, cpOK, cpErr, name)
+			if paramErr == nil {
+				in["parameters_seq"] = cp.Seq
+			}
 			var mc any
 			var callPart *priv.Part
 			if i == 0 {
@@ -222,8 +259,11 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				runErr = fmt.Errorf("arguments are not a JSON object: %v", argErr)
 			case !known:
 				runErr = fmt.Errorf("no such tool %q", name)
+			case paramErr != nil:
+				runErr = paramErr
 			default:
-				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"])})
+				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"]),
+					Limits: limits})
 			}
 			pubOut, fullOut, openings := tools.WithholdOpen(res.Output)
 			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
