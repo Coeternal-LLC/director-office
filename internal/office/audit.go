@@ -332,6 +332,13 @@ func (o *Office) Audit(caller string, auditor Model, req AuditRequest) (intent, 
 	o.mu.Lock()
 	all := o.Store.All()
 	o.mu.Unlock()
+	return o.audit(caller, auditor, req, all, o.append)
+}
+
+// audit runs one audit over all, writing with add: o.append from outside, or o.appendEntry from
+// inside a Director decision, which already holds the office's lock.
+func (o *Office) audit(caller string, auditor Model, req AuditRequest, all []entry.Entry,
+	add func(map[string]any) (entry.Entry, error)) (intent, result entry.Entry, err error) {
 	from, to, err := req.period(all)
 	if err != nil {
 		return nil, nil, err
@@ -389,13 +396,13 @@ func (o *Office) Audit(caller string, auditor Model, req AuditRequest) (intent, 
 		}
 		return m
 	}
-	if intent, err = o.append(with(map[string]any{"kind": "intent", "outcome": "pending", "input": input, "reference": ref})); err != nil {
+	if intent, err = add(with(map[string]any{"kind": "intent", "outcome": "pending", "input": input, "reference": ref})); err != nil {
 		return nil, nil, err
 	}
 	seq, _ := entry.Int(intent["seq"])
 	done := map[string]any{"seq": seq, "relation": "completes"}
 	if auditor == nil {
-		result, err = o.append(with(map[string]any{"kind": "result", "outcome": "success", "refers_to": done,
+		result, err = add(with(map[string]any{"kind": "result", "outcome": "success", "refers_to": done,
 			"output": map[string]any{"findings": nil, "note": "no auditor model configured: checks only", "failed": failed}}))
 		return intent, result, err
 	}
@@ -421,7 +428,7 @@ func (o *Office) Audit(caller string, auditor Model, req AuditRequest) (intent, 
 		call = model.Call{"error": cerr.Error()}
 		output = map[string]any{"error": cerr.Error()}
 	}
-	result, err = o.append(with(map[string]any{"kind": "result", "outcome": outcome, "refers_to": done,
+	result, err = add(with(map[string]any{"kind": "result", "outcome": outcome, "refers_to": done,
 		"output": output, "model_call": call, "reference": call["response_id"]}))
 	return intent, result, err
 }
