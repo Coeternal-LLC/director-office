@@ -25,6 +25,8 @@ services:
       INCREASE_API_KEY: ${INCREASE_API_KEY}
       # toolset: browser
       # toolset: design
+      # toolset: limits
+      LIMITS: "on"
       # toolset: printify
 volumes:
   director-data:

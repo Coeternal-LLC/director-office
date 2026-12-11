@@ -59,6 +59,13 @@ type Toolset interface {
 	Run(Call) (Result, error)
 }
 
+// LogReader is read access to the company log.
+type LogReader interface{ All() []entry.Entry }
+
+// UsesLog is implemented by a toolset that must read the company log, for example to check a
+// Director decision before acting on it. The office calls UseLog once, before the first call.
+type UsesLog interface{ UseLog(LogReader) }
+
 // Private marks a value the model may see but the public log must not: a customer's name, address
 // or email. Wrap it where the toolset builds its output; the office withholds it from the log.
 type Private struct{ Value any }

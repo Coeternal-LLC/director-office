@@ -90,6 +90,7 @@ jobs:
           INCREASE_API_KEY: ${{ secrets.STAGING_INCREASE_API_KEY }}
           # toolset: browser
           # toolset: design
+          # toolset: limits
           # toolset: printify
         run: |
           set -euo pipefail
@@ -109,6 +110,7 @@ jobs:
             echo "INCREASE_API_KEY=$INCREASE_API_KEY"
             # toolset: browser
             # toolset: design
+            # toolset: limits
             # toolset: printify
           } > staging.env
           if $phala cvms get "$CVM" --json > before.json 2>/dev/null && jq -e '.success != false' before.json >/dev/null; then

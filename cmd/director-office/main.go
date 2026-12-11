@@ -201,6 +201,11 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	case len(on) == 0:
 		s.managerErr = "manager off: no toolset is on"
 	default:
+		for _, ts := range on {
+			if u, ok := ts.(tools.UsesLog); ok {
+				u.UseLog(s.office.Store)
+			}
+		}
 		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
 			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
 				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
