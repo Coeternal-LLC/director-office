@@ -22,7 +22,8 @@ import (
 // AuditAction is the action of the auditor's intent and result entries.
 const AuditAction = "audit"
 
-// OpenIntentAge is how long an intent may wait for its result before the audit lists it.
+// OpenIntentAge is how long an intent may wait for its result before the audit lists it, when the
+// operating parameters set none (audit.open_intent_minutes).
 const OpenIntentAge = time.Hour
 
 // AuditQuestion is the auditor model's standing instruction; the checks follow it as JSON.
@@ -87,6 +88,11 @@ func toolResult(e entry.Entry) map[string]any {
 
 // Reconcile runs every check over entries after seq from (all of them for open intents).
 func Reconcile(all []entry.Entry, from int, now time.Time) []Check {
+	return ReconcileWith(all, from, now, OpenIntentAge)
+}
+
+// ReconcileWith is Reconcile with openAge as the open intents threshold.
+func ReconcileWith(all []entry.Entry, from int, now time.Time, openAge time.Duration) []Check {
 	var period []entry.Entry
 	for _, e := range all {
 		if s, _ := entry.Int(e["seq"]); s > from {
@@ -94,7 +100,7 @@ func Reconcile(all []entry.Entry, from int, now time.Time) []Check {
 		}
 	}
 	return []Check{
-		openIntents(all, now),
+		openIntents(all, now, openAge),
 		managerFailures(period),
 		workspaceContinuity(period),
 		vendorCollection(period),
@@ -105,7 +111,7 @@ func Reconcile(all []entry.Entry, from int, now time.Time) []Check {
 
 // openIntents: an intent with no result completing it, older than OpenIntentAge. An action was
 // started and nobody recorded how it ended.
-func openIntents(all []entry.Entry, now time.Time) Check {
+func openIntents(all []entry.Entry, now time.Time, openAge time.Duration) Check {
 	done := map[int]bool{}
 	for _, e := range all {
 		if e["kind"] != "result" {
@@ -123,7 +129,7 @@ func openIntents(all []entry.Entry, now time.Time) Check {
 		}
 		s, _ := entry.Int(e["seq"])
 		t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(e["time"]))
-		if done[s] || err != nil || now.Sub(t) < OpenIntentAge {
+		if done[s] || err != nil || now.Sub(t) < openAge {
 			continue
 		}
 		c.Passed = false
@@ -343,19 +349,20 @@ func (o *Office) audit(caller string, req AuditRequest, all []entry.Entry,
 	if err != nil {
 		return nil, nil, err
 	}
-	auditor := o.Auditor
+	plan := AuditPlan{Auditor: o.Auditor, OpenIntentAge: OpenIntentAge}
 	if o.AuditSetup != nil {
-		if auditor, err = o.AuditSetup(all, req, time.Now()); err != nil {
+		if plan, err = o.AuditSetup(all, req, time.Now()); err != nil {
 			return nil, nil, err
 		}
 	}
+	auditor := plan.Auditor
 	var upto []entry.Entry
 	for _, e := range all {
 		if s, _ := entry.Int(e["seq"]); s <= to {
 			upto = append(upto, e)
 		}
 	}
-	checks, err := pick(Reconcile(upto, from, time.Now()), req.Checks)
+	checks, err := pick(ReconcileWith(upto, from, time.Now(), plan.OpenIntentAge), req.Checks)
 	if err != nil {
 		return nil, nil, err
 	}

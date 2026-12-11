@@ -83,11 +83,18 @@ func (r AuditRequest) period(all []entry.Entry) (int, int, error) {
 	return from, to, nil
 }
 
-// AuditSetup decides, from the log, which auditor model an audit uses (nil: the office's checks
-// only) and whether a requested audit may run at all. The office's code holds no auditor choice
+// AuditPlan is how one audit runs: its auditor model (nil: the office's checks only) and the open
+// intents threshold.
+type AuditPlan struct {
+	Auditor       Model
+	OpenIntentAge time.Duration
+}
+
+// AuditSetup decides, from the log, how an audit runs (AuditPlan) and whether a requested audit may
+// run at all. The office's code holds no auditor choice
 // and no limits of its own: they come from outside the code (the Director's operating
 // parameters). It should never refuse a routine audit.
-type AuditSetup func(all []entry.Entry, req AuditRequest, now time.Time) (Model, error)
+type AuditSetup func(all []entry.Entry, req AuditRequest, now time.Time) (AuditPlan, error)
 
 // Requested reports whether an audit's intent was a requested audit, and when it ran.
 func Requested(e entry.Entry) (time.Time, bool) {

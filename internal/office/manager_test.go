@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
@@ -391,5 +392,33 @@ func TestOperatingParameters(t *testing.T) {
 				t.Errorf("tool intent does not name the parameters: %v", e["input"])
 			}
 		}
+	}
+}
+
+// The manager's model and step limit come from the operating parameters: with no manager model in
+// force the manager cannot run; with one, the office makes that model and uses its step limit.
+func TestManagerModelFromParameters(t *testing.T) {
+	o, _, _ := newManagerOffice(t, nil)
+	mc, _ := scriptedModel(t, []map[string]any{{"role": "assistant", "content": "Done."}})
+	var ids []string
+	o.Manager.NewModel = func(id string) *model.Client { ids = append(ids, id); return mc }
+	if _, _, err := o.ManagerTask("rachel", "Check balances.", map[string]any{}); err == nil ||
+		!strings.Contains(err.Error(), "manager.model") {
+		t.Fatalf("no manager model in force should stop the manager: %v", err)
+	}
+	fm := o.Model.(*fakeModel)
+	fm.answers = append([]string{"DECISION: authorize"}, fm.answers...)
+	if _, _, err := o.Decide("test", map[string]any{"question": "Set the operating parameters?",
+		"context": map[string]any{"proposal": map[string]any{"kind": approval.ParametersKind,
+			"tools":   map[string]any{"list_accounts": map[string]any{}},
+			"manager": map[string]any{"model": "vendor/m1", "max_steps": 1.0}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, res, err := o.ManagerTask("rachel", "Check balances.", map[string]any{}); err != nil || res["outcome"] != "success" {
+		t.Fatal(err, res)
+	}
+	m, err := o.CurrentManager()
+	if err != nil || m.MaxSteps != 1 || len(ids) < 1 || ids[len(ids)-1] != "vendor/m1" {
+		t.Fatalf("steps %v ids %v err %v", m, ids, err)
 	}
 }

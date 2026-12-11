@@ -133,12 +133,14 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 		return nil, nil, "no manager activity since the last review", nil
 	}
 	rv := map[string]any{"from_seq": from, "to_seq": to}
-	if o.Manager != nil {
-		id, err := o.Manager.ID()
+	if m, merr := o.CurrentManager(); merr == nil {
+		id, err := m.ID()
 		if err != nil {
 			return nil, nil, "", err
 		}
 		rv["manager_id"] = id
+	} else if o.Manager != nil {
+		rv["manager_id_unknown"] = merr.Error()
 	}
 	ctx := map[string]any{"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}
 	if f := auditsSince(all, from); len(f) > 0 {

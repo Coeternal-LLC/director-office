@@ -30,6 +30,7 @@ happened; it decides nothing.
 - no auditor choice and no limits in code: both are operating parameters, in the proposal's `audit` object
   - `model`: the auditor model's id at the auditor endpoint; absent: checks only
   - `max_requested_per_day`, `max_requested_cost_usd_per_day`, `max_focus_chars`: limits on requested audits; absent: no limit
+  - `open_intent_minutes`: how long an intent may wait before the open intents check lists it; absent: 60
   - routine audits are never refused; they use the model in force, or record the checks only
 
 ## Cost

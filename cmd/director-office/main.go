@@ -284,9 +284,13 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 				u.UseLog(s.office.Store)
 			}
 		}
-		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
-			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
-				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
+		// The manager's model and step limit are operating parameters, chosen by the Director; the
+		// office holds only the endpoint and its key.
+		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath,
+			NewModel: func(id string) *model.Client {
+				return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
+					Model: id, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)
+			}}
 	}
 	if s.managerErr != "" {
 		log.Print(s.managerErr)

@@ -16,6 +16,9 @@ import (
 // {"max_price_cents": 20000}). A tool not listed may not be used. The parameters only narrow what
 // the office's code allows; no limit in them can widen a check in code.
 //
+// The proposal may also hold a "manager" object: which model the manager runs on and its step
+// limit (ManagerKeys). With no manager model in force, the manager cannot run.
+//
 // The proposal may also hold an "audit" object: which auditor model the office uses (its "model")
 // and the limits on requested audits (see AuditKeys). With no "audit" object, or no model in it,
 // audits record the office's checks only, and requested audits are unlimited.
@@ -25,9 +28,44 @@ const ParametersKind = "operating_parameters"
 
 // Parameters are the operating parameters in force.
 type Parameters struct {
-	Seq   int                       // the Director's decision that set them
-	Tools map[string]map[string]any // tool name -> its limits
-	Audit map[string]any            // the "audit" object; empty when the proposal has none
+	Seq     int                       // the Director's decision that set them
+	Tools   map[string]map[string]any // tool name -> its limits
+	Audit   map[string]any            // the "audit" object; empty when the proposal has none
+	Manager map[string]any            // the "manager" object; empty when the proposal has none
+}
+
+// ManagerKeys are the keys an operating parameters "manager" object may hold.
+var ManagerKeys = map[string]string{
+	"model":     "the manager model's id at the manager endpoint (OpenRouter), for example google/gemini-4-carbon; absent: the manager cannot run",
+	"max_steps": "the most model calls one manager task may make; absent: 12",
+}
+
+// settings reads and checks one settings object of a parameters proposal: only known keys, "model"
+// a string, everything else a non-negative number. A bad object makes the whole set malformed.
+func settings(prop map[string]any, name string, keys map[string]string, seq int) (map[string]any, error) {
+	out := map[string]any{}
+	a, has := prop[name]
+	if !has || a == nil {
+		return out, nil
+	}
+	am, isObj := a.(map[string]any)
+	if !isObj {
+		return nil, fmt.Errorf("the operating parameters set at seq %d have a %s entry that is not an object, so they permit nothing", seq, name)
+	}
+	for k, v := range am {
+		if _, known := keys[k]; !known {
+			return nil, fmt.Errorf("the operating parameters set at seq %d have an unknown %s key %q, so they permit nothing", seq, name, k)
+		}
+		if k == "model" {
+			if _, isStr := v.(string); !isStr {
+				return nil, fmt.Errorf("the operating parameters set at seq %d give a %s model that is not a string, so they permit nothing", seq, name)
+			}
+		} else if n, isNum := v.(float64); !isNum || n < 0 {
+			return nil, fmt.Errorf("the operating parameters set at seq %d give %s %s that is not a non-negative number, so they permit nothing", seq, name, k)
+		}
+		out[k] = v
+	}
+	return out, nil
 }
 
 // AuditKeys are the keys an operating parameters "audit" object may hold, with what each does.
@@ -56,25 +94,12 @@ func InForce(all []entry.Entry) (p Parameters, ok bool, err error) {
 		if !isMap {
 			return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have no tools object, so they permit nothing", i)
 		}
-		p = Parameters{Seq: i, Tools: map[string]map[string]any{}, Audit: map[string]any{}}
-		if a, has := g.Proposal["audit"]; has && a != nil {
-			am, isObj := a.(map[string]any)
-			if !isObj {
-				return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have an audit entry that is not an object, so they permit nothing", i)
-			}
-			for k, v := range am {
-				if _, known := AuditKeys[k]; !known {
-					return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have an unknown audit key %q, so they permit nothing", i, k)
-				}
-				if k == "model" {
-					if _, isStr := v.(string); !isStr {
-						return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d give an audit model that is not a string, so they permit nothing", i)
-					}
-				} else if n, isNum := v.(float64); !isNum || n < 0 {
-					return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d give audit %s that is not a non-negative number, so they permit nothing", i, k)
-				}
-				p.Audit[k] = v
-			}
+		p = Parameters{Seq: i, Tools: map[string]map[string]any{}}
+		if p.Audit, err = settings(g.Proposal, "audit", AuditKeys, i); err != nil {
+			return Parameters{Seq: i}, false, err
+		}
+		if p.Manager, err = settings(g.Proposal, "manager", ManagerKeys, i); err != nil {
+			return Parameters{Seq: i}, false, err
 		}
 		for name, v := range raw {
 			lim, isObj := v.(map[string]any)
