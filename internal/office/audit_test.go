@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"github.com/Coeternal-LLC/director-office/internal/model"
 )
 
 func seqs(c Check) []int { return c.Seqs }
@@ -97,7 +98,7 @@ func TestAuditLogsChecksAndFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditor := &fakeModel{answers: []string{"Nothing stands out.\nOVERALL: clean"}}
-	intent, result, err := o.Audit("claude", auditor)
+	intent, result, err := o.Audit("claude", auditor, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestAuditLogsChecksAndFindings(t *testing.T) {
 		}
 	}
 	// The next audit covers only what came after this one.
-	intent2, _, err := o.Audit("claude", nil)
+	intent2, _, err := o.Audit("claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,4 +148,98 @@ func TestOverall(t *testing.T) {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestRequestedAuditKeepsTheRoutineStart(t *testing.T) {
+	o, _ := newOffice(t, nil)
+	for i := 0; i < 3; i++ {
+		if _, err := o.append(map[string]any{"kind": "intent", "operation": "run", "action": managerToolPrefix + "x",
+			"role": "manager", "system": "x", "via": "x", "outcome": "pending"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, routine, err := o.Audit("claude", nil, AuditRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, d := 1, 7
+	var seen []map[string]any
+	auditor := &recordingModel{fakeModel: fakeModel{answers: []string{"About the focus: nothing.\nOVERALL: clean"}}, seen: &seen}
+	intent, result, err := o.Audit("director", auditor, AuditRequest{FromSeq: &one, Checks: []string{"open intents"},
+		Focus: "Did the manager leave anything unfinished?", DecisionSeq: &d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := intent["input"].(map[string]any)
+	if in["scope"] != "requested" || in["period"].(map[string]any)["after_seq"] != 0.0 || len(in["checks"].([]any)) != 1 {
+		t.Fatalf("%v", in)
+	}
+	if !strings.Contains(entry.Str(seen[0]["content"]), "requested with a question") ||
+		!strings.Contains(entry.Str(seen[1]["content"]), "unfinished") {
+		t.Fatalf("the auditor should get the focus: %v", seen)
+	}
+	// The next routine audit still starts after the last routine one, not the requested one.
+	intent3, _, err := o.Audit("claude", nil, AuditRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := intent3["input"].(map[string]any)["period"].(map[string]any); p["after_seq"] != routine["seq"] {
+		t.Fatalf("routine audit period %v, want after %v", p, routine["seq"])
+	}
+	all := o.Store.All()
+	list := ListAudits(all, 10)
+	rs, _ := entry.Int(result["seq"])
+	if len(list) != 3 || list[1].(map[string]any)["result_seq"] != rs || list[1].(map[string]any)["overall"] != "clean" {
+		t.Fatalf("%v", list)
+	}
+	for _, s := range []any{intent["seq"], result["seq"]} {
+		n, _ := entry.Int(s)
+		a, err := ReadAudit(all, n)
+		if err != nil || a["findings"] != "About the focus: nothing.\nOVERALL: clean" || a["checks_seq"] != intent["seq"] {
+			t.Fatalf("read %v: %v %v", s, a, err)
+		}
+	}
+	if _, err := ReadAudit(all, 0); err == nil {
+		t.Fatal("seq 0 is not an audit")
+	}
+}
+
+func TestAuditRequestsAreChecked(t *testing.T) {
+	o, _ := newOffice(t, nil)
+	if _, err := o.append(map[string]any{"kind": "intent", "operation": "run", "action": managerToolPrefix + "x",
+		"role": "manager", "system": "x", "via": "x", "outcome": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	far, zero := 999, 0
+	for name, req := range map[string]AuditRequest{
+		"beyond the log": {ToSeq: &far},
+		"unknown check":  {Checks: []string{"vibes"}},
+		"long focus":     {Focus: strings.Repeat("x", FocusLimit+1)},
+		"empty period":   {FromSeq: &far},
+	} {
+		if _, _, err := o.Audit("director", nil, req); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	d := 1
+	for i := 0; i < DirectorAuditsPerDay; i++ {
+		if _, _, err := o.Audit("director", nil, AuditRequest{FromSeq: &zero, DecisionSeq: &d}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, _, err := o.Audit("director", nil, AuditRequest{FromSeq: &zero, DecisionSeq: &d}); err == nil ||
+		!strings.Contains(err.Error(), "24 hours") {
+		t.Fatalf("the daily cap should hold: %v", err)
+	}
+}
+
+// recordingModel is a fakeModel that keeps the messages it was sent.
+type recordingModel struct {
+	fakeModel
+	seen *[]map[string]any
+}
+
+func (r *recordingModel) Complete(messages []map[string]any) (model.Call, error) {
+	*r.seen = append(*r.seen, messages...)
+	return r.fakeModel.Complete(messages)
 }

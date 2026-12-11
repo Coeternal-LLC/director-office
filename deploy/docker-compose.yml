@@ -1,6 +1,6 @@
 services:
   director-office:
-    image: ghcr.io/coeternal-llc/director-office@sha256:5af3aef74c2a28aaba439e0fa5fb1a919f942d911f0ec958a97d53c49db5c284
+    image: ghcr.io/coeternal-llc/director-office@sha256:e92b24ee9ac38e821dfabbf665394993c6866cb18833b6e164a6532d903c999b
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -15,7 +15,7 @@ services:
       MANAGER_API_KEY: ${MANAGER_API_KEY}
       # The auditor (internal/office/audit.go): without a key or a model, audits log the checks only.
       AUDITOR_API_KEY: ${AUDITOR_API_KEY}
-      AUDITOR_MODEL: ""
+      AUDITOR_MODEL: openai/gpt-6.2-sol-20261117
       TRIGGER_TOKEN: ${TRIGGER_TOKEN}
       TRIGGER_TOKENS_SHA256: '{"rachel":"5af6a362c4ab67a83f8d2dcf3025101040457c50a179a86b08ec9f6421e8082e","claude":"8b7e7781e39357df1bb29e3f4cc1963fb509a017ae1dafa6f7cf55b324223d45"}'
       # Read-only keys for vendor records (POST /collect); each source is off while its key is empty
@@ -23,6 +23,11 @@ services:
       GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN}
       CLOUDFLARE_AUDIT_TOKEN: ${CLOUDFLARE_AUDIT_TOKEN}
       CLOUDFLARE_ACCOUNT_ID: 30282fa5a197e3c174c2ac916311daa8
+      # GitHub tokens (docs/github-tokens.md). The office creates its own GitHub App at
+      # /github/app/setup and keeps the key sealed in the TEE; no setting holds the key.
+      OFFICE_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network
+      GITHUB_APP_NAME: coeternal-office
+      GITHUB_OIDC_REQUESTERS: '[{"name":"ship","repository":"Coeternal-LLC/director-office","workflow_ref":"Coeternal-LLC/director-office/.github/workflows/ship.yml@refs/heads/main","ref":"refs/heads/main","environment":"production"}]'
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
       # toolset: bank
       INCREASE_API_KEY: ${INCREASE_API_KEY}
