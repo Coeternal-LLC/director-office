@@ -55,7 +55,7 @@ func (o *Office) officeContext(request map[string]any) map[string]any {
 		"office": o.Service,
 	}
 	if p, ok, err := approval.InForce(all); ok && err == nil {
-		c["operating_parameters"] = map[string]any{"set_at_seq": p.Seq, "tools": p.Tools}
+		c["operating_parameters"] = map[string]any{"set_at_seq": p.Seq, "tools": p.Tools, "audit": p.Audit}
 	} else if err != nil {
 		c["operating_parameters"] = map[string]any{"in_force": false, "problem": err.Error()}
 	} else {

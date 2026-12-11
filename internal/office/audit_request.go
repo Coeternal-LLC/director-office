@@ -12,13 +12,6 @@ import (
 // a question for the auditor, and can list and read past audits at any time. A routine audit (the
 // zero AuditRequest) covers everything since the last routine audit with every check.
 
-// FocusLimit is the longest question an audit request may put to the auditor.
-const FocusLimit = 1000
-
-// DirectorAuditsPerDay caps the audits the Director may request in 24 hours. Each one is an
-// auditor model call, paid for by the company.
-const DirectorAuditsPerDay = 6
-
 // AuditRequest narrows one audit. Nil or empty fields keep the routine default.
 type AuditRequest struct {
 	FromSeq     *int     // first seq in the period; default: just after the last routine audit
@@ -87,35 +80,98 @@ func (r AuditRequest) period(all []entry.Entry) (int, int, error) {
 	if (r.FromSeq != nil || r.ToSeq != nil) && to <= from {
 		return 0, 0, fmt.Errorf("the period is empty: after seq %d up to seq %d", from, to)
 	}
-	if len(strings.TrimSpace(r.Focus)) > FocusLimit {
-		return 0, 0, fmt.Errorf("focus is longer than %d characters", FocusLimit)
-	}
 	return from, to, nil
 }
 
-// allowed enforces the Director's daily cap on requested audits.
-func (r AuditRequest) allowed(all []entry.Entry, now time.Time) error {
-	if r.DecisionSeq == nil {
-		return nil
+// AuditSetup decides, from the log, which auditor model an audit uses (nil: the office's checks
+// only) and whether a requested audit may run at all. The office's code holds no auditor choice
+// and no limits of its own: they come from outside the code (the Director's operating
+// parameters). It should never refuse a routine audit.
+type AuditSetup func(all []entry.Entry, req AuditRequest, now time.Time) (Model, error)
+
+// Requested reports whether an audit's intent was a requested audit, and when it ran.
+func Requested(e entry.Entry) (time.Time, bool) {
+	if e["role"] != "auditor" || e["action"] != AuditAction || e["kind"] != "intent" {
+		return time.Time{}, false
 	}
-	n := 0
+	in, _ := e["input"].(map[string]any)
+	if in["scope"] != "requested" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(e["time"]))
+	return t, err == nil
+}
+
+// Cost is what an audit's model call cost, in US dollars, as the provider reported it in the
+// response (OpenRouter's usage.cost), with the tokens used. ok is false when the result carries no
+// reported cost: an audit without an auditor model, a failed call, or a provider that reports none.
+func Cost(result entry.Entry) (usd float64, tokens map[string]any, ok bool) {
+	mc, _ := result["model_call"].(map[string]any)
+	resp, _ := mc["response"].(map[string]any)
+	u, _ := resp["usage"].(map[string]any)
+	if u == nil {
+		return 0, nil, false
+	}
+	tokens = map[string]any{}
+	for _, k := range []string{"prompt_tokens", "completion_tokens", "total_tokens"} {
+		if v, has := u[k]; has {
+			tokens[k] = v
+		}
+	}
+	if d, _ := u["completion_tokens_details"].(map[string]any); d != nil {
+		if v, has := d["reasoning_tokens"]; has {
+			tokens["reasoning_tokens"] = v
+		}
+	}
+	usd, ok = u["cost"].(float64)
+	return usd, tokens, ok
+}
+
+func costFields(m map[string]any, result entry.Entry) {
+	if result == nil {
+		return
+	}
+	if usd, tokens, ok := Cost(result); ok {
+		m["cost_usd"] = usd
+		m["tokens"] = tokens
+	} else {
+		m["cost_usd"] = "not reported"
+		if tokens != nil {
+			m["tokens"] = tokens
+		}
+	}
+}
+
+// Spend sums the reported cost of audits whose results are dated at or after since; requestedOnly
+// limits it to requested audits. unknown counts audits that called a model but report no cost.
+func Spend(all []entry.Entry, since time.Time, requestedOnly bool) (usd float64, count, unknown int) {
+	requested := map[int]bool{}
 	for _, e := range all {
-		if e["role"] != "auditor" || e["action"] != AuditAction || e["kind"] != "intent" {
+		if e["role"] != "auditor" || e["action"] != AuditAction {
 			continue
 		}
-		in, _ := e["input"].(map[string]any)
-		req, _ := in["request"].(map[string]any)
-		if _, ok := req["decision_seq"]; !ok {
+		seq, _ := entry.Int(e["seq"])
+		if e["kind"] == "intent" {
+			_, requested[seq] = Requested(e)
 			continue
 		}
-		if t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(e["time"])); err == nil && now.Sub(t) < 24*time.Hour {
-			n++
+		r, _ := e["refers_to"].(map[string]any)
+		iseq, _ := entry.Int(r["seq"])
+		if requestedOnly && !requested[iseq] {
+			continue
+		}
+		t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(e["time"]))
+		if err != nil || t.Before(since) {
+			continue
+		}
+		count++
+		if c, _, ok := Cost(e); ok {
+			usd += c
+		} else if e["model_call"] != nil {
+			unknown++
 		}
 	}
-	if n >= DirectorAuditsPerDay {
-		return fmt.Errorf("the Director has requested %d audits in the last 24 hours, the most allowed", n)
-	}
-	return nil
+	return usd, count, unknown
 }
 
 // CheckNames are the names of the office's reconciliation checks, in order.
@@ -178,6 +234,7 @@ func ListAudits(all []entry.Entry, limit int) []any {
 		if o, ok := e["output"].(map[string]any); ok {
 			item["overall"] = o["overall"]
 		}
+		costFields(item, e)
 		out = append(out, item)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -229,6 +286,7 @@ func ReadAudit(all []entry.Entry, seq int) (map[string]any, error) {
 		return out, nil
 	}
 	out["result_seq"], out["outcome"] = result["seq"], result["outcome"]
+	costFields(out, result)
 	if o, ok := result["output"].(map[string]any); ok {
 		out["overall"] = o["overall"]
 		if c, ok := o["content"]; ok {

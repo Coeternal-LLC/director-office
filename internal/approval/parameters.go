@@ -15,6 +15,10 @@ import (
 // value is that tool's limits, an object the tool's own toolset reads (for example
 // {"max_price_cents": 20000}). A tool not listed may not be used. The parameters only narrow what
 // the office's code allows; no limit in them can widen a check in code.
+//
+// The proposal may also hold an "audit" object: which auditor model the office uses (its "model")
+// and the limits on requested audits (see AuditKeys). With no "audit" object, or no model in it,
+// audits record the office's checks only, and requested audits are unlimited.
 
 // ParametersKind is the proposal kind that sets the operating parameters.
 const ParametersKind = "operating_parameters"
@@ -23,6 +27,15 @@ const ParametersKind = "operating_parameters"
 type Parameters struct {
 	Seq   int                       // the Director's decision that set them
 	Tools map[string]map[string]any // tool name -> its limits
+	Audit map[string]any            // the "audit" object; empty when the proposal has none
+}
+
+// AuditKeys are the keys an operating parameters "audit" object may hold, with what each does.
+var AuditKeys = map[string]string{
+	"model":                          "the auditor model's id at the auditor endpoint (OpenRouter), for example openai/gpt-6.2-sol-20261117; absent: audits record the office's checks only",
+	"max_requested_per_day":          "the most requested audits (any caller, the Director included) in any 24 hours; absent: no limit",
+	"max_requested_cost_usd_per_day": "the most requested audits may cost in any 24 hours, by the providers' reported costs; a request is refused once this is reached; absent: no limit",
+	"max_focus_chars":                "the longest question a requested audit may put to the auditor; absent: no limit",
 }
 
 // InForce returns the operating parameters in force: those of the latest Director decision that
@@ -43,7 +56,26 @@ func InForce(all []entry.Entry) (p Parameters, ok bool, err error) {
 		if !isMap {
 			return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have no tools object, so they permit nothing", i)
 		}
-		p = Parameters{Seq: i, Tools: map[string]map[string]any{}}
+		p = Parameters{Seq: i, Tools: map[string]map[string]any{}, Audit: map[string]any{}}
+		if a, has := g.Proposal["audit"]; has && a != nil {
+			am, isObj := a.(map[string]any)
+			if !isObj {
+				return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have an audit entry that is not an object, so they permit nothing", i)
+			}
+			for k, v := range am {
+				if _, known := AuditKeys[k]; !known {
+					return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d have an unknown audit key %q, so they permit nothing", i, k)
+				}
+				if k == "model" {
+					if _, isStr := v.(string); !isStr {
+						return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d give an audit model that is not a string, so they permit nothing", i)
+					}
+				} else if n, isNum := v.(float64); !isNum || n < 0 {
+					return Parameters{Seq: i}, false, fmt.Errorf("the operating parameters set at seq %d give audit %s that is not a non-negative number, so they permit nothing", i, k)
+				}
+				p.Audit[k] = v
+			}
+		}
 		for name, v := range raw {
 			lim, isObj := v.(map[string]any)
 			if v != nil && !isObj {

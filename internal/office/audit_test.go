@@ -1,6 +1,7 @@
 package office
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestAuditLogsChecksAndFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditor := &fakeModel{answers: []string{"Nothing stands out.\nOVERALL: clean"}}
-	intent, result, err := o.Audit("claude", auditor, AuditRequest{})
+	intent, result, err := auditWith(o, "claude", auditor, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestAuditLogsChecksAndFindings(t *testing.T) {
 		}
 	}
 	// The next audit covers only what came after this one.
-	intent2, _, err := o.Audit("claude", nil, AuditRequest{})
+	intent2, _, err := auditWith(o, "claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,14 +159,14 @@ func TestRequestedAuditKeepsTheRoutineStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, routine, err := o.Audit("claude", nil, AuditRequest{})
+	_, routine, err := auditWith(o, "claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	one, d := 1, 7
 	var seen []map[string]any
 	auditor := &recordingModel{fakeModel: fakeModel{answers: []string{"About the focus: nothing.\nOVERALL: clean"}}, seen: &seen}
-	intent, result, err := o.Audit("director", auditor, AuditRequest{FromSeq: &one, Checks: []string{"open intents"},
+	intent, result, err := auditWith(o, "director", auditor, AuditRequest{FromSeq: &one, Checks: []string{"open intents"},
 		Focus: "Did the manager leave anything unfinished?", DecisionSeq: &d})
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +180,7 @@ func TestRequestedAuditKeepsTheRoutineStart(t *testing.T) {
 		t.Fatalf("the auditor should get the focus: %v", seen)
 	}
 	// The next routine audit still starts after the last routine one, not the requested one.
-	intent3, _, err := o.Audit("claude", nil, AuditRequest{})
+	intent3, _, err := auditWith(o, "claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,22 +215,42 @@ func TestAuditRequestsAreChecked(t *testing.T) {
 	for name, req := range map[string]AuditRequest{
 		"beyond the log": {ToSeq: &far},
 		"unknown check":  {Checks: []string{"vibes"}},
-		"long focus":     {Focus: strings.Repeat("x", FocusLimit+1)},
 		"empty period":   {FromSeq: &far},
 	} {
-		if _, _, err := o.Audit("director", nil, req); err == nil {
+		if _, _, err := auditWith(o, "director", nil, req); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	d := 1
-	for i := 0; i < DirectorAuditsPerDay; i++ {
-		if _, _, err := o.Audit("director", nil, AuditRequest{FromSeq: &zero, DecisionSeq: &d}); err != nil {
+	// No limit in code: the office allows any number unless AuditLimit says otherwise.
+	for i := 0; i < 8; i++ {
+		if _, _, err := auditWith(o, "director", nil, AuditRequest{FromSeq: &zero}); err != nil {
 			t.Fatal(i, err)
 		}
 	}
-	if _, _, err := o.Audit("director", nil, AuditRequest{FromSeq: &zero, DecisionSeq: &d}); err == nil ||
-		!strings.Contains(err.Error(), "24 hours") {
-		t.Fatalf("the daily cap should hold: %v", err)
+	o.AuditSetup = func(all []entry.Entry, req AuditRequest, now time.Time) (Model, error) {
+		if req.routine() {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("limit reached")
+	}
+	if _, _, err := o.Audit("director", AuditRequest{FromSeq: &zero}); err == nil {
+		t.Fatal("AuditSetup should refuse a requested audit")
+	}
+	if _, _, err := o.Audit("claude", AuditRequest{}); err != nil {
+		t.Fatal("a routine audit is never limited:", err)
+	}
+}
+
+func TestAuditCost(t *testing.T) {
+	r := entry.Entry{"model_call": map[string]any{"response": map[string]any{"usage": map[string]any{
+		"prompt_tokens": 1200.0, "completion_tokens": 900.0, "total_tokens": 2100.0, "cost": 0.0123,
+		"completion_tokens_details": map[string]any{"reasoning_tokens": 600.0}}}}}
+	usd, tok, ok := Cost(r)
+	if !ok || usd != 0.0123 || tok["reasoning_tokens"] != 600.0 || tok["total_tokens"] != 2100.0 {
+		t.Fatal(usd, tok, ok)
+	}
+	if _, _, ok := Cost(entry.Entry{"output": map[string]any{}}); ok {
+		t.Fatal("no model call, no cost")
 	}
 }
 
@@ -242,4 +263,10 @@ type recordingModel struct {
 func (r *recordingModel) Complete(messages []map[string]any) (model.Call, error) {
 	*r.seen = append(*r.seen, messages...)
 	return r.fakeModel.Complete(messages)
+}
+
+// auditWith runs an audit with auditor as the office's configured auditor.
+func auditWith(o *Office, caller string, auditor Model, req AuditRequest) (entry.Entry, entry.Entry, error) {
+	o.Auditor = auditor
+	return o.Audit(caller, req)
 }

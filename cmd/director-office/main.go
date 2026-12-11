@@ -59,8 +59,7 @@ type server struct {
 	managerErr string
 	privateErr string // why entries' private files are not being written
 	sources    []collect.Source
-	auditor    office.Model // nil: audits log the office's checks only
-	auditorOff string       // why there is no auditor model
+	auditorOff string // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 	oidc        *ghapp.Verifier // nil: Actions jobs cannot ask for GitHub tokens
@@ -161,16 +160,19 @@ func newServer(cfg config.Config) (*server, error) {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
 	}
 	s.setUpManager(cfg, os.Getenv)
-	switch {
-	case cfg.AuditorAPIKey == "":
+	// The auditor model is an operating parameter, chosen by the Director; the office holds only
+	// the endpoint and its key.
+	var newAuditor func(string) office.Model
+	if cfg.AuditorAPIKey == "" {
 		s.auditorOff = "AUDITOR_API_KEY is not set: audits log the office's checks only"
-	case cfg.AuditorModel == "":
-		s.auditorOff = "AUDITOR_MODEL is not set: choose the auditor; audits log the office's checks only"
-	default:
-		s.auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
-			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+	} else {
+		s.auditorOff = "the auditor model is set in the operating parameters (audit.model)"
+		newAuditor = func(id string) office.Model {
+			return model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
+				Model: id, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+		}
 	}
-	s.office.Auditor = s.auditor // the Director's request_audit uses the same auditor
+	s.office.AuditSetup = office.AuditFromParameters(newAuditor)
 	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	var accounts []any

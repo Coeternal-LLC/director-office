@@ -328,23 +328,26 @@ func round(f float64) float64 { return math.Round(f*1e6) / 1e6 }
 
 // Audit reconciles the period since the last audit and, with an auditor model, asks it for
 // findings. Without a model the checks alone are logged, as an attestation by the office.
-func (o *Office) Audit(caller string, auditor Model, req AuditRequest) (intent, result entry.Entry, err error) {
+func (o *Office) Audit(caller string, req AuditRequest) (intent, result entry.Entry, err error) {
 	o.mu.Lock()
 	all := o.Store.All()
 	o.mu.Unlock()
-	return o.audit(caller, auditor, req, all, o.append)
+	return o.audit(caller, req, all, o.append)
 }
 
 // audit runs one audit over all, writing with add: o.append from outside, or o.appendEntry from
 // inside a Director decision, which already holds the office's lock.
-func (o *Office) audit(caller string, auditor Model, req AuditRequest, all []entry.Entry,
+func (o *Office) audit(caller string, req AuditRequest, all []entry.Entry,
 	add func(map[string]any) (entry.Entry, error)) (intent, result entry.Entry, err error) {
 	from, to, err := req.period(all)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := req.allowed(all, time.Now()); err != nil {
-		return nil, nil, err
+	auditor := o.Auditor
+	if o.AuditSetup != nil {
+		if auditor, err = o.AuditSetup(all, req, time.Now()); err != nil {
+			return nil, nil, err
+		}
 	}
 	var upto []entry.Entry
 	for _, e := range all {
