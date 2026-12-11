@@ -122,91 +122,49 @@ jobs:
     # which accepts jobs from main alone; workflows on other branches cannot read it.
     environment: production
     permissions:
-      contents: read
+      contents: write # pushes the ship/pin-… branch; main itself refuses pushes
     env:
       HAVE_KEYS: ${{ secrets.DEPLOY_PRIVATE_KEY != '' && secrets.PHALA_CLOUD_API_KEY != '' }}
     steps:
       - if: env.HAVE_KEYS != 'true'
         run: echo "::notice::DEPLOY_PRIVATE_KEY or PHALA_CLOUD_API_KEY not set; image built but not deployed"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false # the pin is pushed with the ship App token, not GITHUB_TOKEN
-      # main only takes changes through pull requests (ruleset "Protect Main"), so the pin goes
-      # in as its own PR, which this job opens and merges at once as the coeternal-ship GitHub
-      # App: the ruleset asks for no approvals. The App's token covers director-office only, with
-      # contents and pull requests write. Its client ID is the repo variable SHIP_APP_CLIENT_ID and
-      # its private key the production environment secret SHIP_APP_PRIVATE_KEY. The pin commit
-      # carries [skip ci], so neither the PR nor its merge ships again. If the PR can't be
-      # merged, the job stops before deploying, so production never runs a compose that main
-      # doesn't hold.
-      - name: Check the ship App is configured
-        if: env.HAVE_KEYS == 'true'
-        env:
-          CLIENT_ID: ${{ vars.SHIP_APP_CLIENT_ID }}
-          HAVE_APP_KEY: ${{ secrets.SHIP_APP_PRIVATE_KEY != '' }}
-        run: |
-          if [ -z "$CLIENT_ID" ] || [ "$HAVE_APP_KEY" != true ]; then
-            echo "::error::SHIP_APP_CLIENT_ID (variable) or SHIP_APP_PRIVATE_KEY (production secret) is not set; not deploying"
-            exit 1
-          fi
-      - id: app
-        if: env.HAVE_KEYS == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.SHIP_APP_CLIENT_ID }}
-          private-key: ${{ secrets.SHIP_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: director-office
-          permission-contents: write
-          permission-pull-requests: write
+      # main only takes changes through pull requests (ruleset "Protect Main"). Until the office
+      # can mint a narrow GitHub App token for this job, the pin waits for a person: the job
+      # pushes it to a ship/pin-… branch and stops without deploying. Merging that branch into
+      # main (its commit has no [skip ci]) starts this workflow again; the rebuilt image is the
+      # same, the compose already pins it, and that run deploys.
       - name: Pin the new image in the compose file
+        id: pin
         if: env.HAVE_KEYS == 'true'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
           sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${DIGEST}#" "$COMPOSE"
           if git diff --quiet; then
             echo "compose already pins ${DIGEST}"
+            echo "pinned=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          branch="ship/pin-${DIGEST#sha256:}"
-          branch="${branch:0:22}-${GITHUB_RUN_ID}"
-          title="Pin compose to ${DIGEST} [skip ci]"
+          branch="ship/pin-${DIGEST:7:12}"
           git config user.name "coeternal-ship[bot]"
           git config user.email "noreply@github.com"
           git checkout -b "$branch"
-          git commit -am "$title"
-          git -c "url.https://x-access-token:${GH_TOKEN}@github.com/.insteadOf=https://github.com/" \
-            push origin "$branch"
-          pr=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="$branch" -f base=main \
-            -f body="Automatic pin from ship run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} for ${GITHUB_SHA}." \
-            --jq .number)
-          echo "opened pin PR #${pr}"
-          merged=false
-          for i in $(seq 1 12); do
-            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" -f merge_method=squash \
-                -f commit_title="$title" -f sha="$(git rev-parse HEAD)" >/dev/null; then
-              merged=true
-              break
-            fi
-            sleep 10
-          done
-          if [ "$merged" != true ]; then
-            echo "::error::pin PR #${pr} could not be merged; not deploying"
-            exit 1
-          fi
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" || true
-          echo "- pin PR: #${pr}" >> "$GITHUB_STEP_SUMMARY"
+          git commit -am "Pin compose to ${DIGEST}" -m "Built by ship run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} for ${GITHUB_SHA}. Merging this deploys production."
+          git push --force origin "$branch"
+          link="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
+          echo "::warning::Not deployed. Open and merge the pin PR to deploy: ${link}"
+          echo "- **Not deployed.** Open and merge the pin PR to deploy: ${link}" >> "$GITHUB_STEP_SUMMARY"
+          echo "pinned=false" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         with:
           node-version: "22"
-      - if: env.HAVE_KEYS == 'true'
+      - if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         run: npm install --prefix deploy/ci --no-audit --no-fund --silent
       - name: Register compose hash on-chain and update the CVM
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         env:
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           PRIVATE_KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
@@ -218,7 +176,7 @@ jobs:
           if jq -e 'has("error")' deploy.json >/dev/null; then echo "::error::phala deploy failed: $(jq -r .error deploy.json)"; exit 1; fi
           jq -r 'to_entries[] | select(.value|type=="string" or type=="number" or type=="boolean") | "- \(.key): \(.value)"' deploy.json >> "$GITHUB_STEP_SUMMARY" || true
       - name: Health check
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         run: |
           for i in $(seq 1 30); do
             r=$(curl -s -m 10 "$HEALTH_URL" || true)
