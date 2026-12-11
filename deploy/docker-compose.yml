@@ -20,10 +20,10 @@ services:
       GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN}
       CLOUDFLARE_AUDIT_TOKEN: ${CLOUDFLARE_AUDIT_TOKEN}
       CLOUDFLARE_ACCOUNT_ID: 30282fa5a197e3c174c2ac916311daa8
-      # GitHub App whose key only the office holds (docs/github-tokens.md); off while either is empty.
-      # The key is an encrypted CVM secret, set once in Phala and never stored in GitHub.
-      GITHUB_APP_CLIENT_ID: Iv23liUIT93tgPaqvOZS # coeternal-office, App ID 6163910
-      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY}
+      # GitHub tokens (docs/github-tokens.md). The office creates its own GitHub App at
+      # /github/app/setup and keeps the key sealed in the TEE; no setting holds the key.
+      OFFICE_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network
+      GITHUB_APP_NAME: coeternal-office
       GITHUB_OIDC_REQUESTERS: '[{"name":"ship","repository":"Coeternal-LLC/director-office","workflow_ref":"Coeternal-LLC/director-office/.github/workflows/ship.yml@refs/heads/main","ref":"refs/heads/main","environment":"production"}]'
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
       # toolset: bank

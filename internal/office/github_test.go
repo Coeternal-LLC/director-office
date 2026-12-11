@@ -1,6 +1,7 @@
 package office
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,8 +47,7 @@ func githubOffice(t *testing.T, answers ...string) (*Office, string, *int) {
 	}))
 	t.Cleanup(srv.Close)
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	app, err := ghapp.New("Iv1.test", "Coeternal-LLC", srv.URL,
-		pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	app, err := ghapp.New("Iv1.test", "Coeternal-LLC", srv.URL, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,4 +156,75 @@ func TestGrantExpires(t *testing.T) {
 	if len(Grants(o.Store.All(), time.Now().AddDate(0, 2, 0))) != 0 {
 		t.Fatal("a grant past its date must not be in force")
 	}
+}
+
+func TestAdoptGitHubApp(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pemKey := string(pemOf(key))
+	owner, served := "Coeternal-LLC", 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served++
+		json.NewEncoder(w).Encode(map[string]any{"id": 42, "slug": "coeternal-office", "client_id": "Iv23x",
+			"html_url": "https://github.com/apps/coeternal-office", "pem": pemKey,
+			"client_secret": "client_secret_value_123", "webhook_secret": "webhook_secret_value_123",
+			"owner":       map[string]any{"login": owner, "type": "Organization"},
+			"permissions": map[string]any{"contents": "write", "metadata": "read"}})
+	}))
+	defer srv.Close()
+	o, path := newOffice(t, signer(t))
+	o.Guard = &private.Guard{}
+	held := filepath.Join(t.TempDir(), "github-app.json")
+	o.GitHubSetup = GitHubSetup{Org: "Coeternal-LLC", API: srv.URL, Name: "coeternal-office",
+		OfficeURL: "https://office.example", HeldPath: held}
+
+	if _, _, refused, _ := o.AdoptGitHubApp("code1"); refused == "" || served != 0 {
+		t.Fatal("outside a TEE the office must not take the key")
+	}
+	o.GitHubSetup.Seal = bytes.Repeat([]byte{3}, 32)
+	owner = "intruder"
+	if _, _, refused, err := o.AdoptGitHubApp("code1"); refused == "" || err != nil {
+		t.Fatal("an App owned elsewhere must be refused:", refused, err)
+	}
+	if _, err := os.Stat(held); err == nil || o.GitHub != nil {
+		t.Fatal("a refused App's key must not be kept")
+	}
+	owner = "Coeternal-LLC"
+	res, h, refused, err := o.AdoptGitHubApp("code2")
+	if err != nil || refused != "" {
+		t.Fatal(refused, err)
+	}
+	if o.GitHub == nil || h.Fingerprint != ghapp.Fingerprint(key) {
+		t.Fatal("App not held")
+	}
+	out := res["output"].(map[string]any)
+	if out["key_fingerprint"] != h.Fingerprint {
+		t.Fatal(out)
+	}
+	raw, _ := os.ReadFile(path)
+	for _, secret := range []string{"PRIVATE KEY", "client_secret_value_123", "webhook_secret_value_123"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatal("a secret reached the log:", secret)
+		}
+	}
+	file, _ := os.ReadFile(held)
+	if strings.Contains(string(file), "PRIVATE KEY") {
+		t.Fatal("the key is on disk unsealed")
+	}
+	if _, _, refused, _ := o.AdoptGitHubApp("code3"); refused == "" {
+		t.Fatal("a second App must be refused")
+	}
+
+	// a restart reopens the sealed key; a different seal key cannot
+	o.GitHub = nil
+	if h2, err := o.LoadGitHubApp(); err != nil || o.GitHub == nil || h2.AppID != 42 {
+		t.Fatal(h2, err)
+	}
+	o.GitHub, o.GitHubSetup.Seal = nil, bytes.Repeat([]byte{4}, 32)
+	if _, err := o.LoadGitHubApp(); err == nil || o.GitHub != nil {
+		t.Fatal("another TEE's seal must not open the key")
+	}
+}
+
+func pemOf(k *rsa.PrivateKey) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
 }

@@ -117,7 +117,11 @@ func fakeGitHub(t *testing.T, give map[string]string) *httptest.Server {
 func TestMint(t *testing.T) {
 	srv := fakeGitHub(t, nil)
 	defer srv.Close()
-	a, err := New("Iv1.test", "Coeternal-LLC", srv.URL, pemKey())
+	key, err := ParseKey(pemKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New("Iv1.test", "Coeternal-LLC", srv.URL, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +132,6 @@ func TestMint(t *testing.T) {
 	if tok.Value != "ghs_secret_token_value" || tok.Repositories[0] != "director-office" || tok.Permissions["contents"] != "write" {
 		t.Fatal(tok)
 	}
-	if _, err := New("Iv1.test", "Coeternal-LLC", srv.URL, []byte(base64.StdEncoding.EncodeToString(pemKey()))); err != nil {
-		t.Fatal("base64 PEM:", err)
-	}
 	if _, err := a.Mint([]string{"director-office"}, map[string]string{"administration": "write"}); err == nil {
 		t.Fatal("ceiling must refuse before GitHub is asked")
 	}
@@ -139,7 +140,7 @@ func TestMint(t *testing.T) {
 func TestMintRefusesWiderToken(t *testing.T) {
 	srv := fakeGitHub(t, map[string]string{"contents": "write", "issues": "write"})
 	defer srv.Close()
-	a, _ := New("Iv1.test", "Coeternal-LLC", srv.URL, pemKey())
+	a, _ := New("Iv1.test", "Coeternal-LLC", srv.URL, testKey)
 	if _, err := a.Mint([]string{"x"}, map[string]string{"contents": "write"}); err == nil {
 		t.Fatal("a token wider than asked must not be handed out")
 	}

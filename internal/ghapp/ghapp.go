@@ -117,32 +117,38 @@ type App struct {
 	installationID int64
 }
 
-// New reads the App's PEM private key (PKCS#1, as GitHub issues it, or PKCS#8). The PEM may also
-// be given base64-encoded on one line, for settings that don't keep line breaks.
-func New(clientID, org, api string, pemKey []byte) (*App, error) {
-	if clientID == "" || org == "" {
-		return nil, errors.New("client ID and organization are required")
-	}
-	if t := strings.TrimSpace(string(pemKey)); !strings.HasPrefix(t, "-----BEGIN") {
-		if dec, err := base64.StdEncoding.DecodeString(t); err == nil {
-			pemKey = dec
-		}
-	}
+// ParseKey reads a PEM RSA private key (PKCS#1, as GitHub issues it, or PKCS#8).
+func ParseKey(pemKey []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemKey)
 	if block == nil {
 		return nil, errors.New("private key: not PEM")
 	}
-	var key *rsa.PrivateKey
 	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		key = k
-	} else if k8, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		rk, ok := k8.(*rsa.PrivateKey)
-		if !ok {
-			return nil, errors.New("private key: not RSA")
-		}
-		key = rk
-	} else {
+		return k, nil
+	}
+	k8, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
 		return nil, errors.New("private key: neither PKCS#1 nor PKCS#8 RSA")
+	}
+	rk, ok := k8.(*rsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("private key: not RSA")
+	}
+	return rk, nil
+}
+
+// Fingerprint is the key's fingerprint as GitHub shows it on the App's settings page: SHA-256 of
+// the public key in DER (PKIX), base64.
+func Fingerprint(k *rsa.PrivateKey) string {
+	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	sum := sha256.Sum256(der)
+	return "SHA256:" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// New makes an App from its client ID and private key.
+func New(clientID, org, api string, key *rsa.PrivateKey) (*App, error) {
+	if clientID == "" || org == "" || key == nil {
+		return nil, errors.New("client ID, organization and key are required")
 	}
 	if api == "" {
 		api = "https://api.github.com"
@@ -150,6 +156,9 @@ func New(clientID, org, api string, pemKey []byte) (*App, error) {
 	return &App{ClientID: clientID, Org: org, API: strings.TrimRight(api, "/"),
 		HTTP: &http.Client{Timeout: 30 * time.Second}, key: key, now: time.Now}, nil
 }
+
+// KeyFingerprint is the fingerprint of the App's private key.
+func (a *App) KeyFingerprint() string { return Fingerprint(a.key) }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 

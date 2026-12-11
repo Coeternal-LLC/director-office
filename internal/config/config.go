@@ -56,14 +56,16 @@ type Config struct {
 	ManagerMaxSteps  int
 	ManagerBriefPath string
 
-	// GitHub tokens (see internal/office/github.go). Off unless GITHUB_APP_CLIENT_ID and
-	// GITHUB_APP_PRIVATE_KEY are set. GitHubOIDC lists the Actions jobs that may ask for tokens
-	// with their OIDC identity instead of a caller token; it is public, like Callers.
-	GitHubAppClientID string
-	GitHubAppKey      string
-	GitHubAppOrg      string
-	GitHubOIDCAud     string
-	GitHubOIDC        []GitHubOIDCRule
+	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
+	// /github/app/setup and keeps the key sealed; there is no setting for the key. OfficeURL is
+	// the office's public base URL, for GitHub's callback. GitHubOIDC lists the Actions jobs that
+	// may ask for tokens with their OIDC identity instead of a caller token; it is public, like
+	// Callers.
+	OfficeURL     string
+	GitHubAppName string
+	GitHubAppOrg  string
+	GitHubOIDCAud string
+	GitHubOIDC    []GitHubOIDCRule
 
 	// Provenance, set at build time
 	ServiceVersion string
@@ -124,8 +126,8 @@ func Load() (Config, error) {
 			c.AnchorHeads = append(c.AnchorHeads, r)
 		}
 	}
-	c.GitHubAppClientID = os.Getenv("GITHUB_APP_CLIENT_ID")
-	c.GitHubAppKey = os.Getenv("GITHUB_APP_PRIVATE_KEY")
+	c.OfficeURL = strings.TrimRight(os.Getenv("OFFICE_URL"), "/")
+	c.GitHubAppName = env("GITHUB_APP_NAME", "coeternal-office")
 	c.GitHubAppOrg = env("GITHUB_APP_ORG", "Coeternal-LLC")
 	c.GitHubOIDCAud = env("GITHUB_OIDC_AUDIENCE", "coeternal-office")
 	if raw := os.Getenv("GITHUB_OIDC_REQUESTERS"); raw != "" {
