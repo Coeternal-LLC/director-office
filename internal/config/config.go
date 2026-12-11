@@ -58,8 +58,8 @@ type Config struct {
 
 	// The auditor: an outside model, from a different family than the manager, that reads the
 	// office's reconciliation checks and writes findings (internal/office/audit.go). Without
-	// AUDITOR_API_KEY, POST /audit logs the checks alone. AUDITOR_MODEL has no default: choosing
-	// the auditor is a decision, not a fallback.
+	// AUDITOR_API_KEY, POST /audit logs the checks alone. AUDITOR_MODEL has no default in code: choosing
+	// the auditor is a decision, set in deploy/docker-compose.yml.
 	AuditorBaseURL string
 	AuditorAPIKey  string
 	AuditorModel   string
@@ -166,7 +166,7 @@ func Load() (Config, error) {
 	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
 	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
 	c.AuditorModel = os.Getenv("AUDITOR_MODEL")
-	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"temperature":0,"max_tokens":3000,"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
+	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
 		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}
 	if p := env("MODEL_PROVIDER", `{"aci_verified":true}`); p != "none" {

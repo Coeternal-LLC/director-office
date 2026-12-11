@@ -56,15 +56,27 @@ func (c Check) asMap() map[string]any {
 	return m
 }
 
-// lastAudit is the seq of the newest audit result, or -1.
+// lastAudit is the seq of the newest routine audit's result, or -1. A requested audit (a chosen
+// period, checks or focus) does not move where the next routine audit starts.
 func lastAudit(all []entry.Entry) int {
-	for i := len(all) - 1; i >= 0; i-- {
-		if all[i]["role"] == "auditor" && all[i]["kind"] == "result" && all[i]["action"] == AuditAction {
-			s, _ := entry.Int(all[i]["seq"])
-			return s
+	requested := map[int]bool{}
+	last := -1
+	for _, e := range all {
+		if e["role"] != "auditor" || e["action"] != AuditAction {
+			continue
+		}
+		seq, _ := entry.Int(e["seq"])
+		if e["kind"] == "intent" {
+			in, _ := e["input"].(map[string]any)
+			requested[seq] = in["scope"] == "requested"
+			continue
+		}
+		r, _ := e["refers_to"].(map[string]any)
+		if iseq, _ := entry.Int(r["seq"]); e["kind"] == "result" && !requested[iseq] {
+			last = seq
 		}
 	}
-	return -1
+	return last
 }
 
 func toolResult(e entry.Entry) map[string]any {
@@ -316,16 +328,27 @@ func round(f float64) float64 { return math.Round(f*1e6) / 1e6 }
 
 // Audit reconciles the period since the last audit and, with an auditor model, asks it for
 // findings. Without a model the checks alone are logged, as an attestation by the office.
-func (o *Office) Audit(caller string, auditor Model) (intent, result entry.Entry, err error) {
+func (o *Office) Audit(caller string, auditor Model, req AuditRequest) (intent, result entry.Entry, err error) {
 	o.mu.Lock()
 	all := o.Store.All()
 	o.mu.Unlock()
-	from := lastAudit(all)
-	to := -1
-	if len(all) > 0 {
-		to, _ = entry.Int(all[len(all)-1]["seq"])
+	from, to, err := req.period(all)
+	if err != nil {
+		return nil, nil, err
 	}
-	checks := Reconcile(all, from, time.Now())
+	if err := req.allowed(all, time.Now()); err != nil {
+		return nil, nil, err
+	}
+	var upto []entry.Entry
+	for _, e := range all {
+		if s, _ := entry.Int(e["seq"]); s <= to {
+			upto = append(upto, e)
+		}
+	}
+	checks, err := pick(Reconcile(upto, from, time.Now()), req.Checks)
+	if err != nil {
+		return nil, nil, err
+	}
 	sort.SliceStable(checks, func(i, j int) bool { return !checks[i].Passed && checks[j].Passed })
 	list := make([]any, len(checks))
 	failed := 0
@@ -336,7 +359,11 @@ func (o *Office) Audit(caller string, auditor Model) (intent, result entry.Entry
 		}
 	}
 	input := map[string]any{"caller": caller, "period": map[string]any{"after_seq": from, "to_seq": to},
-		"checks": list, "failed": failed}
+		"checks": list, "failed": failed, "scope": "routine"}
+	if !req.routine() {
+		input["scope"] = "requested"
+		input["request"] = req.asMap()
+	}
 	plain, err := jcs.Plain(input) // the checks hold Go ints; entries hold JSON numbers
 	if err != nil {
 		return nil, nil, err
@@ -374,7 +401,7 @@ func (o *Office) Audit(caller string, auditor Model) (intent, result entry.Entry
 	}
 	question, _ := jcs.Marshal(input)
 	call, cerr := auditor.Complete([]map[string]any{
-		{"role": "system", "content": AuditQuestion},
+		{"role": "system", "content": AuditQuestion + req.focusNote()},
 		{"role": "user", "content": string(question)},
 	})
 	outcome, output := "failure", any(nil)

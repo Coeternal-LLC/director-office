@@ -174,9 +174,24 @@ func (s *server) audit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
 		return
 	}
-	intent, result, err := s.office.Audit(caller, s.auditor)
+	var body struct {
+		FromSeq *int     `json:"from_seq"`
+		ToSeq   *int     `json:"to_seq"`
+		Checks  []string `json:"checks"`
+		Focus   string   `json:"focus"`
+	}
+	if r.ContentLength != 0 {
+		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil && err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "body: " + err.Error()})
+			return
+		}
+	}
+	req := office.AuditRequest{FromSeq: body.FromSeq, ToSeq: body.ToSeq, Checks: body.Checks, Focus: body.Focus}
+	intent, result, err := s.office.Audit(caller, s.auditor, req)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error(), "checks": office.CheckNames()})
 		return
 	}
 	in, _ := intent["input"].(map[string]any)

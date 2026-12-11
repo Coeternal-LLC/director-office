@@ -5,7 +5,7 @@ happened; it decides nothing.
 
 ## How an audit runs
 - `POST /audit` by a named caller (`.github/workflows/audit.yml`; the outside scheduler can run it daily)
-- the office reconciles every entry after the last audit, deterministically (`office.Reconcile`), so
+- a routine audit (empty body) reconciles every entry after the last routine audit, deterministically (`office.Reconcile`), so
   anyone can recompute the checks from the public log
   - **open intents**: started over an hour ago, no result recorded
   - **manager tool failures**: by tool; fails when more than a quarter failed
@@ -20,9 +20,21 @@ happened; it decides nothing.
 - without `AUDITOR_API_KEY` and `AUDITOR_MODEL`, the result records the checks alone
 - the next board review gets every audit since the last review as `auditor_findings`
 
+## Requested audits
+- `POST /audit` takes an optional JSON body; every field is optional
+  - `from_seq`, `to_seq`: the period, inclusive (default: after the last routine audit, up to the latest entry)
+  - `checks`: only these checks, by name (an unknown name is refused with the list)
+  - `focus`: a question for the auditor, at most 1,000 characters, answered alongside the checks
+- logged with `scope: requested` and the request in the intent's input; a requested audit does not move where the next routine audit starts
+- the Director can request one from inside a decision (`request_audit`), at most 6 in 24 hours (`DirectorAuditsPerDay`), and read audits at any time (`read_audits`, `read_audit`); see docs/director.md once that branch lands
+- `office.ListAudits` and `office.ReadAudit` give the brief list and one audit in full (checks and findings), by either seq
+
 ## Settings
-- `AUDITOR_API_KEY` (secret), `AUDITOR_MODEL` (no default: pick one from a different family than
-  the manager), `AUDITOR_BASE_URL` (default OpenRouter), `AUDITOR_PARAMS`
+- `AUDITOR_API_KEY` (secret; staging: `STAGING_AUDITOR_API_KEY`)
+- `AUDITOR_MODEL`: no default in code; set in deploy/docker-compose.yml to `openai/gpt-6.2-sol-20261117`
+  (GPT-6.2 Sol, pinned snapshot), a different family from the manager (Gemini) and the Director (Qwen)
+- `AUDITOR_BASE_URL` (default OpenRouter), `AUDITOR_PARAMS` (default high reasoning effort, 8,000
+  output tokens, providers that don't collect data)
 
 ## Not yet
 - bank transfers against Increase records (the collector's summary has totals, not transfer ids)
