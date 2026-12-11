@@ -1,0 +1,21 @@
+// The dispatcher, deployed to Coeternal Sites. Route it on */* for each company zone.
+// Director side: the Manager's token template is meant to deny it (see ops/manager-computer).
+{
+  "name": "sites-dispatcher",
+  "account_id": "d460eb5d690f004321c84010859576de",
+  "main": "src/dispatcher.ts",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": false,
+  "vars": {
+    // sites-control in Coeternal Core: the Director's switches and the egress archive.
+    "CONTROL_URL": "https://sites-control.example.invalid"
+  },
+  "dispatch_namespaces": [
+    {
+      "binding": "SITES",
+      "namespace": "sites",
+      "outbound": { "service": "sites-outbound", "parameters": ["site"] }
+    }
+  ],
+  "observability": { "enabled": true }
+}
