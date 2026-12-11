@@ -26,9 +26,9 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 }
 
 func (l *Limits) UseLog(r tools.LogReader) { l.log = r }
-func (l *Limits) Name() string            { return "limits" }
-func (l *Limits) System() string          { return "office" }
-func (l *Limits) Host() string            { return "" }
+func (l *Limits) Name() string             { return "limits" }
+func (l *Limits) System() string           { return "office" }
+func (l *Limits) Host() string             { return "" }
 
 func (l *Limits) Notes() string {
 	return "The shops' limits are yours to set, each within the ceiling the Director's operating parameters give " +
