@@ -1,0 +1,50 @@
+{
+  "about": "Every Manager token is minted from this template, for Coeternal Sites only. Permission groups are listed by name and resolved to ids by the broker; an unknown name stops issuance. Changing this file is a reviewed change to what the Manager may do.",
+  "not_granted": [
+    "Account API Tokens (read or write): the Manager cannot see, mint, roll or revoke tokens, the Director's included",
+    "Account Settings, members and roles: the Manager cannot change who has access",
+    "Zone Write (create or delete zones) and Registrar transfers out: pending Rachel's decision",
+    "anything in Coeternal Core: this template only names the Sites account"
+  ],
+  "open": [
+    "Workers Admin covers every Worker in Sites, the dispatcher and outbound Worker included. A deny on those two (Individual Workers Admin, per-script resource keys) needs testing before it is added here."
+  ],
+  "policies": [
+    {
+      "effect": "allow",
+      "permission_groups": [
+        "Workers Admin",
+        "Workers Namespace Admin",
+        "Workers KV Storage Write",
+        "Workers R2 Storage Write",
+        "D1 Write",
+        "Queues Write",
+        "Images Write",
+        "Pages Write",
+        "Turnstile Sites Write",
+        "Workers Tail Read",
+        "Workers Observability Read",
+        "Billing Write",
+        "Registrar Domains Admin",
+        "Audit Logs Read"
+      ],
+      "resources": { "com.cloudflare.api.account.{sites_account_id}": "*" }
+    },
+    {
+      "effect": "allow",
+      "permission_groups": [
+        "Zone Read",
+        "DNS Write",
+        "Zone Settings Write",
+        "SSL and Certificates Write",
+        "Cache Purge",
+        "Workers Routes Write",
+        "Zone WAF Write",
+        "Zone Transform Rules Write"
+      ],
+      "resources": {
+        "com.cloudflare.api.account.{sites_account_id}": { "com.cloudflare.api.account.zone.*": "*" }
+      }
+    }
+  ]
+}

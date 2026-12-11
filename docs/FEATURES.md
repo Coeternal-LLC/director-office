@@ -46,3 +46,7 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/computer`: a Linux shell for the manager (Cloudflare Sandbox in Coeternal Core, `ops/manager-computer`)
+  - every step reports workspace hashes, changed paths, leftover processes and outgoing requests
+  - the sandbox holds no credentials; its egress proxy adds the Manager's short-lived Cloudflare token
+  - adds `tools.UsesLog` exactly as `feature/certificate` does, so the two merge cleanly

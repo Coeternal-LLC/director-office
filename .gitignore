@@ -5,3 +5,5 @@ __pycache__/
 /director-office
 /verify
 /mirror
+node_modules/
+.wrangler/
