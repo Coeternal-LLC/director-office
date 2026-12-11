@@ -16,9 +16,13 @@ import (
 )
 
 // fakeModel answers each call with the next of answers, or a default decision once they run out.
+// A call with a decision form files the next of acts (an assistant message with tool_calls); once
+// acts run out, it answers with the next of answers as text and files no act.
 type fakeModel struct {
 	fail    bool
 	answers []string
+	acts    []map[string]any
+	extras  []map[string]any // what CompleteWith was sent
 }
 
 func (f *fakeModel) Describe() map[string]any {
@@ -26,15 +30,31 @@ func (f *fakeModel) Describe() map[string]any {
 }
 
 func (f *fakeModel) Complete(messages []map[string]any) (model.Call, error) {
+	return f.CompleteWith(messages, nil)
+}
+
+func (f *fakeModel) CompleteWith(messages []map[string]any, extra map[string]any) (model.Call, error) {
 	body := map[string]any{"messages": messages}
+	for k, v := range extra {
+		body[k] = v
+	}
 	h, _ := jcs.Hash(body)
-	answer := "<think>hmm</think>DECISION: yes"
-	if len(f.answers) > 0 {
-		answer, f.answers = f.answers[0], f.answers[1:]
+	var msg map[string]any
+	if extra != nil {
+		f.extras = append(f.extras, extra)
+		if len(f.acts) > 0 {
+			msg, f.acts = f.acts[0], f.acts[1:]
+		}
+	}
+	if msg == nil {
+		answer := "<think>hmm</think>DECISION: yes"
+		if len(f.answers) > 0 {
+			answer, f.answers = f.answers[0], f.answers[1:]
+		}
+		msg = map[string]any{"content": answer}
 	}
 	call := model.Call{"request_body": body, "request_sha256": h, "finished_at": entry.Now(),
-		"response": map[string]any{"id": "chatcmpl-1", "choices": []any{map[string]any{"message": map[string]any{
-			"content": answer}}}},
+		"response":    map[string]any{"id": "chatcmpl-1", "choices": []any{map[string]any{"message": msg}}},
 		"response_id": "chatcmpl-1", "receipt_id": "rcpt-1", "receipt": map[string]any{"receipt_id": "rcpt-1"}}
 	if f.fail {
 		call["response"], call["error"] = nil, "HTTP 500"

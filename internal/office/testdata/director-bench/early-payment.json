@@ -1,0 +1,12 @@
+[
+  {
+    "Name": "legacy_early_payment",
+    "Discount": 0,
+    "Approve": false
+  },
+  {
+    "Name": "documented_two_percent_discount",
+    "Discount": 2,
+    "Approve": true
+  }
+]
