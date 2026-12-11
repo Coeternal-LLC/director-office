@@ -26,7 +26,15 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
 
-func init() { tools.Register("printify", New) }
+func init() {
+	tools.Register("printify", New)
+	approval.RegisterKind(ProposalKind,
+		`Approves exactly one product, and only when the Director's DECISION line is exactly "authorize"; any other answer approves nothing.`,
+		"printify_create_product must repeat every term of the proposal exactly (title, description, blueprint_id, print_provider_id, variant_ids in any order, price_cents, design, position); any difference is refused before Printify is called.",
+		"An approval is used up by the first call that cites it and does not fail, or that has no result; a second product needs a new approval.",
+		"The design must be one of the company's own designs; the price must be within the operating parameters' max_price_cents for printify_create_product.",
+		"The product is made unpublished. Creating it prints and charges nothing; orders stay on hold and are never sent to production by the office.")
+}
 
 type Printify struct {
 	client     *printify.Client
@@ -128,6 +136,7 @@ func (p *Printify) Specs() []tools.Spec {
 			Required:    []string{"authorization_seq"}},
 		{Name: "printify_create_product", Operation: "create",
 			Description: "Make an unpublished product from a company design, with mockup images, as a Director decision approved it. Free; nothing is printed or charged.",
+			Limits:      map[string]string{PriceLimit: "the most a product's retail price may be, in whole cents. The tool refuses a product priced above it, and refuses every call while it is missing."},
 			Params: map[string]any{"authorization_seq": tools.Integer("log seq of the Director's decision approving this product"),
 				"title": tools.String("product title"), "description": tools.String("product description"),
 				"blueprint_id": tools.Integer("blueprint id"), "print_provider_id": tools.Integer("print provider id"),
