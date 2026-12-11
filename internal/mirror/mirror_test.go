@@ -12,6 +12,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
+	"github.com/Coeternal-LLC/director-office/internal/record"
 )
 
 // log builds n unsigned, chained entries.
@@ -122,5 +123,45 @@ func TestMirrorPrivateFiles(t *testing.T) {
 	var ce *CheckError
 	if _, err := RunPrivate(srv.URL, repo); !errors.As(err, &ce) {
 		t.Fatalf("a non-age file was accepted: %v", err)
+	}
+}
+
+func TestMirrorIntoRecord(t *testing.T) {
+	entries := log(t, 3)
+	src, repo := office(t, &entries), t.TempDir()
+	// A record holding the first company entry and one operator entry.
+	if _, err := record.Write(repo, entries[:1]); err != nil {
+		t.Fatal(err)
+	}
+	op := entry.Entry{}
+	for _, f := range record.OperatorFields {
+		op[f] = nil
+	}
+	for k, v := range map[string]any{"schema": record.OperatorSchema, "writer": "operator/rachel", "operator": "rachel",
+		"seq": 0.0, "type": record.TypeOperatorReport, "time": "2026-12-04T00:00:00Z", "time_quality": "minute",
+		"recorded_at": "2026-12-04T00:00:00Z", "kind": "action", "operation": "run", "action": "test", "outcome": "success",
+		"basis": "reported", "imported": map[string]any{"from": "test"}, "signatures": []any{}} {
+		op[k] = v
+	}
+	if err := record.Seal(op); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Write(repo, []entry.Entry{op}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Run(src, repo, false)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("record run: %d %v", len(got), err)
+	}
+	p, _ := record.Path(entries[2])
+	if _, err := os.Stat(filepath.Join(repo, p)); err != nil {
+		t.Fatal("not written in the record layout:", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, entry.RepoPath(entries[2]))); !os.IsNotExist(err) {
+		t.Fatal("written in the plain layout too")
+	}
+	all, err := record.Load(repo)
+	if err != nil || len(all) != 4 || len(record.Verify(all, false)) != 0 {
+		t.Fatal(len(all), err, record.Verify(all, false))
 	}
 }
