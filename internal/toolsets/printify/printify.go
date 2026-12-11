@@ -48,7 +48,7 @@ const ProposalKind = "printify_product"
 var proposalKeys = []string{"title", "description", "blueprint_id", "print_provider_id", "variant_ids",
 	"price_cents", "design", "position"}
 
-// PriceLimit is the key in printify_create_product's operating parameters (charter 2.6) that caps
+// PriceLimit is the key in printify_create_product's operating parameters that caps
 // a product's retail price, in cents. The Director sets it; the tool refuses without one.
 const PriceLimit = "max_price_cents"
 
