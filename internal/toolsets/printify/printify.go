@@ -15,10 +15,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"github.com/Coeternal-LLC/director-office/internal/printify"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
@@ -35,7 +37,21 @@ type Printify struct {
 	mu         sync.Mutex
 	uploaded   map[string]string // design -> Printify image id
 	blueprints []any
+	log        tools.LogReader
+	createMu   sync.Mutex // one product creation at a time, so an approval is checked and used once
 }
+
+// ProposalKind is the kind of Director proposal that approves one product.
+const ProposalKind = "printify_product"
+
+// proposalKeys are the terms a product call must repeat exactly from its approval.
+var proposalKeys = []string{"title", "description", "blueprint_id", "print_provider_id", "variant_ids",
+	"price_cents", "design", "position"}
+
+// MaxPriceCents caps a product's retail price, in code.
+const MaxPriceCents = 20000
+
+func (p *Printify) UseLog(l tools.LogReader) { p.log = l }
 
 func New(env tools.Env) (tools.Toolset, string, error) {
 	tok := env("PRINTIFY_API_TOKEN")
@@ -78,7 +94,12 @@ func (p *Printify) Notes() string {
 	n := "Printify print-on-demand, short of payment. You can search the catalog (blueprints) and print providers, " +
 		"upload the company's designs, make unpublished products (which come with mockup images), quote shipping, " +
 		"and place orders that wait on hold. Sending an order to production, which is when Printify charges, is not " +
-		"available to you. Print only the company's designs: " + strings.Join(designs.Names(), ", ") + "."
+		"available to you. Print only the company's designs: " + strings.Join(designs.Names(), ", ") + ". " +
+		"Each product needs its own Director approval: a decision of exactly \"authorize\" on a request whose " +
+		"context." + approval.ProposalKey + " is a " + ProposalKind + " proposal listing title, description, blueprint_id, " +
+		"print_provider_id, variant_ids, price_cents, design and position. Read it with printify_read_authorization, " +
+		"then call printify_create_product with its log seq as authorization_seq and the same terms. One approval " +
+		"makes one product. If you have no approval, say what you would propose and stop."
 	if !p.manualOK {
 		n += " Orders are off until a person confirms the shop uses manual order approval."
 	}
@@ -99,14 +120,19 @@ func (p *Printify) Specs() []tools.Spec {
 		{Name: "printify_variants", Operation: "read", Description: "A provider's variants (sizes and colors) of a blueprint, with their placeholders (print positions).",
 			Params:   map[string]any{"blueprint_id": tools.Integer("blueprint id"), "print_provider_id": tools.Integer("print provider id")},
 			Required: []string{"blueprint_id", "print_provider_id"}},
+		{Name: "printify_read_authorization", Operation: "read",
+			Description: "Read a Director decision that approves one product: its proposal, and whether it can still be used.",
+			Params:      map[string]any{"authorization_seq": tools.Integer("log seq of the Director's decision")},
+			Required:    []string{"authorization_seq"}},
 		{Name: "printify_create_product", Operation: "create",
-			Description: "Make an unpublished product from a company design, with mockup images. Free; nothing is printed or charged.",
-			Params: map[string]any{"title": tools.String("product title"), "description": tools.String("product description"),
+			Description: "Make an unpublished product from a company design, with mockup images, as a Director decision approved it. Free; nothing is printed or charged.",
+			Params: map[string]any{"authorization_seq": tools.Integer("log seq of the Director's decision approving this product"),
+				"title": tools.String("product title"), "description": tools.String("product description"),
 				"blueprint_id": tools.Integer("blueprint id"), "print_provider_id": tools.Integer("print provider id"),
 				"variant_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "variant ids to offer"},
 				"price_cents": tools.Integer("retail price in cents"), "design": tools.String("one of: " + strings.Join(designs.Names(), ", ")),
 				"position": tools.String("print position, e.g. front")},
-			Required: []string{"title", "blueprint_id", "print_provider_id", "variant_ids", "price_cents", "design", "position"}},
+			Required: []string{"authorization_seq", "title", "blueprint_id", "print_provider_id", "variant_ids", "price_cents", "design", "position"}},
 		{Name: "printify_get_product", Operation: "read", Description: "One product, with its mockup images.",
 			Params: map[string]any{"product_id": id("product id")}, Required: []string{"product_id"}},
 		{Name: "printify_delete_product", Operation: "delete", Description: "Delete a product.",
@@ -280,12 +306,38 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 		pp, _ := tools.Int(a, "print_provider_id")
 		out, err = p.client.Variants(bp, pp)
 		return tools.Result{Output: out}, err
+	case "printify_read_authorization":
+		g, err := p.grant(a)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		use := "unused: it can make one product"
+		if uerr := approval.Used(p.log.All(), g.Seq, "printify_create_product", ""); uerr != nil {
+			use = uerr.Error()
+		}
+		return tools.Result{Output: map[string]any{"authorization_seq": g.Seq, "request_seq": g.RequestSeq,
+			"proposal": g.Proposal, "problems": checkProposal(g.Proposal), "use": use}}, nil
 	}
 	if err := p.shop(); err != nil {
 		return tools.Result{}, err
 	}
 	switch c.Name {
 	case "printify_create_product":
+		p.createMu.Lock()
+		defer p.createMu.Unlock()
+		g, gerr := p.grant(a)
+		if gerr != nil {
+			return tools.Result{}, gerr
+		}
+		if probs := checkProposal(g.Proposal); len(probs) > 0 {
+			return tools.Result{}, fmt.Errorf("the approved proposal cannot be made: %s", strings.Join(probs, "; "))
+		}
+		if d := approval.Match(g.Proposal, a, proposalKeys, "variant_ids"); len(d) > 0 {
+			return tools.Result{}, fmt.Errorf("the call does not match the approval at seq %d: %s", g.Seq, strings.Join(d, "; "))
+		}
+		if uerr := approval.Used(p.log.All(), g.Seq, c.Name, c.IdempotencyKey); uerr != nil {
+			return tools.Result{}, uerr
+		}
 		name := tools.Str(a, "design")
 		img, sum, uerr := p.upload(name)
 		if uerr != nil {
@@ -317,7 +369,8 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 			Description: tools.Str(a, "description"), Blueprint: bp, Provider: pp, VariantIDs: vids,
 			PriceCents: price, Position: pos, ImageID: img})
 		if err == nil {
-			out = map[string]any{"product": trimProduct(prod), "design": map[string]any{"design": name, "design_sha256": sum, "image_id": img}}
+			out = map[string]any{"product": trimProduct(prod), "design": map[string]any{"design": name, "design_sha256": sum, "image_id": img},
+				"authorization_seq": g.Seq}
 		}
 	case "printify_get_product":
 		var prod map[string]any
@@ -400,4 +453,42 @@ func trimProduct(prod map[string]any) map[string]any {
 	}
 	out["mockups"] = imgs
 	return out
+}
+
+// grant reads the approval named by the call's authorization_seq.
+func (p *Printify) grant(a map[string]any) (approval.Grant, error) {
+	if p.log == nil {
+		return approval.Grant{}, fmt.Errorf("the company log is not available, so no approval can be checked")
+	}
+	seq, ok := tools.Int(a, approval.SeqArg)
+	if !ok {
+		return approval.Grant{}, fmt.Errorf("authorization_seq must be a whole number")
+	}
+	return approval.Find(p.log.All(), int(seq), ProposalKind)
+}
+
+// checkProposal lists what keeps an approved proposal from being made; nil means none.
+func checkProposal(prop map[string]any) []string {
+	var probs []string
+	if t := strings.TrimSpace(fmt.Sprint(prop["title"])); prop["title"] == nil || t == "" || len([]rune(t)) > 100 {
+		probs = append(probs, "title must be 1 to 100 characters")
+	}
+	for _, k := range []string{"blueprint_id", "print_provider_id"} {
+		if n, ok := prop[k].(float64); !ok || n <= 0 || n != float64(int64(n)) {
+			probs = append(probs, k+" must be a positive whole number")
+		}
+	}
+	if v, ok := prop["variant_ids"].([]any); !ok || len(v) == 0 || len(v) > 100 {
+		probs = append(probs, "variant_ids must list 1 to 100 variant ids")
+	}
+	if n, ok := prop["price_cents"].(float64); !ok || n < 1 || n > MaxPriceCents || n != float64(int64(n)) {
+		probs = append(probs, fmt.Sprintf("price_cents must be a whole number from 1 to %d", MaxPriceCents))
+	}
+	if d, _ := prop["design"].(string); !slices.Contains(designs.Names(), d) {
+		probs = append(probs, "design must be one of: "+strings.Join(designs.Names(), ", "))
+	}
+	if pos, _ := prop["position"].(string); strings.TrimSpace(pos) == "" {
+		probs = append(probs, "position must be given, e.g. front")
+	}
+	return probs
 }
