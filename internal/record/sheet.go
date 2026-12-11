@@ -17,7 +17,8 @@ import (
 //
 // The import takes two CSV exports:
 //   - the Sheet's Log tab: Seq, Time, Time quality, Recorded at, Kind, Operation, Action, Operator,
-//     Agent, System, Via, Amount, Outcome, Basis, Refers to, Reference, Source, Source ID
+//     Agent, System, Via, Amount, Outcome, Basis, Refers to, Reference, Source, Source ID, and
+//     optionally Entity and Capacity (rows from before those columns existed leave them empty)
 //   - the review decisions: Seq, Call, Action, Kind, Operation. Call is "Attest", "Edit, then
 //     attest" or "Leave out"; Action, Kind and Operation, when not empty, replace the row's own.
 //
@@ -76,7 +77,7 @@ type SheetRow struct {
 }
 
 var sheetColumns = []string{"seq", "time", "time_quality", "recorded_at", "kind", "operation", "action", "operator",
-	"agent", "system", "via", "amount", "outcome", "basis", "refers_to", "reference", "source", "source_id"}
+	"agent", "system", "via", "amount", "outcome", "basis", "refers_to", "reference", "source", "source_id", "entity", "capacity"}
 
 // ReadSheet reads the Log tab's CSV export.
 func ReadSheet(r io.Reader) ([]SheetRow, error) {
@@ -236,6 +237,16 @@ func ImportSheet(rows []SheetRow, review map[int]SheetReview, from, through, sta
 			if v != "" {
 				e[k] = v
 			}
+		}
+		ents, err := ParseEntities(f["entity"])
+		if err != nil {
+			return nil, nil, fmt.Errorf("sheet seq %d: %w", r.Seq, err)
+		}
+		if ents != nil {
+			e["entity"] = ents
+		}
+		if c := f["capacity"]; c != "" {
+			e["capacity"] = c
 		}
 		e["schema"], e["writer"], e["operator"] = OperatorSchema, w, name
 		e["seq"], e["prev_entry_sha256"], e["type"] = float64(seq), prev, TypeOperatorReport

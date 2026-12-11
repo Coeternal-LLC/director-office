@@ -77,3 +77,34 @@ func TestImportSheet(t *testing.T) {
 		t.Fatal("an unknown call must be refused")
 	}
 }
+
+func TestSheetEntityCapacity(t *testing.T) {
+	csv := sheetCSV[:strings.Index(sheetCSV, "\n")] + ",Entity,Capacity\n" +
+		"1,2026-12-04T05:00:00-05:00,minute,2026-12-04T06:00:00-05:00,action,run,in the operator log already,Rachel,,test,test,,success,reported,,,conversation,,,\n" +
+		"69,2026-12-04T05:01:00-05:00,minute,2026-12-04T06:00:00-05:00,action,sign,signed the agreements,Rachel,,drive,docusign,,success,observed,,,email,,\"Coeternal Word LLC; Creator, spirit\",authorized person\n" +
+		"70,2026-12-04T05:02:00-05:00,minute,2026-12-04T06:00:00-05:00,action,run,an older row with fewer cells,Rachel,,test,test,,success,observed,,,email,\n"
+	rows, err := ReadSheet(strings.NewReader(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := ImportOperatorV1([]entry.Entry{v1(0, nil), v1(1, nil)}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, _, err := ImportSheet(rows, nil, 69, 70, len(base), base[1]["entry_sha256"], map[int]int{0: 0, 1: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := es[0]["entity"].([]any)
+	if len(got) != 3 || got[0] != "word" || got[1] != "creator" || got[2] != "spirit" || es[0]["capacity"] != "authorized person" {
+		t.Fatal(es[0])
+	}
+	if _, ok := es[1]["entity"]; ok {
+		t.Fatal("a row with no entity must not carry the field:", es[1])
+	}
+	bad := strings.Replace(csv, "Creator, spirit", "Acme", 1)
+	rows, _ = ReadSheet(strings.NewReader(bad))
+	if _, _, err := ImportSheet(rows, nil, 69, 70, len(base), base[1]["entry_sha256"], map[int]int{0: 0, 1: 1}); err == nil {
+		t.Fatal("an unknown entity must be refused")
+	}
+}

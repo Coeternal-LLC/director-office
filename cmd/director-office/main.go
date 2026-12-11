@@ -33,6 +33,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/dstack"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
+	"github.com/Coeternal-LLC/director-office/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
@@ -62,6 +63,10 @@ type server struct {
 	auditorOff string       // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
+	oidc        *ghapp.Verifier // nil: Actions jobs cannot ask for GitHub tokens
+	githubErr   string          // why GitHub tokens are off
+	githubHeld  *ghapp.Held     // the office's GitHub App, nil until created
+	states      setupStates     // manifest flow state values
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -165,6 +170,7 @@ func newServer(cfg config.Config) (*server, error) {
 		s.auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
 			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
 	}
+	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {

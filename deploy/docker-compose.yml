@@ -1,6 +1,6 @@
 services:
   director-office:
-    image: ghcr.io/coeternal-llc/director-office@sha256:182c5b17b4314aab12073682c0d51f08e4cc324cae9c39a1613a700ec48689b8
+    image: ghcr.io/coeternal-llc/director-office@sha256:e92b24ee9ac38e821dfabbf665394993c6866cb18833b6e164a6532d903c999b
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -23,6 +23,11 @@ services:
       GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN}
       CLOUDFLARE_AUDIT_TOKEN: ${CLOUDFLARE_AUDIT_TOKEN}
       CLOUDFLARE_ACCOUNT_ID: 30282fa5a197e3c174c2ac916311daa8
+      # GitHub tokens (docs/github-tokens.md). The office creates its own GitHub App at
+      # /github/app/setup and keeps the key sealed in the TEE; no setting holds the key.
+      OFFICE_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network
+      GITHUB_APP_NAME: coeternal-office
+      GITHUB_OIDC_REQUESTERS: '[{"name":"ship","repository":"Coeternal-LLC/director-office","workflow_ref":"Coeternal-LLC/director-office/.github/workflows/ship.yml@refs/heads/main","ref":"refs/heads/main","environment":"production"}]'
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
       # toolset: bank
       INCREASE_API_KEY: ${INCREASE_API_KEY}

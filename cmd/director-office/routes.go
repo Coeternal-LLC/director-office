@@ -41,7 +41,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
 		"manager": s.managerInfo(), "auditor": s.auditorInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
-		"attest_error": nilIfEmpty(s.attestErr), "startup_error": nilIfEmpty(s.startupErr)})
+		"attest_error": nilIfEmpty(s.attestErr), "github": s.githubInfo(), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
 func (s *server) entries(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +287,13 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
 	mux.HandleFunc("POST /audit", s.audit)
+	mux.HandleFunc("GET /github/app", func(w http.ResponseWriter, _ *http.Request) { s.githubAppStatus(w, nil) })
+	mux.HandleFunc("GET /github/app/setup", s.githubAppSetup)
+	mux.HandleFunc("GET /github/app/callback", s.githubAppCallback)
+	mux.HandleFunc("GET /github/grants", s.githubGrants)
+	mux.HandleFunc("POST /github/grants", s.proposeGrant)
+	mux.HandleFunc("POST /github/grants/revoke", s.revokeGrant)
+	mux.HandleFunc("POST /github/token", s.issueToken)
 	return mux
 }
 
