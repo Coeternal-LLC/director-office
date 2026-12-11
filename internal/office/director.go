@@ -219,11 +219,15 @@ func (o *Office) directorTools() []directorTool {
 				return o.officeContext(map[string]any{})["shop_limits"], nil
 			}},
 	}
+	own := map[string]bool{}
+	for _, t := range ts {
+		own[t.spec.Name] = true
+	}
 	if o.Manager != nil {
 		for _, set := range o.Manager.Toolsets {
 			for _, s := range set.Specs() {
-				if s.Operation != "read" {
-					continue
+				if s.Operation != "read" || own[s.Name] {
+					continue // write tools are never offered; a name the office's own tools use keeps the office's
 				}
 				set, s := set, s
 				ts = append(ts, directorTool{spec: s, system: set.System(), via: set.Host(),
