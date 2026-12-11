@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -152,10 +153,16 @@ func TestIntentResultChainAndSignatures(t *testing.T) {
 	if !reflect.DeepEqual(log[3], result) {
 		t.Fatal("stored result differs from returned result")
 	}
-	// The user message is the canonical request, and the intent hashes its whole input bundle.
+	// The user message is the canonical request with the office's context, exactly as the intent
+	// records them, and the intent hashes its whole input bundle.
 	msgs := log[3]["model_call"].(map[string]any)["request_body"].(map[string]any)["messages"].([]any)
-	if msgs[1].(map[string]any)["content"] != `{"context":{},"question":"a"}` {
+	in := log[2]["input"].(map[string]any)
+	want, _ := jcs.Marshal(map[string]any{"request": in["request"], "office_context": in["office_context"]})
+	if msgs[1].(map[string]any)["content"] != string(want) || !strings.Contains(string(want), `"request":{"context":{},"question":"a"}`) {
 		t.Fatalf("user message %v", msgs[1])
+	}
+	if oc := in["office_context"].(map[string]any); oc["operating_parameters"] == nil || oc["now"] == nil {
+		t.Fatalf("office context %v", oc)
 	}
 	if h, _ := jcs.Hash(log[2]["input"]); h != log[2]["reference"] {
 		t.Fatal("intent reference is not the hash of its input")
