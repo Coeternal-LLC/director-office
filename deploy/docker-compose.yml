@@ -26,8 +26,6 @@ services:
       GITHUB_APP_NAME: coeternal-office
       GITHUB_OIDC_REQUESTERS: '[{"name":"ship","repository":"Coeternal-LLC/director-office","workflow_ref":"Coeternal-LLC/director-office/.github/workflows/ship.yml@refs/heads/main","ref":"refs/heads/main","environment":"production"}]'
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
-      # toolset: bank
-      INCREASE_API_KEY: ${INCREASE_API_KEY}
       # toolset: browser
       # cards (cmd/director-office/cards.go): off unless CARDS=sandbox
       CARDS: ${CARDS:-}

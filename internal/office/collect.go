@@ -8,7 +8,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/private"
 )
 
-// CollectPrefix starts the action of every vendor record entry: "vendor record: increase".
+// CollectPrefix starts the action of every vendor record entry: "vendor record: openrouter".
 const CollectPrefix = "vendor record: "
 
 // lastCursor is where the source's last collection left off.

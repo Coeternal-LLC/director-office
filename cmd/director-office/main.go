@@ -33,7 +33,6 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
 	"github.com/Coeternal-LLC/director-office/internal/ghapp"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/office"
@@ -342,17 +341,10 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-// collectSources are the vendor records the office can collect with keys it already holds: the
-// bank's, and the manager's OpenRouter key. A source without its key is left out.
+// collectSources are the vendor records the office can collect with keys it already holds, such
+// as the manager's OpenRouter key. A source without its key is left out.
 func collectSources(cfg config.Config, getenv func(string) string, o *office.Office, appID any) []collect.Source {
 	var out []collect.Source
-	if key := getenv("INCREASE_API_KEY"); key != "" {
-		base := getenv("INCREASE_BASE_URL")
-		if base == "" {
-			base = increase.Sandbox
-		}
-		out = append(out, &collect.Increase{Base: base, Key: key})
-	}
 	if cfg.ManagerAPIKey != "" && strings.Contains(cfg.ManagerBaseURL, "openrouter.ai") {
 		out = append(out, &collect.OpenRouter{Base: cfg.ManagerBaseURL, Key: cfg.ManagerAPIKey, Calls: o.OpenRouterCalls})
 	}

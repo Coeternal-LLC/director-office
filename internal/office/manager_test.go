@@ -2,6 +2,7 @@ package office
 
 import (
 	"filippo.io/age"
+	"fmt"
 
 	"encoding/json"
 	priv "github.com/Coeternal-LLC/director-office/internal/private"
@@ -14,13 +15,12 @@ import (
 	"testing"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
-	"github.com/Coeternal-LLC/director-office/internal/toolsets/bank"
 )
 
-// fakeBank is an Increase sandbox with two accounts.
+// fakeBank is a test toolset: a ledger with two accounts, transfers between them capped at
+// $100.00 and made once per idempotency key.
 type fakeBank struct {
 	mu        sync.Mutex
 	balances  map[string]int64
@@ -28,37 +28,47 @@ type fakeBank struct {
 	idem      map[string]bool
 }
 
-func (b *fakeBank) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (b *fakeBank) Name() string   { return "bank" }
+func (b *fakeBank) System() string { return "test ledger" }
+func (b *fakeBank) Host() string   { return "ledger.test" }
+func (b *fakeBank) Notes() string  { return "Transfers are capped at $100.00." }
+func (b *fakeBank) Specs() []tools.Spec {
+	return []tools.Spec{
+		{Name: "list_accounts", Description: "The accounts.", Operation: "read"},
+		{Name: "get_balance", Description: "One account's balance.", Operation: "read",
+			Params: map[string]any{"account_id": tools.String("account id")}, Required: []string{"account_id"}},
+		{Name: "transfer", Description: "Move money between the company's own accounts.", Operation: "transfer",
+			Params: map[string]any{"from_account_id": tools.String("from"), "to_account_id": tools.String("to"),
+				"amount_cents": tools.Integer("cents"), "description": tools.String("why")},
+			Required: []string{"from_account_id", "to_account_id", "amount_cents", "description"}},
+	}
+}
+
+func (b *fakeBank) Run(c tools.Call) (tools.Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer sandbox-key" {
-		http.Error(w, `{"title":"unauthorized"}`, 401)
-		return
-	}
-	switch {
-	case r.Method == "GET" && r.URL.Path == "/accounts":
-		json.NewEncoder(w).Encode(map[string]any{"data": []any{
-			map[string]any{"id": "account_ops", "name": "Operating", "status": "open", "secret_field": "x"},
-			map[string]any{"id": "account_res", "name": "Reserve", "status": "open"}}, "next_cursor": nil})
-	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/balance"):
-		id := strings.Split(r.URL.Path, "/")[2]
-		json.NewEncoder(w).Encode(map[string]any{"account_id": id, "current_balance": b.balances[id], "available_balance": b.balances[id]})
-	case r.Method == "POST" && r.URL.Path == "/account_transfers":
-		var req map[string]any
-		json.NewDecoder(r.Body).Decode(&req)
-		key := r.Header.Get("Idempotency-Key")
-		if !b.idem[key] {
-			b.idem[key] = true
-			amt := int64(req["amount"].(float64))
-			b.balances[req["account_id"].(string)] -= amt
-			b.balances[req["destination_account_id"].(string)] += amt
-			b.transfers = append(b.transfers, req)
+	switch c.Name {
+	case "list_accounts":
+		return tools.Result{Output: []any{map[string]any{"id": "account_ops", "name": "Operating"},
+			map[string]any{"id": "account_res", "name": "Reserve"}}}, nil
+	case "get_balance":
+		id := tools.Str(c.Args, "account_id")
+		return tools.Result{Output: map[string]any{"account_id": id, "balance_cents": b.balances[id]}}, nil
+	case "transfer":
+		amt, _ := tools.Int(c.Args, "amount_cents")
+		if amt < 1 || amt > 10000 {
+			return tools.Result{}, fmt.Errorf("amount_cents must be 1 to 10000")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"id": "account_transfer_1", "status": "complete", "amount": req["amount"],
-			"account_id": req["account_id"], "destination_account_id": req["destination_account_id"]})
-	default:
-		http.NotFound(w, r)
+		if !b.idem[c.IdempotencyKey] {
+			b.idem[c.IdempotencyKey] = true
+			b.balances[tools.Str(c.Args, "from_account_id")] -= amt
+			b.balances[tools.Str(c.Args, "to_account_id")] += amt
+			b.transfers = append(b.transfers, c.Args)
+		}
+		return tools.Result{Output: map[string]any{"status": "complete", "amount_cents": amt},
+			Amount: fmt.Sprintf("%d.%02d USD (sandbox)", amt/100, amt%100)}, nil
 	}
+	return tools.Result{}, fmt.Errorf("no such tool %q", c.Name)
 }
 
 // scriptedModel answers each chat call with the next scripted message.
@@ -89,16 +99,10 @@ func toolCall(id, name, args string) map[string]any {
 func newManagerOffice(t *testing.T, script []map[string]any) (*Office, *fakeBank, *[]map[string]any) {
 	o, _ := newOffice(t, signer(t))
 	fb := &fakeBank{balances: map[string]int64{"account_ops": 50000, "account_res": 0}, idem: map[string]bool{}}
-	bs := httptest.NewServer(fb)
-	t.Cleanup(bs.Close)
-	bc, err := increase.New(bs.URL, "sandbox-key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	brief := filepath.Join(t.TempDir(), "MANAGER_BRIEF.md")
 	os.WriteFile(brief, []byte("Do the task."), 0o644)
 	mc, seen := scriptedModel(t, script)
-	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{&bank.Bank{Client: bc, LimitCents: 10000}}, BriefPath: brief, MaxSteps: 5}
+	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{fb}, BriefPath: brief, MaxSteps: 5}
 	permitAll(t, o)
 	return o, fb, seen
 }
@@ -208,12 +212,6 @@ func TestManagerTaskAndReview(t *testing.T) {
 	}
 	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
 		t.Fatal(p)
-	}
-}
-
-func TestIncreaseSandboxOnly(t *testing.T) {
-	if _, err := increase.New("https://api.increase.com", "k", nil); err == nil {
-		t.Fatal("production Increase accepted")
 	}
 }
 

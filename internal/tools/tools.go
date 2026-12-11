@@ -54,8 +54,8 @@ type Result struct {
 
 // Toolset is one feature's tools.
 type Toolset interface {
-	Name() string   // short id: "bank", "printify"
-	System() string // what it talks to, for the log: "Increase sandbox"
+	Name() string   // short id: "printify", "limits"
+	System() string // what it talks to, for the log: "Printify"
 	Host() string   // the host it talks to, for the log's via field
 	// Notes is added to the manager's brief under the toolset's name: rules for using these tools.
 	Notes() string
