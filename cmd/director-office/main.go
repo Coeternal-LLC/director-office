@@ -311,7 +311,7 @@ func collectSources(cfg config.Config, getenv func(string) string, o *office.Off
 	}
 	if tok := getenv("GITHUB_READ_TOKEN"); tok != "" {
 		out = append(out, &collect.GitHub{Base: cfg.GitHubAPI, Token: tok, Org: "Coeternal-LLC", MaxLogs: 20,
-			Repos: list("GITHUB_REPOS", "Coeternal-LLC/director-office,Coeternal-LLC/company-log,Coeternal-LLC/operator-log,Coeternal-LLC/ledger")})
+			Repos: list("GITHUB_REPOS", "Coeternal-LLC/director-office,Coeternal-LLC/company-log")})
 	}
 	if tok, acct := getenv("CLOUDFLARE_AUDIT_TOKEN"), getenv("CLOUDFLARE_ACCOUNT_ID"); tok != "" && acct != "" {
 		out = append(out, &collect.Cloudflare{Base: "https://api.cloudflare.com/client/v4", Token: tok, Account: acct})
