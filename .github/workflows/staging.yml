@@ -102,6 +102,13 @@ jobs:
           TEST_SHIP_TO: ${{ secrets.STAGING_TEST_SHIP_TO }}
           PRINTIFY_API_TOKEN: ${{ secrets.STAGING_PRINTIFY_API_TOKEN }}
           # toolset: browser
+          # cards: on in staging once the Stripe sandbox secrets are set
+          STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STAGING_STRIPE_WEBHOOK_SECRET }}
+          CARDS_PRICES: ${{ vars.STAGING_CARDS_PRICES }}
+          CARDS_SHIPPING_RATES: ${{ vars.STAGING_CARDS_SHIPPING_RATES }}
+          CARDS_SUCCESS_URL: ${{ vars.STAGING_CARDS_RETURN_URL }}
+          CARDS_CANCEL_URL: ${{ vars.STAGING_CARDS_RETURN_URL }}
           # toolset: design
           # toolset: printify
         run: |
@@ -124,6 +131,14 @@ jobs:
             echo "TEST_SHIP_TO='$TEST_SHIP_TO'"
             echo "PRINTIFY_API_TOKEN=$PRINTIFY_API_TOKEN"
             # toolset: browser
+            # cards
+            if [ -n "$STRIPE_SECRET_KEY" ]; then echo "CARDS=sandbox"; else echo "CARDS="; fi
+            echo "CARDS_CANCEL_URL=$CARDS_CANCEL_URL"
+            echo "CARDS_PRICES=$CARDS_PRICES"
+            echo "CARDS_SHIPPING_RATES=$CARDS_SHIPPING_RATES"
+            echo "CARDS_SUCCESS_URL=$CARDS_SUCCESS_URL"
+            echo "STRIPE_SECRET_KEY=$STRIPE_SECRET_KEY"
+            echo "STRIPE_WEBHOOK_SECRET=$STRIPE_WEBHOOK_SECRET"
             # toolset: design
             # toolset: printify
           } > staging.env

@@ -51,9 +51,9 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Sources, on keys the office already holds:
   - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
   - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
-  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file)
+  - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file). Off in production: Phala has no read-only API keys, and a full key would let the office change or redeploy its own CVM, so the office does not hold one. Its lifecycle is still seen from outside: compose hash approvals and KMS events on Base (the ledger) and the mirror's availability observations
   - `github` (`GITHUB_READ_TOKEN`, fine-grained and read-only: Administration, Secrets, Actions, Metadata on the org's repos): deploy keys, branch protection, Actions secret names (never values), and Actions runs with each run's log archive kept before GitHub expires it; the org audit log where the plan serves it
-  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file
+  - `cloudflare` (`CLOUDFLARE_AUDIT_TOKEN`, Audit Logs Read): the account audit log, every change (including to the coeternal-cron Worker) and view; actors' emails stay in the private file. Off until the company has its own Cloudflare account, so the log never takes in a person's unrelated activity; the account id in `deploy/docker-compose.yml` changes with it
   - each is off while its key is empty, and `/identity` lists the sources that are on
 - A failed run is recorded too, and the next one resumes from the last good cursor
 
@@ -82,6 +82,18 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
   - `/identity` shows the manager's id and its standing with the board
 - Off unless `MANAGER_API_KEY` is set and at least one toolset is on; `/identity` lists the model, the toolsets that are on, and why the others are off
 - `.github/workflows/manager.yml` runs a task or a review as `claude`
+
+## Availability
+- The mirror (in the log repo's Actions) records after each run whether it found the office up: `mirror -observe mirror` probes `/health` and appends the result and the run's outcome to `observations/mirror/YYYY-MM-DD.jsonl`
+- Each line carries a GitHub OIDC token whose audience is the sha256 of the observation: GitHub's signature, naming the repository, workflow, commit and run, covers what was seen. No key of the company's or a person's is involved, which is the point: the office cannot report its own downtime
+- Each line also names the hash of the line before it, so lines cannot be dropped from the middle unnoticed; GitHub's token keys are saved in `observations/github-jwks/` when they change, so old tokens stay checkable
+- `verify -observations <log repo>` checks every token and the chain
+
+## Keeping personal data out of the public record
+- Entries are written public-safe at the source (withheld markers, private files); `internal/leaks` checks that the source did its job
+- It flags email addresses, card numbers or their last digits, private mailbox references, links to Claude sessions or chats, links to Drive or Docs files, and Ethereum addresses that are not the company's: those the office's own attestations name, or those listed in the log repo's `public-allowlist.json`. Private files are not scanned; they are meant to hold these
+- Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a public chain, so the record repeating that address reveals nothing new. Every address in the shop's own entries (`action` starting `shop `) is allowed; buyers' inscriptions stay withheld, and the other checks still apply to those entries
+- The mirror runs it on every new entry and refuses to publish one that leaks. A signed entry cannot be changed, so this stops the mirror until a person decides; `verify -leaks <log repo>` runs it on a whole repo
 
 ## Checking a log
 ```

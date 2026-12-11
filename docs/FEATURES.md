@@ -51,3 +51,5 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/certificate`: a digital certificate product, sold by the office for testnet USDC and issued as a signed log entry
   - adds the shop (internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
+  - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots

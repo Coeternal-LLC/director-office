@@ -1,6 +1,6 @@
 services:
   director-office:
-    image: ghcr.io/coeternal-llc/director-office@sha256:c96fe5ba1feb9962a712241e27f0b8fce98424a67ea67d41f1838e83bb21f103
+    image: ghcr.io/coeternal-llc/director-office@sha256:182c5b17b4314aab12073682c0d51f08e4cc324cae9c39a1613a700ec48689b8
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -24,6 +24,14 @@ services:
       # toolset: bank
       INCREASE_API_KEY: ${INCREASE_API_KEY}
       # toolset: browser
+      # cards (cmd/director-office/cards.go): off unless CARDS=sandbox
+      CARDS: ${CARDS:-}
+      CARDS_CANCEL_URL: ${CARDS_CANCEL_URL:-}
+      CARDS_PRICES: ${CARDS_PRICES:-}
+      CARDS_SHIPPING_RATES: ${CARDS_SHIPPING_RATES:-}
+      CARDS_SUCCESS_URL: ${CARDS_SUCCESS_URL:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       # toolset: design
       # toolset: printify
 volumes:
