@@ -69,6 +69,9 @@ jobs:
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
+          # The manager keeps the compliance calendar in the log (internal/toolsets/compliance).
+          sed -i '/REASONING_EFFORT:/a\      COMPLIANCE: "on"' staging-compose.yml
+          grep -q 'COMPLIANCE: "on"' staging-compose.yml
           # Print-on-demand through StableMerch and Printify (internal/toolsets/merch, printify); neither
           # can pay. The test ship-to address comes from a secret and never reaches the log.
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
