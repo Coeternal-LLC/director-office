@@ -133,15 +133,20 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 		return nil, nil, "no manager activity since the last review", nil
 	}
 	rv := map[string]any{"from_seq": from, "to_seq": to}
-	if o.Manager != nil {
-		id, err := o.Manager.ID()
+	if m, merr := o.CurrentManager(); merr == nil {
+		id, err := m.ID()
 		if err != nil {
 			return nil, nil, "", err
 		}
 		rv["manager_id"] = id
+	} else if o.Manager != nil {
+		rv["manager_id_unknown"] = merr.Error()
 	}
-	intent, result, err = o.Decide(caller, map[string]any{"question": ReviewQuestion, "context": map[string]any{
-		"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}})
+	ctx := map[string]any{"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}
+	if f := auditsSince(all, from); len(f) > 0 {
+		ctx["auditor_findings"] = f
+	}
+	intent, result, err = o.Decide(caller, map[string]any{"question": ReviewQuestion, "context": ctx})
 	return intent, result, "", err
 }
 
@@ -155,4 +160,30 @@ func Decision(result entry.Entry) string {
 		}
 	}
 	return ""
+}
+
+// auditsSince lists the auditor's results from seq from on, for the board review: what the
+// auditor concluded, and how many checks failed.
+func auditsSince(all []entry.Entry, from int) []any {
+	failed := map[int]any{}
+	var out []any
+	for _, e := range all[min(from, len(all)):] {
+		if e["role"] != "auditor" || e["action"] != AuditAction {
+			continue
+		}
+		seq, _ := entry.Int(e["seq"])
+		if e["kind"] == "intent" {
+			in, _ := e["input"].(map[string]any)
+			failed[seq] = in["failed"]
+			continue
+		}
+		r, _ := e["refers_to"].(map[string]any)
+		iseq, _ := entry.Int(r["seq"])
+		item := map[string]any{"seq": seq, "outcome": e["outcome"], "failed_checks": failed[iseq], "checks_seq": iseq}
+		if out2, ok := e["output"].(map[string]any); ok {
+			item["findings"], item["overall"] = out2["content"], out2["overall"]
+		}
+		out = append(out, item)
+	}
+	return out
 }

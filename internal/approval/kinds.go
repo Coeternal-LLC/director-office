@@ -46,5 +46,9 @@ func init() {
 		"The latest authorized set replaces the earlier one entirely. A tool not listed in proposal.tools cannot be used by the manager: the office does not offer it and refuses any call to it.",
 		"With no set in force, or a malformed latest set, the manager can use no tool at all.",
 		"Each tool's entry in proposal.tools is passed to that tool as its limits. What each tool does with each key is stated in the tool's own limits documentation, which the office attaches; a tool refuses a call when a limit it requires is missing.",
-		"Parameters only narrow what code allows: no limit can widen a check in code.")
+		"Parameters only narrow what code allows: no limit can widen a check in code.",
+		"proposal.audit, if present, chooses the auditor model (model) and limits requested audits (max_requested_per_day, max_requested_cost_usd_per_day, max_focus_chars). With no audit model in force, audits record the office's checks only; with no limit set, requested audits are unlimited. Routine audits are never refused.",
+		"proposal.manager, if present, chooses the manager model (model) and the most model calls one task may make (max_steps, default 12). With no manager model in force, the manager cannot run. A new manager model is a new manager, with its own standing.",
+		"proposal.audit may also set open_intent_minutes, how long an intent may wait before the audit lists it (default 60).",
+		"An unknown audit or manager key, or a value of the wrong type, makes the whole set malformed, so the manager can use no tool.")
 }

@@ -18,6 +18,7 @@ Every Director call (`POST /decide`, board reviews) gets three things. All are r
     - `enforced_by_code`: the rules registered for its kind (`approval.RegisterKind`)
     - `earlier_decisions`: the last five Director decisions on that kind
     - for operating parameters: each named tool's description, operation and `limits_enforced_by_code` (from `tools.Spec.Limits`), tools named that do not exist, and the office's tools left out
+  - `latest_audit`: the newest audit in brief (who asked, period, failed checks, overall verdict), or "none yet"
   - `recent_log`: the last 15 entries, in brief
 - the intent's `input.office_context` is exactly what the model got
 
@@ -29,6 +30,12 @@ Every Director call (`POST /decide`, board reviews) gets three things. All are r
   - `read_operating_parameters` (in force, and every decision on them)
   - `read_approvals` (decisions on one proposal kind, each with its proposal and the manager calls that cited it)
   - `read_shop_limits`
+- audits (docs/auditor.md):
+  - `list_audits`: the newest audits in brief with each one's cost, total audit spend over the last day and 30 days, and the audit settings in force
+  - `read_audit`: one audit in full, its checks, the auditor's findings and its cost, by either seq
+  - `request_audit`: run an audit now and get the findings, with an optional period (`from_seq`, `to_seq`), `checks` and a `focus` question for the auditor
+    - the one Director tool that adds to the log: the audit's own entries, inside the decision; it changes nothing outside the office
+    - logged with operation `run`; the auditor model and any limits are operating parameters (`audit`), not code
 - every manager tool whose operation is `read`, with the same definition the manager sees; write tools are never offered
 - outputs go through `tools.Withhold`: the Director sees what the public log shows, not private values
 - each call is logged as an intent and result (`role: director`, `operation: read`, `action: director tool: <name>`, `input.decision_seq`), between the decision's intent and its result

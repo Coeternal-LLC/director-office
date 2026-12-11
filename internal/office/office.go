@@ -41,6 +41,8 @@ type Office struct {
 	Service     map[string]any  // version, app_id, compose_hash
 	Anchorer    *Anchorer       // nil: no anchoring (outside a TEE, or turned off)
 	Manager     *Manager        // nil: no manager configured
+	Auditor     Model           // the auditor when AuditSetup is nil; nil: the office's checks only
+	AuditSetup  AuditSetup      // nil: every audit uses Auditor, with no limits
 	// Private: where entries' private files go, encrypted to the record's readers. nil: private
 	// values are withheld from entries and not kept anywhere.
 	Private *PrivateFiles
@@ -235,8 +237,8 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	msgs, err := Messages(bundle)
 	if err == nil {
 		tm, canTools := o.Model.(ToolModel)
-		if dts := o.directorTools(); canTools && len(dts) > 0 {
-			seq, _ := entry.Int(intent["seq"])
+		seq, _ := entry.Int(intent["seq"])
+		if dts := o.directorTools(seq); canTools && len(dts) > 0 {
 			call, err = o.directorLoop(tm, msgs, dts, seq)
 		} else {
 			call, err = o.Model.Complete(msgs)

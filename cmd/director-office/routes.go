@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"io"
 	"net/http"
@@ -41,7 +42,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager": s.managerInfo(), "shop": s.shopInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
+		"manager": s.managerInfo(), "shop": s.shopInfo(), "auditor": s.auditorInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
 		"attest_error": nilIfEmpty(s.attestErr), "github": s.githubInfo(), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -142,9 +143,14 @@ func (s *server) anchorNow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) managerInfo() any {
-	m := s.office.Manager
-	if m == nil {
+	if s.office.Manager == nil {
 		return map[string]any{"enabled": false, "why": s.managerErr, "toolsets_off": s.toolsetsOff}
+	}
+	m, err := s.office.CurrentManager()
+	if err != nil {
+		out := s.office.Manager.Describe()
+		out["enabled"], out["toolsets_off"], out["why_no_model"] = true, s.toolsetsOff, err.Error()
+		return out
 	}
 	out := m.Describe()
 	out["enabled"], out["toolsets_off"] = true, s.toolsetsOff
@@ -154,6 +160,51 @@ func (s *server) managerInfo() any {
 			"last_decision": st.Decision}
 	}
 	return out
+}
+
+func (s *server) auditorInfo() any {
+	m := map[string]any{"model": nil, "why": s.auditorOff, "base_url": s.cfg.AuditorBaseURL}
+	if p, ok, err := approval.InForce(s.office.Store.All()); ok && err == nil {
+		m["model"], m["set_at_seq"] = p.Audit["model"], p.Seq
+	}
+	return m
+}
+
+// audit: POST /audit by a named caller; the office reconciles the period since the last audit and
+// the auditor model, if configured, writes findings.
+func (s *server) audit(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.authenticate(r.Header.Get("Authorization"))
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "bad token"})
+		return
+	}
+	if s.startupErr != "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
+		return
+	}
+	var body struct {
+		FromSeq *int     `json:"from_seq"`
+		ToSeq   *int     `json:"to_seq"`
+		Checks  []string `json:"checks"`
+		Focus   string   `json:"focus"`
+	}
+	if r.ContentLength != 0 {
+		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil && err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "body: " + err.Error()})
+			return
+		}
+	}
+	req := office.AuditRequest{FromSeq: body.FromSeq, ToSeq: body.ToSeq, Checks: body.Checks, Focus: body.Focus}
+	intent, result, err := s.office.Audit(caller, req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error(), "checks": office.CheckNames()})
+		return
+	}
+	in, _ := intent["input"].(map[string]any)
+	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
+		"outcome": result["outcome"], "failed_checks": in["failed"], "checks": in["checks"], "output": result["output"]})
 }
 
 // managerTask: POST /manager/task {"task": "...", "context": {...}} by a named caller.
@@ -258,6 +309,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /collect", s.collectNow)
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
+	mux.HandleFunc("POST /audit", s.audit)
 	mux.HandleFunc("GET /github/app", func(w http.ResponseWriter, _ *http.Request) { s.githubAppStatus(w, nil) })
 	mux.HandleFunc("GET /github/app/setup", s.githubAppSetup)
 	mux.HandleFunc("GET /github/app/callback", s.githubAppCallback)
@@ -270,6 +322,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	s.cardRoutes(mux)
+	s.chatRoutes(mux)
 	return mux
 }
 

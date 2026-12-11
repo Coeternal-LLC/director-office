@@ -51,10 +51,16 @@ type Config struct {
 	// (see internal/tools), so they are not listed here.
 	ManagerBaseURL   string
 	ManagerAPIKey    string
-	ManagerModel     string
 	ManagerParams    map[string]any
-	ManagerMaxSteps  int
 	ManagerBriefPath string
+
+	// The auditor: an outside model, from a different family than the manager, that reads the
+	// office's reconciliation checks and writes findings (internal/office/audit.go). Without
+	// AUDITOR_API_KEY, POST /audit logs the checks alone. Which model audits is
+	// not configuration: the Director chooses it in the operating parameters (audit.model).
+	AuditorBaseURL string
+	AuditorAPIKey  string
+	AuditorParams  map[string]any
 
 	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
 	// /github/app/setup and keeps the key sealed; there is no setting for the key. OfficeURL is
@@ -145,14 +151,15 @@ func Load() (Config, error) {
 	}
 	c.ManagerBaseURL = env("MANAGER_BASE_URL", "https://openrouter.ai/api/v1")
 	c.ManagerAPIKey = os.Getenv("MANAGER_API_KEY")
-	c.ManagerModel = env("MANAGER_MODEL", "google/gemini-4-carbon")
 	c.ManagerBriefPath = env("MANAGER_BRIEF_PATH", "/app/charter/MANAGER_BRIEF.md")
-	if c.ManagerMaxSteps, err = strconv.Atoi(env("MANAGER_MAX_STEPS", "12")); err != nil || c.ManagerMaxSteps < 1 {
-		return c, fmt.Errorf("MANAGER_MAX_STEPS: want a positive whole number")
-	}
 	// OpenRouter: do not let providers keep or train on the company's data.
 	if err := json.Unmarshal([]byte(env("MANAGER_PARAMS", `{"temperature":0.2,"max_tokens":4000,"provider":{"data_collection":"deny"}}`)), &c.ManagerParams); err != nil {
 		return c, fmt.Errorf("MANAGER_PARAMS: %w", err)
+	}
+	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
+	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
+	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"usage":{"include":true},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
+		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}
 	if p := env("MODEL_PROVIDER", `{"aci_verified":true}`); p != "none" {
 		if err := json.Unmarshal([]byte(p), &c.ModelProvider); err != nil {

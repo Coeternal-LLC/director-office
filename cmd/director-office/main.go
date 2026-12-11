@@ -5,6 +5,7 @@
 //	POST /anchor         bearer token of a named caller; anchor log heads now if they changed
 //	POST /manager/task   bearer token of a named caller; {"task": "...", "context": {...}} for the manager
 //	POST /review         bearer token of a named caller; the Director retains or replaces the manager
+//	POST /audit          bearer token of a named caller; reconciliation checks, and the auditor's findings
 //	POST /collect        bearer token of a named caller; record what the vendors' APIs show now
 //	GET  /health         liveness and entry count
 //	GET  /identity       TEE app identity and the company log signing keys
@@ -57,6 +58,7 @@ type server struct {
 	managerErr string
 	privateErr string // why entries' private files are not being written
 	sources    []collect.Source
+	auditorOff string // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 	oidc        *ghapp.Verifier // nil: Actions jobs cannot ask for GitHub tokens
@@ -170,6 +172,19 @@ func newServer(cfg config.Config) (*server, error) {
 		s.tsKeys = dc.GetKey
 	}
 	s.setUpManager(cfg, os.Getenv)
+	// The auditor model is an operating parameter, chosen by the Director; the office holds only
+	// the endpoint and its key.
+	var newAuditor func(string) office.Model
+	if cfg.AuditorAPIKey == "" {
+		s.auditorOff = "AUDITOR_API_KEY is not set: audits log the office's checks only"
+	} else {
+		s.auditorOff = "the auditor model is set in the operating parameters (audit.model)"
+		newAuditor = func(id string) office.Model {
+			return model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
+				Model: id, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+		}
+	}
+	s.office.AuditSetup = office.AuditFromParameters(newAuditor)
 	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
@@ -269,9 +284,13 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 				u.UseLog(s.office.Store)
 			}
 		}
-		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
-			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
-				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
+		// The manager's model and step limit are operating parameters, chosen by the Director; the
+		// office holds only the endpoint and its key.
+		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath,
+			NewModel: func(id string) *model.Client {
+				return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
+					Model: id, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)
+			}}
 	}
 	if s.managerErr != "" {
 		log.Print(s.managerErr)
