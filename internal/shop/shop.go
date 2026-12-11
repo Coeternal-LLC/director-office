@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 )
 
@@ -81,6 +82,15 @@ func Products(all []entry.Entry) map[string]Product {
 func int64Of(v any) (int64, bool) {
 	n, ok := entry.Int(v)
 	return int64(n), ok
+}
+
+func init() {
+	approval.RegisterKind("certificate",
+		`Approves exactly one product, and only when the Director's DECISION line is exactly "authorize"; any other answer approves nothing.`,
+		"The proposal sits in the request's context as product_proposal, with kind \"certificate\". create_certificate_product must repeat its title, price and supply exactly; any difference is refused.",
+		"An approval makes at most one product; a second product needs a new approval.",
+		"The price must be at most the shop limit certificate_max_price_cents, which the manager sets within the operating parameters; with none set, no product can be created. Supply is 1 to 100, in code.",
+		"Every listing and certificate carries a fixed notice: sample, testnet only, paid in testnet USDC, no monetary value, no rights. The manager can delist a product at any time; orders already placed are honored.")
 }
 
 // Decision reads the DECISION line of a Director result; the same rule as office.Decision
