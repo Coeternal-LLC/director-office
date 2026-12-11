@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"net"
 	"net/url"
 	"strings"
@@ -36,8 +37,6 @@ const (
 	CardOrderFormat  = "coeternal.cards.order/v1"
 	cardSystem       = "Stripe sandbox"
 	cardVia          = "api.stripe.com"
-	// MaxCardPriceCents caps a single sandbox sale, in code.
-	MaxCardPriceCents = 20000
 )
 
 // CardStripe is the part of internal/stripe.Client the card shop uses.
@@ -65,6 +64,10 @@ type Cards struct {
 	// whose Stripe metadata names the Printify product and variant can be bought then.
 	Printer CardPrinter
 	mu      sync.Mutex // one checkout or webhook at a time keeps check-then-write exact
+	// MaxPrice, when set, replaces the price limit read from the log (tests). Otherwise the limit
+	// is the latest card_max_price_cents the manager set (approval.ShopLimit); with none set, the
+	// shop sells nothing.
+	MaxPrice func() (int64, bool)
 }
 
 // CardOrder is an order as the log tells it.
@@ -193,6 +196,15 @@ func withOrder(base, id string) (string, error) {
 	return u.String(), nil
 }
 
+// maxPrice is the most one item may cost, in cents.
+func (c *Cards) maxPrice() (int64, bool) {
+	if c.MaxPrice != nil {
+		return c.MaxPrice()
+	}
+	v, _, ok := approval.ShopLimit(c.Office.Store.All(), approval.CardMaxPrice)
+	return v, ok
+}
+
 // Checkout opens a Checkout Session for one listed price and returns the URL to send the buyer
 // to, with the order id.
 func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error) {
@@ -215,7 +227,11 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 	if err != nil {
 		return "", "", fmt.Errorf("reading the price: %w", err)
 	}
-	if !p.Active || p.Currency != "usd" || p.Type != "one_time" || p.UnitAmount < 1 || p.UnitAmount > MaxCardPriceCents {
+	maxPrice, ok := c.maxPrice()
+	if !ok {
+		return "", "", &CardError{"the shop is not selling right now"} // no price limit set: refuse rather than guess
+	}
+	if !p.Active || p.Currency != "usd" || p.Type != "one_time" || p.UnitAmount < 1 || p.UnitAmount > maxPrice {
 		return "", "", &CardError{"that item is not for sale"}
 	}
 	var printTo map[string]any
