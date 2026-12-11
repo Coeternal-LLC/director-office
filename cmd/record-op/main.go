@@ -17,6 +17,10 @@
 //	    charter at that commit, that the operator may sign in that capacity now. It refuses a
 //	    source with uncommitted changes, and writes nothing without a certificate.
 //
+// Every command also takes -entity (the companies or trust the act was for: word, creator, spirit,
+// trust, comma separated) and -capacity (the role it was done in, such as "sole member"), which go
+// into the entry's entity and capacity fields.
+//
 // Signing, on the operator's own machine:
 //
 //	printf %s <entry_sha256> | ssh-keygen -Y sign -f ~/.ssh/coeternal_operator -n coeternal-operator > sig
@@ -54,8 +58,15 @@ func main() {
 	as := fs.String("as", "", "capacity: holding, operating or administrative-agent")
 	instrument := fs.String("instrument", "", "instrument attested as executed")
 	seq := fs.Int("seq", -1, "seq of the operator entry recording the execution")
+	ent := fs.String("entity", "", "entities the act was for: word, creator, spirit, trust (comma separated)")
+	capa := fs.String("capacity", "", `capacity the act was done in, such as "sole member" or "manager"`)
 	fs.Parse(os.Args[2:])
 	var err error
+	if actFor, err = record.ParseEntities(*ent); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	actAs = strings.TrimSpace(*capa)
 	switch os.Args[1] {
 	case "add-key":
 		err = addKey(*dir, *op, *keyFile)
@@ -95,6 +106,12 @@ func readKey(path string) (string, error) {
 	return signing.PublicKeyLine(pub, ""), nil
 }
 
+// actFor and actAs are the -entity and -capacity flags, applied to the entry newEntry writes.
+var (
+	actFor []any
+	actAs  string
+)
+
 // newEntry appends an unsigned operator act to the operator's chain and writes it.
 func newEntry(dir, name string, fields entry.Entry) error {
 	if name == "" {
@@ -123,6 +140,12 @@ func newEntry(dir, name string, fields entry.Entry) error {
 		"time_quality": "exact", "recorded_at": now, "outcome": "success", "basis": "observed", "via": "record-op",
 		"signatures": []any{}} {
 		e[k] = v
+	}
+	if actFor != nil {
+		e["entity"] = actFor
+	}
+	if actAs != "" {
+		e["capacity"] = actAs
 	}
 	for k, v := range fields {
 		e[k] = v

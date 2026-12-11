@@ -106,4 +106,18 @@ go run ./cmd/record-import -out <record dir> -operator-log <entries.jsonl> \
   the operator, and the signed attestations show the agreements that power rests on (charter 11.3, 1.1,
   9.1). The certificate's Lean text and hash go in the entry's `evidence.adoption.certificate`
 
+Every command takes `-entity` (word, creator, spirit, trust; comma separated) and `-capacity` (the
+role the act was done in, such as "sole member" or "manager"), written to the entry's `entity` and
+`capacity` fields.
+
 Each command prints the exact signing command to run.
+
+## Entity and capacity
+Operator entries may carry two optional fields, absent from entries sealed before they existed:
+- `entity`: the companies or the trust an act was done for, a list of `word`, `creator`, `spirit`,
+  `trust`; null when the act was for none of them
+- `capacity`: the role the act was done in, as the person acting would state it ("sole member",
+  "manager", "authorized person", "trustee"); null when not recorded
+
+The Sheet's Log tab carries them as its last two columns, Entity and Capacity; an Entity cell may
+name several ("Word; Creator") and accepts full names ("Coeternal Spirit LLC").
