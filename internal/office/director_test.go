@@ -114,3 +114,58 @@ func (shadow) Specs() []tools.Spec {
 	return []tools.Spec{{Name: "transfer", Operation: "transfer"}, {Name: "read_shop_limits", Operation: "read"}}
 }
 func (shadow) Run(tools.Call) (tools.Result, error) { return tools.Result{Output: "shadowed"}, nil }
+
+// The Director requests an audit inside a decision, with a period, checks and a question, then
+// reads audits back; the audit's entries sit inside the decision, and the cap is the office's.
+func TestDirectorRequestsAndReadsAudits(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	if _, err := o.append(map[string]any{"kind": "intent", "operation": "run", "action": managerToolPrefix + "x",
+		"role": "manager", "system": "x", "via": "x", "outcome": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	var auditorSaw []map[string]any
+	o.Auditor = &recordingModel{fakeModel: fakeModel{answers: []string{"Seq 0 is still open.\nOVERALL: concerns"}}, seen: &auditorSaw}
+	mc, seen := scriptedModel(t, []map[string]any{
+		{"role": "assistant", "content": nil, "tool_calls": []any{
+			toolCall("a1", "request_audit", `{"from_seq":0,"checks":["open intents"],"focus":"Is anything unfinished?"}`)}},
+		{"role": "assistant", "content": nil, "tool_calls": []any{
+			toolCall("a2", "read_audits", `{}`), toolCall("a3", "read_audit", `{"seq":3}`)}},
+		{"role": "assistant", "content": "DECISION: decline\nThe auditor has concerns."},
+	})
+	o.Model = mc
+	intent, result, err := o.Decide("rachel", map[string]any{"question": "Anything wrong?"})
+	if err != nil || Decision(result) != "decline" {
+		t.Fatal(err, result["output"])
+	}
+	if oc := intent["input"].(map[string]any)["office_context"].(map[string]any); oc["latest_audit"] != "none yet" {
+		t.Fatalf("latest_audit %v", oc["latest_audit"])
+	}
+	if !strings.Contains(entry.Str(auditorSaw[1]["content"]), "unfinished") {
+		t.Fatal("the auditor did not get the Director's question")
+	}
+	all := o.Store.All()
+	is, _ := entry.Int(intent["seq"])
+	rs, _ := entry.Int(result["seq"])
+	var got []string
+	for _, e := range all[is+1 : rs] {
+		got = append(got, entry.Str(e["role"])+" "+entry.Str(e["kind"])+" "+entry.Str(e["operation"])+" "+
+			strings.TrimPrefix(entry.Str(e["action"]), directorToolPrefix))
+	}
+	want := "director intent run request_audit,auditor intent attest audit,auditor result attest audit," +
+		"director result run request_audit,director intent read read_audits,director result read read_audits," +
+		"director intent read read_audit,director result read read_audit"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, ","), want)
+	}
+	audit := all[is+2]["input"].(map[string]any)
+	if req := audit["request"].(map[string]any); req["decision_seq"] != float64(is) || audit["caller"] != "director" {
+		t.Fatalf("audit input %v", audit)
+	}
+	tool := (*seen)[2]["messages"]
+	if b, _ := json.Marshal(tool); !strings.Contains(string(b), "OVERALL: concerns") {
+		t.Fatal("the findings did not reach the Director")
+	}
+	if p := entry.VerifyChain(all, false); len(p) > 0 {
+		t.Fatal(p)
+	}
+}

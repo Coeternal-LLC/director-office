@@ -170,6 +170,7 @@ func newServer(cfg config.Config) (*server, error) {
 		s.auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
 			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
 	}
+	s.office.Auditor = s.auditor // the Director's request_audit uses the same auditor
 	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	var accounts []any

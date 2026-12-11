@@ -79,6 +79,11 @@ func (o *Office) officeContext(request map[string]any) map[string]any {
 		}
 		c["proposal"] = pc
 	}
+	if l := ListAudits(all, 1); len(l) > 0 {
+		c["latest_audit"] = l[0]
+	} else {
+		c["latest_audit"] = "none yet"
+	}
 	c["recent_log"] = summaries(all[max(0, len(all)-recentLogSize):])
 	return c
 }
@@ -168,9 +173,10 @@ type directorTool struct {
 	run    func(args map[string]any) (any, error)
 }
 
-// directorTools are the Director's read tools: the office's own, over the log, and every read-only
-// tool of the manager's toolsets. None changes anything.
-func (o *Office) directorTools() []directorTool {
+// directorTools are the Director's tools for the decision at decisionSeq: the office's own read
+// tools over the log, every read-only tool of the manager's toolsets, and request_audit. Only
+// request_audit adds anything, and only audit entries in the log (see auditTools).
+func (o *Office) directorTools(decisionSeq int) []directorTool {
 	ts := []directorTool{
 		{spec: tools.Spec{Name: "read_log", Operation: "read",
 			Description: "List company log entries in brief (seq, time, kind, role, action, outcome, amount), oldest first. " +
@@ -219,6 +225,7 @@ func (o *Office) directorTools() []directorTool {
 				return o.officeContext(map[string]any{})["shop_limits"], nil
 			}},
 	}
+	ts = append(ts, o.auditTools(decisionSeq)...)
 	own := map[string]bool{}
 	for _, t := range ts {
 		own[t.spec.Name] = true
@@ -364,7 +371,11 @@ func (o *Office) directorLoop(tm ToolModel, messages []map[string]any, dts []dir
 			if i == 0 {
 				mc = call // the model call that asked for these tool calls
 			}
-			ti, err := o.appendEntry(map[string]any{"kind": "intent", "operation": "read", "action": directorToolPrefix + name,
+			op := "read"
+			if known && t.spec.Operation != "" {
+				op = t.spec.Operation // request_audit runs an audit
+			}
+			ti, err := o.appendEntry(map[string]any{"kind": "intent", "operation": op, "action": directorToolPrefix + name,
 				"role": "director", "system": system, "via": via, "outcome": "pending", "input": in, "reference": ref,
 				"model_call": mc})
 			if err != nil {
@@ -389,7 +400,7 @@ func (o *Office) directorLoop(tm ToolModel, messages []map[string]any, dts []dir
 				outcome, logged = "failure", map[string]any{"error": runErr.Error()}
 			}
 			tseq, _ := entry.Int(ti["seq"])
-			if _, err := o.appendEntry(map[string]any{"kind": "result", "operation": "read", "action": directorToolPrefix + name,
+			if _, err := o.appendEntry(map[string]any{"kind": "result", "operation": op, "action": directorToolPrefix + name,
 				"role": "director", "system": system, "via": via, "outcome": outcome,
 				"refers_to": map[string]any{"seq": tseq, "relation": "completes"}, "output": logged}); err != nil {
 				return call, err
