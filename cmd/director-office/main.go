@@ -59,7 +59,7 @@ type server struct {
 	managerErr string
 	privateErr string // why entries' private files are not being written
 	sources    []collect.Source
-	auditorOff string       // why there is no auditor model
+	auditorOff string // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
 	oidc        *ghapp.Verifier // nil: Actions jobs cannot ask for GitHub tokens
