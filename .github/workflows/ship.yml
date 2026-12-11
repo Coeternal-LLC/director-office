@@ -10,7 +10,8 @@ name: ship
 on:
   # Only changes that alter what runs on the CVM deploy: the image's build inputs and the compose
   # file. Anything else (docs, other workflows, tools) would cost a 20-minute on-chain approval
-  # for nothing. CI's own "Pin compose" commits carry [skip ci].
+  # for nothing. CI's own "Pin compose" commits carry [skip ci] and are
+  # merged from PRs opened with GITHUB_TOKEN, which start no workflows.
   push:
     branches: [main]
     paths: [go.mod, go.sum, "cmd/**", "internal/**", "charter/**", deploy/Dockerfile, .dockerignore, deploy/docker-compose.yml]
@@ -123,22 +124,58 @@ jobs:
     environment: production
     permissions:
       contents: write
+      pull-requests: write
     env:
       HAVE_KEYS: ${{ secrets.DEPLOY_PRIVATE_KEY != '' && secrets.PHALA_CLOUD_API_KEY != '' }}
     steps:
       - if: env.HAVE_KEYS != 'true'
         run: echo "::notice::DEPLOY_PRIVATE_KEY or PHALA_CLOUD_API_KEY not set; image built but not deployed"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # main only takes changes through pull requests (ruleset "Protect Main"), so the pin goes
+      # in as its own PR, which this job opens and merges at once: the ruleset asks for no
+      # approvals. PRs made with GITHUB_TOKEN start no workflows, so the pin doesn't ship again.
+      # Needs "Allow GitHub Actions to create and approve pull requests" in the repo's Actions
+      # settings. If the PR can't be merged, the job stops before deploying, so production never
+      # runs a compose that main doesn't hold.
       - name: Pin the new image in the compose file
         if: env.HAVE_KEYS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${{ needs.build.outputs.digest }}#" "$COMPOSE"
-          if ! git diff --quiet; then
-            git config user.name "coeternal-ship[bot]"
-            git config user.email "noreply@github.com"
-            git commit -am "Pin compose to ${{ needs.build.outputs.digest }} [skip ci]"
-            git push
+          set -euo pipefail
+          sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${DIGEST}#" "$COMPOSE"
+          if git diff --quiet; then
+            echo "compose already pins ${DIGEST}"
+            exit 0
           fi
+          branch="ship/pin-${DIGEST#sha256:}"
+          branch="${branch:0:22}-${GITHUB_RUN_ID}"
+          title="Pin compose to ${DIGEST} [skip ci]"
+          git config user.name "coeternal-ship[bot]"
+          git config user.email "noreply@github.com"
+          git checkout -b "$branch"
+          git commit -am "$title"
+          git push origin "$branch"
+          pr=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="$title" -f head="$branch" -f base=main \
+            -f body="Automatic pin from ship run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} for ${GITHUB_SHA}." \
+            --jq .number)
+          echo "opened pin PR #${pr}"
+          merged=false
+          for i in $(seq 1 12); do
+            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" -f merge_method=squash \
+                -f commit_title="$title" -f sha="$(git rev-parse HEAD)" >/dev/null; then
+              merged=true
+              break
+            fi
+            sleep 10
+          done
+          if [ "$merged" != true ]; then
+            echo "::error::pin PR #${pr} could not be merged; not deploying"
+            exit 1
+          fi
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" || true
+          echo "- pin PR: #${pr}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: env.HAVE_KEYS == 'true'
         with:
