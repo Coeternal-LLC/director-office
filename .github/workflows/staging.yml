@@ -75,6 +75,9 @@ jobs:
           # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
+          # Public chat with the Director at /chat (cmd/director-office/chat.go): read tools only, never a decision.
+          sed -i '/REASONING_EFFORT:/a\      PUBLIC_CHAT: "on"' staging-compose.yml
+          grep -q 'PUBLIC_CHAT: "on"' staging-compose.yml
           # Print-on-demand through Printify (internal/toolsets/printify); it cannot pay. The test ship-to address comes from a secret and never reaches the log.
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
           # Printify shop to manual order approval (new shops send orders to production, and charge,
