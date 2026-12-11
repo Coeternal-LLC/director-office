@@ -19,6 +19,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"github.com/Coeternal-LLC/director-office/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/private"
@@ -44,7 +45,11 @@ type Office struct {
 	// values are withheld from entries and not kept anywhere.
 	Private *PrivateFiles
 	Guard   *private.Guard // the office's own secrets, kept out of entries and private files
-	mu      sync.Mutex     // one entry at a time keeps the chain linear
+	// GitHub: the App whose key the office holds (see github.go). nil: GitHub tokens are off.
+	GitHub *ghapp.App
+	// GitHubNames: who may hold GitHub token grants (callers and Actions OIDC rule names).
+	GitHubNames []string
+	mu          sync.Mutex // one entry at a time keeps the chain linear
 }
 
 // PrivateFiles writes each entry's private file, encrypted to Recipients, as Dir/<seq>.age.
