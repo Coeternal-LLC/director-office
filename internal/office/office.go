@@ -164,10 +164,14 @@ func (o *Office) charter() (map[string]any, error) {
 		"text": string(text)}, nil
 }
 
-// Messages is what the Director model sees: the charter as the system message and the request,
-// in canonical JSON, as the user message.
+// Messages is what the Director model sees: the charter as the system message and, in canonical
+// JSON, the request with the office's own context as the user message.
 func Messages(bundle map[string]any) ([]map[string]any, error) {
-	req, err := jcs.Marshal(bundle["request"])
+	user := map[string]any{"request": bundle["request"]}
+	if oc, ok := bundle["office_context"]; ok {
+		user["office_context"] = oc
+	}
+	req, err := jcs.Marshal(user)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +192,13 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading charter: %w", err)
 	}
-	bundle := map[string]any{"charter": ch, "request": request, "caller": caller}
+	// The office's context goes in the bundle, so the intent records exactly what the Director saw;
+	// canonical JSON first, so the hash matches what the log stores.
+	oc, err := jcs.Plain(o.officeContext(request))
+	if err != nil {
+		return nil, nil, err
+	}
+	bundle := map[string]any{"charter": ch, "request": request, "caller": caller, "office_context": oc}
 	ref, err := jcs.Hash(bundle)
 	if err != nil {
 		return nil, nil, err
@@ -216,7 +226,13 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	outcome, output := "failure", any(nil)
 	msgs, err := Messages(bundle)
 	if err == nil {
-		call, err = o.Model.Complete(msgs)
+		tm, canTools := o.Model.(ToolModel)
+		if dts := o.directorTools(); canTools && len(dts) > 0 {
+			seq, _ := entry.Int(intent["seq"])
+			call, err = o.directorLoop(tm, msgs, dts, seq)
+		} else {
+			call, err = o.Model.Complete(msgs)
+		}
 	}
 	switch ce := err.(type) {
 	case nil:

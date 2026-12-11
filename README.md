@@ -28,7 +28,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - `operation`: same verbs as the operator log; `action`: short fixed description
 - `role`: `director`, `manager`, `auditor`, `service`; this replaces the operator log's `operator` and `agent`
 - `system`, `via`, `amount`, `outcome`, `refers_to`, `reference`: as in the operator log. For a model call, `reference` is the provider's receipt id; for a Director intent, the hash of its `input`
-- `input`: what an intent acts on (for the Director: charter text and hash, the request, and the caller's name)
+- `input`: what an intent acts on (for the Director: charter text and hash, the request, the office's own context, and the caller's name)
 - `output`: what a result produced (answer and reasoning text)
 - `model_call`: the full request body and `request_sha256` (the hash of the exact bytes sent), the response, timing, the provider's signed receipt with the serving route it names, and `provider`: who served the call (`name`, `model`, `verified`) and how that is known (`from`: `receipt`, the response's own `provider` field, or only the `endpoint` called)
 - `evidence`: for attestations: the signing keys (`signing_keys`, one per algorithm), the accounts the office holds (`accounts`), the TEE app identity, and a dstack attestation whose report data is sha256 of the canonical `{"accounts": [...], "signing_keys": [...]}` (of the signing key list alone in attestations without accounts)
@@ -106,7 +106,7 @@ Also checks a record repo (company and operator entries together, [docs/record.m
 ## Layout
 - `cmd/director-office`: the HTTP service; `main.go` sets it up, `routes.go` holds the routes, `toolset_*.go` switch toolsets in
 - `cmd/verify`: check a log; `cmd/mirror`: copy new entries into a company-log clone after checking them
-- `internal/office`: the Director's decisions and log writing (`office.go`), the manager (`manager.go`), board reviews (`board.go`), anchoring (`anchor.go`)
+- `internal/office`: the Director's decisions and log writing (`office.go`), what the Director sees and its read tools (`director.go`, [docs/director.md](docs/director.md)), the manager (`manager.go`), board reviews (`board.go`), anchoring (`anchor.go`)
 - `internal/tools`: the toolset interface and registry; `internal/toolsets/<name>`: one package per toolset
 - `internal/increase`: the Increase sandbox bank client
 - `internal/eth`: Base and Ethereum calls for anchoring
@@ -118,7 +118,7 @@ Also checks a record repo (company and operator entries together, [docs/record.m
 - `internal/dstack`: the three dstack guest agent calls the office uses
 - `internal/model`: OpenAI-compatible backend with Phala receipts
 - `internal/store`: the append-only log file
-- `charter/`: what the Director reads as its rules (placeholder for now)
+- `charter/`: what the Director reads as its rules: `CHARTER.md`, built by `tools/charter_prompt.py` from the office protocol and the governing documents at a pinned commit
 - `deploy/`: Dockerfile and Phala compose
 - `tools/crosscheck.py`: independent check, run in CI
 
