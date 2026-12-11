@@ -41,6 +41,11 @@ func (l *Limits) Specs() []tools.Spec {
 	return []tools.Spec{
 		{Name: approval.ShopLimitTool, Operation: "configure",
 			Description: "Set one shop limit, in cents, at or below its ceiling in the operating parameters.",
+			Limits: map[string]string{
+				"<limit name>":               "the ceiling, in whole cents, for that shop limit. The tool refuses any value above it, and refuses to set any limit whose name has no ceiling here.",
+				approval.CardMaxPrice:        "ceiling for the most a card checkout may charge for one item; checkout refuses while no value is set.",
+				approval.CertificateMaxPrice: "ceiling for the most a certificate product may cost; no certificate product can be created while no value is set.",
+			},
 			Params: map[string]any{"name": tools.String("the limit's name, e.g. " + approval.CardMaxPrice),
 				"cents": tools.Integer("the new value, in cents")},
 			Required: []string{"name", "cents"}},
