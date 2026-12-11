@@ -56,6 +56,15 @@ type Config struct {
 	ManagerMaxSteps  int
 	ManagerBriefPath string
 
+	// The auditor: an outside model, from a different family than the manager, that reads the
+	// office's reconciliation checks and writes findings (internal/office/audit.go). Without
+	// AUDITOR_API_KEY, POST /audit logs the checks alone. AUDITOR_MODEL has no default in code: choosing
+	// the auditor is a decision, set in deploy/docker-compose.yml.
+	AuditorBaseURL string
+	AuditorAPIKey  string
+	AuditorModel   string
+	AuditorParams  map[string]any
+
 	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
 	// /github/app/setup and keeps the key sealed; there is no setting for the key. OfficeURL is
 	// the office's public base URL, for GitHub's callback. GitHubOIDC lists the Actions jobs that
@@ -153,6 +162,12 @@ func Load() (Config, error) {
 	// OpenRouter: do not let providers keep or train on the company's data.
 	if err := json.Unmarshal([]byte(env("MANAGER_PARAMS", `{"temperature":0.2,"max_tokens":4000,"provider":{"data_collection":"deny"}}`)), &c.ManagerParams); err != nil {
 		return c, fmt.Errorf("MANAGER_PARAMS: %w", err)
+	}
+	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
+	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
+	c.AuditorModel = os.Getenv("AUDITOR_MODEL")
+	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"usage":{"include":true},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
+		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}
 	if p := env("MODEL_PROVIDER", `{"aci_verified":true}`); p != "none" {
 		if err := json.Unmarshal([]byte(p), &c.ModelProvider); err != nil {
