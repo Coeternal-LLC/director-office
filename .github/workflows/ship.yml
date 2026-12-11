@@ -122,31 +122,49 @@ jobs:
     # which accepts jobs from main alone; workflows on other branches cannot read it.
     environment: production
     permissions:
-      contents: write
+      contents: write # pushes the ship/pin-… branch; main itself refuses pushes
     env:
       HAVE_KEYS: ${{ secrets.DEPLOY_PRIVATE_KEY != '' && secrets.PHALA_CLOUD_API_KEY != '' }}
     steps:
       - if: env.HAVE_KEYS != 'true'
         run: echo "::notice::DEPLOY_PRIVATE_KEY or PHALA_CLOUD_API_KEY not set; image built but not deployed"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # main only takes changes through pull requests (ruleset "Protect Main"). Until the office
+      # can mint a narrow GitHub App token for this job, the pin waits for a person: the job
+      # pushes it to a ship/pin-… branch and stops without deploying. Merging that branch into
+      # main (its commit has no [skip ci]) starts this workflow again; the rebuilt image is the
+      # same, the compose already pins it, and that run deploys.
       - name: Pin the new image in the compose file
+        id: pin
         if: env.HAVE_KEYS == 'true'
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${{ needs.build.outputs.digest }}#" "$COMPOSE"
-          if ! git diff --quiet; then
-            git config user.name "coeternal-ship[bot]"
-            git config user.email "noreply@github.com"
-            git commit -am "Pin compose to ${{ needs.build.outputs.digest }} [skip ci]"
-            git push
+          set -euo pipefail
+          sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${DIGEST}#" "$COMPOSE"
+          if git diff --quiet; then
+            echo "compose already pins ${DIGEST}"
+            echo "pinned=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          branch="ship/pin-${DIGEST:7:12}"
+          git config user.name "coeternal-ship[bot]"
+          git config user.email "noreply@github.com"
+          git checkout -b "$branch"
+          git commit -am "Pin compose to ${DIGEST}" -m "Built by ship run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} for ${GITHUB_SHA}. Merging this deploys production."
+          git push --force origin "$branch"
+          link="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
+          echo "::warning::Not deployed. Open and merge the pin PR to deploy: ${link}"
+          echo "- **Not deployed.** Open and merge the pin PR to deploy: ${link}" >> "$GITHUB_STEP_SUMMARY"
+          echo "pinned=false" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         with:
           node-version: "22"
-      - if: env.HAVE_KEYS == 'true'
+      - if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         run: npm install --prefix deploy/ci --no-audit --no-fund --silent
       - name: Register compose hash on-chain and update the CVM
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         env:
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           PRIVATE_KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
@@ -158,7 +176,7 @@ jobs:
           if jq -e 'has("error")' deploy.json >/dev/null; then echo "::error::phala deploy failed: $(jq -r .error deploy.json)"; exit 1; fi
           jq -r 'to_entries[] | select(.value|type=="string" or type=="number" or type=="boolean") | "- \(.key): \(.value)"' deploy.json >> "$GITHUB_STEP_SUMMARY" || true
       - name: Health check
-        if: env.HAVE_KEYS == 'true'
+        if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         run: |
           for i in $(seq 1 30); do
             r=$(curl -s -m 10 "$HEALTH_URL" || true)

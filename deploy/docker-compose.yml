@@ -1,6 +1,6 @@
 services:
   director-office:
-    image: ghcr.io/coeternal-llc/director-office@sha256:182c5b17b4314aab12073682c0d51f08e4cc324cae9c39a1613a700ec48689b8
+    image: ghcr.io/coeternal-llc/director-office@sha256:5af3aef74c2a28aaba439e0fa5fb1a919f942d911f0ec958a97d53c49db5c284
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -34,6 +34,8 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       # toolset: design
+      # toolset: limits
+      LIMITS: "on"
       # toolset: printify
 volumes:
   director-data:

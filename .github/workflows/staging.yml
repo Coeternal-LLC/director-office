@@ -112,6 +112,7 @@ jobs:
           CARDS_SUCCESS_URL: ${{ vars.STAGING_CARDS_RETURN_URL }}
           CARDS_CANCEL_URL: ${{ vars.STAGING_CARDS_RETURN_URL }}
           # toolset: design
+          # toolset: limits
           # toolset: printify
         run: |
           set -euo pipefail
@@ -143,6 +144,7 @@ jobs:
             echo "STRIPE_SECRET_KEY=$STRIPE_SECRET_KEY"
             echo "STRIPE_WEBHOOK_SECRET=$STRIPE_WEBHOOK_SECRET"
             # toolset: design
+            # toolset: limits
             # toolset: printify
           } > staging.env
           if $phala cvms get "$CVM" --json > before.json 2>/dev/null && jq -e '.success != false' before.json >/dev/null; then
