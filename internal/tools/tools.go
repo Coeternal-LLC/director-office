@@ -26,6 +26,10 @@ type Spec struct {
 	// verb from the log's vocabulary (entry.Vocab), such as "transfer" or "publish". Build
 	// refuses any other.
 	Operation string
+	// Limits documents the keys this tool reads from its entry in the operating parameters: key ->
+	// what the code does with it. It travels with the tool, so whoever sets the parameters (the
+	// Director) reads what the code enforces, not someone's account of it.
+	Limits map[string]string
 }
 
 // Call is one tool call as the model made it.
