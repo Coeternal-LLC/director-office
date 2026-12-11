@@ -6,13 +6,16 @@ How the office grows one feature at a time, with each feature on its own branch,
 - `main`: what production runs
   - a push here that changes code, the charter or the compose file redeploys production (ship.yml, with the on-chain approval)
   - so features land on `main` only by pull request, when ready to ship
-- `base`: the shared foundation every feature branch starts from, until it is merged into `main`
-- `feature/<name>`: one feature set each, branched from `base` (or `main` once `base` is merged)
+- `base`: merged into `main` (#6); no longer used
+- `feature/<name>`: one feature set each, branched from `main`
   - merge `main` into it from time to time; never merge one feature branch into another
   - a pull request into `main` runs the tests without deploying
-- `staging`: the throwaway office
-  - to try a feature in a real TEE: run the staging workflow on the feature branch (Actions, staging, Run workflow, pick the branch)
-  - or push the feature branch to `staging`
+- `staging`: the integration branch, and what the staging office runs
+  - every feature branch in progress is merged into `staging`; a push to `staging` redeploys the staging office (staging.yml)
+  - so the staging office always runs all current features together, and one feature's deploy never replaces another's
+  - merge a feature branch into `staging` again after each change to it; don't run the staging workflow on a single feature branch
+  - nothing flows from `staging` into `main` or into feature branches; features reach `main` by their own pull requests
+  - a push cancels a staging deploy still in progress, so check the Actions tab first
 
 ## Adding a toolset
 A toolset is one feature's tools for the manager. The manager loop, the log format and the other toolsets stay untouched.
@@ -45,7 +48,11 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
   - toolsets need no change: whatever they mark `tools.Private` moves into the private record
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
+- `feature/certificate`: a digital certificate product, sold by the office for testnet USDC and issued as a signed log entry
+  - adds the shop (internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
+  - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
 - `feature/approvals`: how the office reads the Director's say over the manager (internal/approval)
   - per-action approvals: a Director decision of exactly "authorize" on a proposal, matched to the call's terms, used once
   - operating parameters: the Director's standing limits; the manager loop offers and runs only the tools they permit, and passes each its limits

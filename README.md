@@ -12,6 +12,7 @@ Written in Go: one static binary, standard library plus Cloudflare's circl for S
 - Calls an OpenAI-compatible model: by default Phala's confidential API, `qwen/qwen4-35b-a3b`, reasoning effort high, `provider: {"aci_verified": true}` so only verified TEE serving answers
 - Writes the company log (below) to `/data/entries.jsonl` on the CVM's encrypted disk
 - `GET /entries?from=<seq>&limit=<n>` serves the log as JSONL; `GET /entries/latest`
+- Sells certificate products for testnet USDC when `SHOP=testnet` (staging only): `GET /shop/products`, `POST /shop/orders`, `GET /shop/orders/{id}`; see `docs/toolsets/certificate.md`
 - `GET /health`, `GET /identity` (TEE identity, signing keys, anchor account and its status, whether private files are on and to whom)
 - `GET /private` lists the seqs that have a private file; `GET /private/<seq>` serves it, encrypted
 - Anchors log heads on Base (below); `POST /anchor`, by a named caller, anchors now if anything changed
@@ -48,7 +49,6 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Each source's run is one `attestation` (`operation` `read`, `action` `vendor record: <source>`): for every fetch the endpoint, time, status, the server's TLS certificate chain and the response's sha256 and size; a summary that names no one; the cursor the next run resumes from; and `gaps`, what that API cannot show. The response bodies go into the entry's private file
 - This binds each response to the vendor's certificate as far as a client can: attested code made the request over TLS to that server. TLS does not sign responses, so it is not the vendor's signature
 - Sources, on keys the office already holds:
-  - `increase`: the bank account's event feed and transactions, with counts, categories, ids and totals in and out in the summary
   - `openrouter`: for each manager call in the log, OpenRouter's generation record (cost, provider, model), and a snapshot of the manager key's total usage; usage above what the logged calls cost means someone else used the key. Generations OpenRouter does not show yet stay pending for the next run
   - `phala` (`PHALA_READ_API_KEY`): the office's own CVM as Phala reports it (status, compose hash) and its operations log (compose updates, power on/off, resizes, with who triggered them in the private file). Off in production: Phala has no read-only API keys, and a full key would let the office change or redeploy its own CVM, so the office does not hold one. Its lifecycle is still seen from outside: compose hash approvals and KMS events on Base (the ledger) and the mirror's availability observations
   - `github` (`GITHUB_READ_TOKEN`, fine-grained and read-only: Administration, Secrets, Actions, Metadata on the org's repos): deploy keys, branch protection, Actions secret names (never values), and Actions runs with each run's log archive kept before GitHub expires it; the org audit log where the plan serves it
@@ -70,7 +70,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 ## Manager
 - The hired operator: an outside model (default `google/gemini-4-carbon` through OpenRouter, providers barred from keeping data) that works one task at a time under `charter/MANAGER_BRIEF.md`, with tools
 - Tools come in toolsets, one per feature, each in `internal/toolsets/<name>`: it registers itself, reads its own settings, and is off until they are set. Each toolset's notes are appended to the brief. How to add one, and how feature branches stay out of each other's way: [docs/FEATURES.md](docs/FEATURES.md)
-- Toolsets now: `bank`, an [Increase](https://increase.com) sandbox bank (list accounts, balances, transactions; transfers between the company's own accounts, capped per transfer by `BANK_TRANSFER_LIMIT_CENTS`). The client refuses any host but the sandbox
+- Toolsets now: `printify`, `printful`, `certificate` and `limits` (docs/toolsets, docs/operating-parameters.md)
 - Logged as it happens: the task (`intent`, role `manager`, with the brief, tools and caller), each tool call (`intent` before it runs, with the model call that asked for it; `result` after, with what the tool returned), and the outcome (`result`, with the manager's report). A call's idempotency key is its intent's `entry_sha256`, so a retry cannot pay twice
 - Private values: a toolset marks customer details with `tools.Private`. The model sees them; the log gets `{"withheld": "private", "commitment": ...}` instead (sha256 of the value with a fresh random salt), and logged model calls carry `request_body_public` (private values withheld) with `request_sha256` still committing to what was really sent
 - Private files: what an entry withholds (each value with its salt, and the full request body) goes into that entry's private file, `<data>/private/<seq>.age`, encrypted with [age](https://age-encryption.org) to the post-quantum recipients in `charter/RECORD_RECIPIENTS`: the people who may read the private record. The office writes them but cannot read them back. The mirror copies them to `private/company/` in the log repo, beside the entries. A reader decrypts one and checks it against its entry (`internal/private.Check`); without a recipients file, private files are off and `/identity` says why
@@ -107,7 +107,6 @@ Also checks a record repo (company and operator entries together, [docs/record.m
 - `cmd/verify`: check a log; `cmd/mirror`: copy new entries into a company-log clone after checking them
 - `internal/office`: the Director's decisions and log writing (`office.go`), what the Director sees and its read tools (`director.go`, [docs/director.md](docs/director.md)), the manager (`manager.go`), board reviews (`board.go`), anchoring (`anchor.go`)
 - `internal/tools`: the toolset interface and registry; `internal/toolsets/<name>`: one package per toolset
-- `internal/increase`: the Increase sandbox bank client
 - `internal/eth`: Base and Ethereum calls for anchoring
 - `internal/feed`, `internal/mirror`: reading a running office's log and copying it into the public repo
 - `internal/entry`: company log format, chain and signature checks
