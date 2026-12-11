@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"github.com/Coeternal-LLC/director-office/internal/approval"
+	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"io"
 	"net/http"
 	"os"
@@ -41,7 +42,7 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": s.app, "entry_signing_keys": s.keys,
 		"callers": callerNames(s.cfg.Callers), "anchor": anchor, "anchor_error": nilIfEmpty(s.anchorErr),
-		"manager": s.managerInfo(), "auditor": s.auditorInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
+		"manager": s.managerInfo(), "shop": s.shopInfo(), "auditor": s.auditorInfo(), "private_files": s.privateInfo(), "collect": s.sourceNames(),
 		"attest_error": nilIfEmpty(s.attestErr), "github": s.githubInfo(), "startup_error": nilIfEmpty(s.startupErr)})
 }
 
@@ -311,6 +312,11 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /github/grants", s.proposeGrant)
 	mux.HandleFunc("POST /github/grants/revoke", s.revokeGrant)
 	mux.HandleFunc("POST /github/token", s.issueToken)
+	mux.HandleFunc("GET /shop/products", s.shopProducts)
+	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
+	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
+	mux.HandleFunc("GET /designs/{file}", serveDesign)
+	s.cardRoutes(mux)
 	return mux
 }
 
@@ -387,4 +393,24 @@ func (s *server) sourceNames() []string {
 		names = append(names, src.Name())
 	}
 	return names
+}
+
+// serveDesign serves the company's built-in designs (internal/designs), for printers that fetch
+// print files by URL. The ETag is the file's SHA-256, the digest the log names.
+func serveDesign(w http.ResponseWriter, r *http.Request) {
+	name, ok := strings.CutSuffix(r.PathValue("file"), ".png")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := designs.PNG(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	sum, _ := designs.SHA256(name)
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("ETag", `"`+sum+`"`)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(b)
 }

@@ -288,23 +288,95 @@ func TestManagerSetUpFromToolsets(t *testing.T) {
 	envOf := func(m map[string]string) tools.Env { return func(k string) string { return m[k] } }
 
 	s.office.Manager, s.managerErr = nil, ""
-	s.setUpManager(cfg, envOf(map[string]string{"INCREASE_API_KEY": "k"}))
+	s.setUpManager(cfg, envOf(map[string]string{"LIMITS": "on"}))
 	if s.office.Manager != nil || !strings.Contains(s.managerErr, "MANAGER_API_KEY") {
 		t.Fatalf("no manager key: %v %q", s.office.Manager, s.managerErr)
 	}
 	cfg.ManagerAPIKey = "m"
 	s.office.Manager, s.managerErr = nil, ""
 	s.setUpManager(cfg, envOf(nil))
-	if s.office.Manager != nil || !strings.Contains(s.managerErr, "no toolset") || s.toolsetsOff["bank"] == "" {
+	if s.office.Manager != nil || !strings.Contains(s.managerErr, "no toolset") || s.toolsetsOff["limits"] == "" {
 		t.Fatalf("no toolsets: %q %v", s.managerErr, s.toolsetsOff)
 	}
 	s.office.Manager, s.managerErr = nil, ""
-	s.setUpManager(cfg, envOf(map[string]string{"INCREASE_API_KEY": "k"}))
+	s.setUpManager(cfg, envOf(map[string]string{"LIMITS": "on"}))
 	if s.office.Manager == nil || s.managerErr != "" {
-		t.Fatalf("bank on: %q", s.managerErr)
+		t.Fatalf("limits on: %q", s.managerErr)
 	}
 	info := s.managerInfo().(map[string]any)
 	if info["enabled"] != true || len(info["toolsets"].([]any)) != 1 {
 		t.Fatalf("identity %v", info)
 	}
+}
+
+func TestToolsetKeys(t *testing.T) {
+	cfg := testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t))
+	cfg.ManagerAPIKey = "m"
+	s, _ := start(t, cfg)
+	env := func(k string) string { return map[string]string{"KEYTEST": "on"}[k] }
+
+	// No TEE here: a toolset that needs its own key is off, and says why.
+	s.office.Manager, s.managerErr, s.tsKeys, s.tsAccounts = nil, "", nil, nil
+	s.setUpManager(cfg, env)
+	if !strings.Contains(s.toolsetsOff["keytest"], "TEE") || s.office.Manager != nil {
+		t.Fatalf("%v %q", s.toolsetsOff, s.managerErr)
+	}
+	// With a key function, it is on and its account is listed for the attestation.
+	s.office.Manager, s.managerErr = nil, ""
+	s.tsKeys = func(domain, alg string) ([]byte, error) { return bytes.Repeat([]byte{7}, 32), nil }
+	s.setUpManager(cfg, env)
+	if s.office.Manager == nil || len(s.tsAccounts) != 1 {
+		t.Fatalf("%q %v", s.managerErr, s.tsAccounts)
+	}
+}
+
+func TestServeDesign(t *testing.T) {
+	cfg := testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t))
+	_, srv := start(t, cfg)
+	resp, err := http.Get(srv.URL + "/designs/test-print.png")
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || len(resp.Header.Get("ETag")) != 66 {
+		t.Fatal(resp, err)
+	}
+	for _, p := range []string{"/designs/test-print", "/designs/..%2Fmain.go.png", "/designs/nope.png"} {
+		if r, _ := http.Get(srv.URL + p); r.StatusCode != 404 {
+			t.Fatalf("%s: %d", p, r.StatusCode)
+		}
+	}
+}
+
+// keyTest is a test toolset that holds a key of its own, like a wallet.
+type keyTest struct{ addr string }
+
+func init() {
+	tools.Register("keytest", func(env tools.Env) (tools.Toolset, string, error) {
+		if env("KEYTEST") != "on" {
+			return nil, "KEYTEST is not on", nil
+		}
+		return &keyTest{}, "", nil
+	})
+}
+
+func (k *keyTest) Name() string   { return "keytest" }
+func (k *keyTest) System() string { return "test" }
+func (k *keyTest) Host() string   { return "" }
+func (k *keyTest) Notes() string  { return "" }
+func (k *keyTest) Specs() []tools.Spec {
+	return []tools.Spec{{Name: "keytest_read", Operation: "read"}}
+}
+func (k *keyTest) Run(tools.Call) (tools.Result, error) {
+	return tools.Result{Output: k.addr}, nil
+}
+func (k *keyTest) UseKeys(f tools.KeyFunc) error {
+	if f == nil {
+		return fmt.Errorf("needs a key from the TEE")
+	}
+	b, err := f("keytest", "secp256k1")
+	if err != nil {
+		return err
+	}
+	k.addr = fmt.Sprintf("%x", b[:4])
+	return nil
+}
+func (k *keyTest) Accounts() []map[string]any {
+	return []map[string]any{{"address": k.addr, "purpose": "test", "key_domain": "keytest"}}
 }
