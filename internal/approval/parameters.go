@@ -6,7 +6,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 )
 
-// Operating parameters (charter 2.6, draft): the standing limits the Director sets on the
+// Operating parameters are the standing limits the Director sets on the
 // manager. They are the proposal of the Director's latest decision that authorizes a proposal of
 // kind ParametersKind; a later one replaces an earlier one entirely, and one listing no tools
 // permits nothing. With none in force, nothing is permitted.
@@ -71,10 +71,10 @@ func Refusal(p Parameters, ok bool, err error, tool string) error {
 	case err != nil:
 		return err
 	case !ok:
-		return fmt.Errorf("no operating parameters are in force, so %s is not permitted (charter 2.6)", tool)
+		return fmt.Errorf("no operating parameters are in force, so %s is not permitted", tool)
 	}
 	if _, permitted := p.Permits(tool); !permitted {
-		return fmt.Errorf("the operating parameters set at seq %d do not permit %s (charter 2.6)", p.Seq, tool)
+		return fmt.Errorf("the operating parameters set at seq %d do not permit %s", p.Seq, tool)
 	}
 	return nil
 }

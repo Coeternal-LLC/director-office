@@ -273,7 +273,7 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	}
 }
 
-// Charter 2.6: the office carries out only the tools the operating parameters in force permit,
+// Operating parameters: the office carries out only the tools the operating parameters in force permit,
 // passes each its limits, and offers the model nothing else.
 func TestOperatingParameters(t *testing.T) {
 	script := func() []map[string]any {

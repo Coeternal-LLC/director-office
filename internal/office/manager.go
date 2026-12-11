@@ -59,7 +59,7 @@ func (m *Manager) schemas() []any {
 	return out
 }
 
-// permittedSchemas are the schemas of the tools the operating parameters permit (charter 2.6).
+// permittedSchemas are the schemas of the tools the operating parameters permit.
 func (m *Manager) permittedSchemas(p approval.Parameters, ok bool) []any {
 	out := []any{}
 	if !ok {

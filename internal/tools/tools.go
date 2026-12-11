@@ -35,7 +35,7 @@ type Call struct {
 	// IdempotencyKey is the hash of the call's intent entry. A toolset that changes anything passes
 	// it to the outside service, so a retried call cannot happen twice.
 	IdempotencyKey string
-	// Limits are this tool's limits from the operating parameters in force (charter 2.6), as the
+	// Limits are this tool's limits from the operating parameters in force, as the
 	// Director set them; the office passes them only for a tool the parameters permit.
 	Limits map[string]any
 }

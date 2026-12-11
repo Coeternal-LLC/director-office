@@ -69,7 +69,7 @@ func newOffice(t *testing.T, signer *signing.Signer) (*Office, string) {
 		Service: map[string]any{"app_id": "test"}}, filepath.Join(dir, "data", "entries.jsonl")
 }
 
-// permit has the Director set operating parameters (charter 2.6) permitting these tools, each
+// permit has the Director set operating parameters permitting these tools, each
 // with the given limits.
 func permit(t *testing.T, o *Office, tools map[string]any) int {
 	t.Helper()

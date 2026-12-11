@@ -1,6 +1,6 @@
 # Operating parameters
 
-Standing limits the Director sets on the manager: charter 2.6 (draft, governing-documents PR 6).
+Standing limits the Director sets on the manager. The charter does not provide for them yet.
 
 ## Setting them
 - a Director decision (`POST /decide`, or the decide workflow) with `context.proposal`:
