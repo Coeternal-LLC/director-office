@@ -167,7 +167,7 @@ func (s *server) shopProducts(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) shopPlaceOrder(w http.ResponseWriter, r *http.Request) {
-	if !s.shopReady(w) {
+	if !s.checkoutOpen(w) {
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))

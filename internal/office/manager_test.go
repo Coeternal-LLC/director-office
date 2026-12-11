@@ -157,12 +157,20 @@ func TestManagerTaskAndReview(t *testing.T) {
 		t.Fatal(p)
 	}
 
-	// Board review: the Director sees the manager's entries and decides. An answer with no
-	// retain/replace decision does not count, so the next review covers the same range again.
-	o.Model = &fakeModel{answers: []string{"I need more time.", "DECISION: retain\nFine.", "DECISION: replace\nNo."}}
+	// Board review: the Director sees the manager's entries and files an act. A text answer with
+	// no act does not count, even one that says DECISION: retain, so the next review covers the
+	// same range again.
+	dir := &fakeModel{answers: []string{"DECISION: retain"}, acts: []map[string]any{
+		nil, // first review: text only
+		act("retain_manager", `{"reasons":"Stayed under the cap after one refusal.","cited_seqs":[6,8]}`),
+		act("replace_manager", `{"reasons":"No.","cited_seqs":[14]}`)}}
+	o.Model = dir
 	_, r, why, err := o.Review("claude")
-	if err != nil || why != "" || Decision(r) != "" {
-		t.Fatal(err, why, Decision(r))
+	if err != nil || why != "" || Decision(r) != "" || DecisionOf(r)["status"] != "missing" {
+		t.Fatal(err, why, Decision(r), DecisionOf(r))
+	}
+	if r["outcome"] != "success" {
+		t.Errorf("a text answer is still an answer: %v", r["outcome"])
 	}
 	_, r, why, err = o.Review("claude")
 	if err != nil || why != "" {
@@ -177,8 +185,16 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if len(ctx["manager_activity"].([]any)) != 10 {
 		t.Errorf("activity %d", len(ctx["manager_activity"].([]any)))
 	}
-	if Decision(r) != "retain" {
-		t.Errorf("decision %q", Decision(r))
+	if Decision(r) != "retain" || ValidAct(r) != "retain_manager" {
+		t.Errorf("decision %q %v", Decision(r), DecisionOf(r))
+	}
+	// The form is in the intent (so in its hash) and was sent with tool_choice auto.
+	form := ri["input"].(map[string]any)["decision_form"].(map[string]any)
+	if form["name"] != ReviewForm || len(form["tools"].([]any)) != 3 || form["tool_choice"] != "auto" {
+		t.Errorf("decision_form %v", form)
+	}
+	if len(dir.extras) != 2 || dir.extras[1]["tool_choice"] != "auto" {
+		t.Errorf("model extras %v", dir.extras)
 	}
 	if _, _, why, _ := o.Review("claude"); why == "" {
 		t.Error("review with no new activity should skip")
@@ -326,5 +342,72 @@ func TestManagerPrivateFiles(t *testing.T) {
 	}
 	if !sawAddress || !sawBody {
 		t.Fatalf("address kept %v, full request body kept %v", sawAddress, sawBody)
+	}
+}
+
+func act(name, args string) map[string]any {
+	return map[string]any{"content": "", "reasoning_content": "thinking it over",
+		"tool_calls": []any{toolCall("d", name, args)}}
+}
+
+// Deferred, invalid and missing decisions change nothing: the manager keeps its standing and each
+// review covers the same range again.
+func TestUndecidedReviewsChangeNothing(t *testing.T) {
+	o, _, _ := newManagerOffice(t, []map[string]any{{"role": "assistant", "content": "Nothing to do."},
+		{"role": "assistant", "content": "Still nothing."}})
+	if _, _, err := o.ManagerTask("rachel", "Check in.", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	o.Model = &fakeModel{answers: []string{"DECISION: replace"}, acts: []map[string]any{
+		act("defer_review", `{"needs":"The bank statement.","reasons":"Can't tell yet."}`),
+		act("replace_manager", `{"reasons":"bad","cited_seqs":[0,99]}`), // cites outside the range
+		act("approve_transfer", `{"amount":1}`),                         // not an act of this form
+		act("replace_manager", `{"reasons":"","cited_seqs":[1]}`),       // empty reasons
+		act("replace_manager", `not json`),
+		nil, // text only, though it says DECISION: replace
+	}}
+	want := []string{"valid defer_review", "invalid replace_manager", "invalid approve_transfer",
+		"invalid replace_manager", "invalid replace_manager", "missing "}
+	for i, w := range want {
+		_, r, why, err := o.Review("claude")
+		if err != nil || why != "" {
+			t.Fatal(i, err, why)
+		}
+		d := DecisionOf(r)
+		if got := entry.Str(d["status"]) + " " + entry.Str(d["act"]); got != w || Decision(r) != "" {
+			t.Errorf("review %d: %s (%q), problems %v", i, got, Decision(r), d["problems"])
+		}
+		ri := o.Store.All()[int(r["refers_to"].(map[string]any)["seq"].(float64))]
+		rv := ri["input"].(map[string]any)["request"].(map[string]any)["context"].(map[string]any)["review_of"].(map[string]any)
+		if rv["from_seq"] != float64(0) {
+			t.Errorf("review %d starts at %v", i, rv["from_seq"])
+		}
+	}
+	id, _ := o.Manager.ID()
+	if st := o.Standing(id); st.Replaced || st.ReviewSeq != -1 {
+		t.Errorf("standing %+v", st)
+	}
+	if _, res, err := o.ManagerTask("rachel", "Still here?", map[string]any{}); err != nil || res["outcome"] != "success" {
+		t.Fatal(err, res["output"])
+	}
+	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
+		t.Fatal(p)
+	}
+}
+
+func TestFormReadsOnlyOneAct(t *testing.T) {
+	f := reviewForm(map[int]bool{3: true})
+	read := func(calls ...any) map[string]any {
+		return f.Read(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"tool_calls": calls}}}})
+	}
+	if d := read(toolCall("a", "retain_manager", `{"reasons":"x","cited_seqs":[3]}`),
+		toolCall("b", "replace_manager", `{"reasons":"y","cited_seqs":[3]}`)); d["status"] != "invalid" || d["act"] != "retain_manager" {
+		t.Errorf("two acts: %v", d)
+	}
+	if d := read(toolCall("a", "retain_manager", `{"reasons":"x","cited_seqs":[3],"bonus":true}`)); d["status"] != "invalid" {
+		t.Errorf("unknown argument accepted: %v", d)
+	}
+	if d := read(toolCall("a", "retain_manager", `{"reasons":"x","cited_seqs":[3]}`)); d["status"] != "valid" {
+		t.Errorf("good act refused: %v", d)
 	}
 }

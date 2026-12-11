@@ -9,7 +9,7 @@ on:
         required: true
         default: task
         type: choice
-        options: [task, review]
+        options: [task, review, storefront]
       task:
         description: The manager's task (for action task)
         required: false
@@ -25,7 +25,25 @@ permissions: {}
 env:
   OFFICE_URL: ${{ inputs.office == 'production' && 'https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network' || 'https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network' }}
 jobs:
+  storefront:
+    if: inputs.action == 'storefront' && inputs.office == 'staging'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Ask the staging Director to commission the certificate storefront
+        env:
+          TOKEN: ${{ secrets.STAGING_ASTRA_TRIGGER_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN"
+          reply=$(curl --fail --silent --show-error --max-time 1100 -X POST "$OFFICE_URL/storefront/decision" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            --data '{"question":"Please instruct the manager to publish the listed sample certificate storefront for the Base Sepolia wallet rehearsal, using publish_storefront."}')
+          echo "$reply" | jq '{director_seq, manager_seq, manager_outcome}'
+          echo "$reply" | jq -e '.manager_outcome == "success" and any(.manager_output.tool_calls[]?; test("^publish_storefront [(]seq [0-9]+, success[)]$"))' >/dev/null
   run:
+    if: inputs.action != 'storefront'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

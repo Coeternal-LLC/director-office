@@ -53,7 +53,7 @@ func (b *Bank) Notes() string {
 }
 
 func (b *Bank) Specs() []tools.Spec {
-	return []tools.Spec{
+	specs := []tools.Spec{
 		{Name: "list_accounts", Description: "List the company's bank accounts (Increase sandbox).", Operation: "read"},
 		{Name: "get_balance", Description: "Current and available balance of one account, in cents.", Operation: "read",
 			Params: map[string]any{"account_id": tools.String("Account id, like account_...")}, Required: []string{"account_id"}},
@@ -67,6 +67,10 @@ func (b *Bank) Specs() []tools.Spec {
 				"description": tools.String("What the transfer is for, 1 to 200 characters")},
 			Required: []string{"from_account_id", "to_account_id", "amount_cents", "description"}},
 	}
+	if b.LimitCents == 0 {
+		return specs[:3]
+	}
+	return specs
 }
 
 func (b *Bank) Run(c tools.Call) (tools.Result, error) {

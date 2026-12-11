@@ -208,6 +208,14 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
 		return
 	}
+	if office.ValidAct(result) == "replace_manager" {
+		if p := s.publisher(); p != nil {
+			if _, err := p.Maintenance(); err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"result_seq": result["seq"], "detail": err.Error()})
+				return
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
 		"outcome": result["outcome"], "decision": office.Decision(result), "output": result["output"]})
 }
@@ -259,6 +267,15 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
 	mux.HandleFunc("GET /shop/products", s.shopProducts)
+	if s.cfg.AnchorChainID == 84532 {
+		mux.HandleFunc("GET /checkout", s.checkout)
+		mux.HandleFunc("GET /checkout.js", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/javascript")
+			w.Write(checkoutJS)
+		})
+		mux.HandleFunc("POST /checkout/orders/{id}/payment", s.payment)
+		mux.HandleFunc("POST /storefront/decision", s.storeDecision)
+	}
 	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
 	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
