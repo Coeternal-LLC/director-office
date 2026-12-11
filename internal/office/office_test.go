@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -69,6 +70,32 @@ func newOffice(t *testing.T, signer *signing.Signer) (*Office, string) {
 		Service: map[string]any{"app_id": "test"}}, filepath.Join(dir, "data", "entries.jsonl")
 }
 
+// permit has the Director set operating parameters permitting these tools, each
+// with the given limits.
+func permit(t *testing.T, o *Office, tools map[string]any) int {
+	t.Helper()
+	fm := o.Model.(*fakeModel)
+	fm.answers = append([]string{"DECISION: authorize"}, fm.answers...)
+	_, res, err := o.Decide("test", map[string]any{"question": "Set the manager's operating parameters?",
+		"context": map[string]any{"proposal": map[string]any{"kind": "operating_parameters", "tools": tools}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, _ := entry.Int(res["seq"])
+	return seq
+}
+
+// permitAll permits every tool of the office's manager, with no limits.
+func permitAll(t *testing.T, o *Office) int {
+	all := map[string]any{}
+	for _, ts := range o.Manager.Toolsets {
+		for _, s := range ts.Specs() {
+			all[s.Name] = map[string]any{}
+		}
+	}
+	return permit(t, o, all)
+}
+
 func signer(t *testing.T) *signing.Signer {
 	if sharedSigner == nil {
 		sharedSigner = newSigner(t, 7)
@@ -126,10 +153,16 @@ func TestIntentResultChainAndSignatures(t *testing.T) {
 	if !reflect.DeepEqual(log[3], result) {
 		t.Fatal("stored result differs from returned result")
 	}
-	// The user message is the canonical request, and the intent hashes its whole input bundle.
+	// The user message is the canonical request with the office's context, exactly as the intent
+	// records them, and the intent hashes its whole input bundle.
 	msgs := log[3]["model_call"].(map[string]any)["request_body"].(map[string]any)["messages"].([]any)
-	if msgs[1].(map[string]any)["content"] != `{"context":{},"question":"a"}` {
+	in := log[2]["input"].(map[string]any)
+	want, _ := jcs.Marshal(map[string]any{"request": in["request"], "office_context": in["office_context"]})
+	if msgs[1].(map[string]any)["content"] != string(want) || !strings.Contains(string(want), `"request":{"context":{},"question":"a"}`) {
 		t.Fatalf("user message %v", msgs[1])
+	}
+	if oc := in["office_context"].(map[string]any); oc["operating_parameters"] == nil || oc["now"] == nil {
+		t.Fatalf("office context %v", oc)
 	}
 	if h, _ := jcs.Hash(log[2]["input"]); h != log[2]["reference"] {
 		t.Fatal("intent reference is not the hash of its input")

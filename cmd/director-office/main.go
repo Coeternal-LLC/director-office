@@ -34,7 +34,6 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
 	"github.com/Coeternal-LLC/director-office/internal/ghapp"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/office"
@@ -66,6 +65,16 @@ type server struct {
 	githubErr   string          // why GitHub tokens are off
 	githubHeld  *ghapp.Held     // the office's GitHub App, nil until created
 	states      setupStates     // manifest flow state values
+	// tsKeys derives toolsets' own keys in the TEE; nil without one
+	tsKeys tools.KeyFunc
+	// tsAccounts: accounts the toolsets hold, for the startup attestation
+	tsAccounts []any
+	shop       *office.Shop // nil: the shop is off (shopOff says why)
+	shopOff    string
+	// cards: card payments through Stripe (cards.go); nil when off, with why in cardsOff
+	cards       *office.Cards
+	cardsOff    string
+	cardsSecret string
 }
 
 func appInfo(dc *dstack.Client) map[string]any {
@@ -159,6 +168,9 @@ func newServer(cfg config.Config) (*server, error) {
 	} else {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
 	}
+	if dc.Available() {
+		s.tsKeys = dc.GetKey
+	}
 	s.setUpManager(cfg, os.Getenv)
 	switch {
 	case cfg.AuditorAPIKey == "":
@@ -171,7 +183,16 @@ func newServer(cfg config.Config) (*server, error) {
 	}
 	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
-	var accounts []any
+	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
+		log.Printf("cards: off: %s", s.cardsOff)
+	} else if s.cards.Printer != nil {
+		go func() { // print orders a stop left unplaced
+			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
+				log.Printf("cards: placed %d pending print orders: %v", n, err)
+			}
+		}()
+	}
+	accounts := append([]any{}, s.tsAccounts...)
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg, guard); err != nil {
 			s.anchorErr = "anchoring off: " + err.Error()
@@ -182,12 +203,45 @@ func newServer(cfg config.Config) (*server, error) {
 		}
 	}
 	if s.startupErr == "" {
+		s.shop, s.shopOff = newShop(s.office, dc, cfg.DataDir, os.Getenv)
+		if s.shop == nil {
+			log.Print("shop off: " + s.shopOff)
+		} else if s.shop.Treasury != nil {
+			accounts = append(accounts, s.shop.TreasuryEvidence())
+		}
+	}
+	if s.startupErr == "" {
 		if _, err := s.office.AttestStartup(evidence(dc, s.keys, accounts, s.app)); err != nil {
 			s.attestErr = err.Error()
 			log.Printf("startup attestation failed: %v", err)
 		}
 	}
 	return s, nil
+}
+
+// giveKeys hands each toolset that holds keys its key function, turning off any that cannot get
+// one, and collects the accounts they hold for the startup attestation.
+func (s *server) giveKeys(on []tools.Toolset) []tools.Toolset {
+	var kept []tools.Toolset
+	for _, ts := range on {
+		if u, ok := ts.(tools.UsesKeys); ok {
+			if s.tsKeys == nil {
+				s.toolsetsOff[ts.Name()] = "needs a key derived in the TEE, and there is none here"
+				continue
+			}
+			if err := u.UseKeys(s.tsKeys); err != nil {
+				s.toolsetsOff[ts.Name()] = "cannot derive its key in the TEE: " + err.Error()
+				continue
+			}
+		}
+		if h, ok := ts.(tools.HasAccounts); ok {
+			for _, a := range h.Accounts() {
+				s.tsAccounts = append(s.tsAccounts, a)
+			}
+		}
+		kept = append(kept, ts)
+	}
+	return kept
 }
 
 // directorModel is the Director's model client, from the office settings.
@@ -210,6 +264,9 @@ func directorModel(cfg config.Config) *model.Client {
 func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	on, off, err := tools.Build(env)
 	s.toolsetsOff = off
+	if err == nil {
+		on = s.giveKeys(on)
+	}
 	switch {
 	case err != nil:
 		s.managerErr = err.Error()
@@ -218,6 +275,11 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	case len(on) == 0:
 		s.managerErr = "manager off: no toolset is on"
 	default:
+		for _, ts := range on {
+			if u, ok := ts.(tools.UsesLog); ok {
+				u.UseLog(s.office.Store)
+			}
+		}
 		s.office.Manager = &office.Manager{Toolsets: on, BriefPath: cfg.ManagerBriefPath, MaxSteps: cfg.ManagerMaxSteps,
 			Model: model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
 				Model: cfg.ManagerModel, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)}
@@ -279,6 +341,10 @@ func main() {
 			s.office.Anchorer.Account.Hex(), cfg.AnchorInterval)
 		go s.anchorLoop()
 	}
+	if s.shop != nil {
+		log.Printf("shop open on %s", office.ChainName(s.shop.ChainID))
+		go s.shopLoop()
+	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: cfg.ModelTimeout + 2*time.Minute}
 	log.Printf("director-office %s listening on %s; %d entries; signed=%v", cfg.ServiceVersion, cfg.Listen,
@@ -286,17 +352,10 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-// collectSources are the vendor records the office can collect with keys it already holds: the
-// bank's, and the manager's OpenRouter key. A source without its key is left out.
+// collectSources are the vendor records the office can collect with keys it already holds, such
+// as the manager's OpenRouter key. A source without its key is left out.
 func collectSources(cfg config.Config, getenv func(string) string, o *office.Office, appID any) []collect.Source {
 	var out []collect.Source
-	if key := getenv("INCREASE_API_KEY"); key != "" {
-		base := getenv("INCREASE_BASE_URL")
-		if base == "" {
-			base = increase.Sandbox
-		}
-		out = append(out, &collect.Increase{Base: base, Key: key})
-	}
 	if cfg.ManagerAPIKey != "" && strings.Contains(cfg.ManagerBaseURL, "openrouter.ai") {
 		out = append(out, &collect.OpenRouter{Base: cfg.ManagerBaseURL, Key: cfg.ManagerAPIKey, Calls: o.OpenRouterCalls})
 	}

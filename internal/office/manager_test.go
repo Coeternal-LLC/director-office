@@ -2,6 +2,7 @@ package office
 
 import (
 	"filippo.io/age"
+	"fmt"
 
 	"encoding/json"
 	priv "github.com/Coeternal-LLC/director-office/internal/private"
@@ -14,13 +15,12 @@ import (
 	"testing"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
-	"github.com/Coeternal-LLC/director-office/internal/increase"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
-	"github.com/Coeternal-LLC/director-office/internal/toolsets/bank"
 )
 
-// fakeBank is an Increase sandbox with two accounts.
+// fakeBank is a test toolset: a ledger with two accounts, transfers between them capped at
+// $100.00 and made once per idempotency key.
 type fakeBank struct {
 	mu        sync.Mutex
 	balances  map[string]int64
@@ -28,37 +28,47 @@ type fakeBank struct {
 	idem      map[string]bool
 }
 
-func (b *fakeBank) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (b *fakeBank) Name() string   { return "bank" }
+func (b *fakeBank) System() string { return "test ledger" }
+func (b *fakeBank) Host() string   { return "ledger.test" }
+func (b *fakeBank) Notes() string  { return "Transfers are capped at $100.00." }
+func (b *fakeBank) Specs() []tools.Spec {
+	return []tools.Spec{
+		{Name: "list_accounts", Description: "The accounts.", Operation: "read"},
+		{Name: "get_balance", Description: "One account's balance.", Operation: "read",
+			Params: map[string]any{"account_id": tools.String("account id")}, Required: []string{"account_id"}},
+		{Name: "transfer", Description: "Move money between the company's own accounts.", Operation: "transfer",
+			Params: map[string]any{"from_account_id": tools.String("from"), "to_account_id": tools.String("to"),
+				"amount_cents": tools.Integer("cents"), "description": tools.String("why")},
+			Required: []string{"from_account_id", "to_account_id", "amount_cents", "description"}},
+	}
+}
+
+func (b *fakeBank) Run(c tools.Call) (tools.Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer sandbox-key" {
-		http.Error(w, `{"title":"unauthorized"}`, 401)
-		return
-	}
-	switch {
-	case r.Method == "GET" && r.URL.Path == "/accounts":
-		json.NewEncoder(w).Encode(map[string]any{"data": []any{
-			map[string]any{"id": "account_ops", "name": "Operating", "status": "open", "secret_field": "x"},
-			map[string]any{"id": "account_res", "name": "Reserve", "status": "open"}}, "next_cursor": nil})
-	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/balance"):
-		id := strings.Split(r.URL.Path, "/")[2]
-		json.NewEncoder(w).Encode(map[string]any{"account_id": id, "current_balance": b.balances[id], "available_balance": b.balances[id]})
-	case r.Method == "POST" && r.URL.Path == "/account_transfers":
-		var req map[string]any
-		json.NewDecoder(r.Body).Decode(&req)
-		key := r.Header.Get("Idempotency-Key")
-		if !b.idem[key] {
-			b.idem[key] = true
-			amt := int64(req["amount"].(float64))
-			b.balances[req["account_id"].(string)] -= amt
-			b.balances[req["destination_account_id"].(string)] += amt
-			b.transfers = append(b.transfers, req)
+	switch c.Name {
+	case "list_accounts":
+		return tools.Result{Output: []any{map[string]any{"id": "account_ops", "name": "Operating"},
+			map[string]any{"id": "account_res", "name": "Reserve"}}}, nil
+	case "get_balance":
+		id := tools.Str(c.Args, "account_id")
+		return tools.Result{Output: map[string]any{"account_id": id, "balance_cents": b.balances[id]}}, nil
+	case "transfer":
+		amt, _ := tools.Int(c.Args, "amount_cents")
+		if amt < 1 || amt > 10000 {
+			return tools.Result{}, fmt.Errorf("amount_cents must be 1 to 10000")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"id": "account_transfer_1", "status": "complete", "amount": req["amount"],
-			"account_id": req["account_id"], "destination_account_id": req["destination_account_id"]})
-	default:
-		http.NotFound(w, r)
+		if !b.idem[c.IdempotencyKey] {
+			b.idem[c.IdempotencyKey] = true
+			b.balances[tools.Str(c.Args, "from_account_id")] -= amt
+			b.balances[tools.Str(c.Args, "to_account_id")] += amt
+			b.transfers = append(b.transfers, c.Args)
+		}
+		return tools.Result{Output: map[string]any{"status": "complete", "amount_cents": amt},
+			Amount: fmt.Sprintf("%d.%02d USD (sandbox)", amt/100, amt%100)}, nil
 	}
+	return tools.Result{}, fmt.Errorf("no such tool %q", c.Name)
 }
 
 // scriptedModel answers each chat call with the next scripted message.
@@ -89,16 +99,11 @@ func toolCall(id, name, args string) map[string]any {
 func newManagerOffice(t *testing.T, script []map[string]any) (*Office, *fakeBank, *[]map[string]any) {
 	o, _ := newOffice(t, signer(t))
 	fb := &fakeBank{balances: map[string]int64{"account_ops": 50000, "account_res": 0}, idem: map[string]bool{}}
-	bs := httptest.NewServer(fb)
-	t.Cleanup(bs.Close)
-	bc, err := increase.New(bs.URL, "sandbox-key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	brief := filepath.Join(t.TempDir(), "MANAGER_BRIEF.md")
 	os.WriteFile(brief, []byte("Do the task."), 0o644)
 	mc, seen := scriptedModel(t, script)
-	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{&bank.Bank{Client: bc, LimitCents: 10000}}, BriefPath: brief, MaxSteps: 5}
+	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{fb}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
 	return o, fb, seen
 }
 
@@ -125,7 +130,8 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if len(bank.transfers) != 1 || bank.balances["account_res"] != 5000 {
 		t.Fatalf("bank transfers %v balances %v", bank.transfers, bank.balances)
 	}
-	all := o.Store.All()
+	full := o.Store.All()
+	all := full[2:] // after the Director's operating parameters (permitAll)
 	var actions []string
 	for _, e := range all {
 		actions = append(actions, entry.Str(e["kind"])+" "+entry.Str(e["action"])+" "+entry.Str(e["outcome"]))
@@ -153,7 +159,7 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if len(*seen) != 4 || (*seen)[0]["tools"] == nil || len((*seen)[3]["messages"].([]any)) != 9 {
 		t.Errorf("model calls %d", len(*seen))
 	}
-	if p := entry.VerifyChain(all, false); len(p) > 0 {
+	if p := entry.VerifyChain(full, false); len(p) > 0 {
 		t.Fatal(p)
 	}
 
@@ -171,7 +177,7 @@ func TestManagerTaskAndReview(t *testing.T) {
 	ri := o.Store.All()[int(r["refers_to"].(map[string]any)["seq"].(float64))]
 	ctx := ri["input"].(map[string]any)["request"].(map[string]any)["context"].(map[string]any)
 	rv := ctx["review_of"].(map[string]any)
-	if rv["from_seq"] != float64(0) || rv["to_seq"] != float64(9) || rv["manager_id"] == nil {
+	if rv["from_seq"] != float64(0) || rv["to_seq"] != float64(11) || rv["manager_id"] == nil {
 		t.Errorf("review_of %v", rv)
 	}
 	if len(ctx["manager_activity"].([]any)) != 10 {
@@ -209,12 +215,6 @@ func TestManagerTaskAndReview(t *testing.T) {
 	}
 }
 
-func TestIncreaseSandboxOnly(t *testing.T) {
-	if _, err := increase.New("https://api.increase.com", "k", nil); err == nil {
-		t.Fatal("production Increase accepted")
-	}
-}
-
 // customers is a toolset whose output holds a customer's address, marked private.
 type customers struct{}
 
@@ -241,6 +241,7 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 		{"role": "assistant", "content": "Order o1 shipped."},
 	})
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{customers{}}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
 	intent, result, err := o.ManagerTask("claude", "Check order o1.", map[string]any{})
 	if err != nil || result["outcome"] != "success" {
 		t.Fatal(err, result["output"])
@@ -257,10 +258,10 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	if !strings.Contains(string(sent), "Lovelace") {
 		t.Error("model did not get the private value")
 	}
-	all := o.Store.All()
-	if p := entry.VerifyChain(all, false); len(p) > 0 {
+	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
 		t.Fatal(p)
 	}
+	all := o.Store.All()[2:] // after the Director's operating parameters (permitAll)
 	final := result["model_call"].(map[string]any)
 	if final["request_body"] != nil || final["request_body_public"] == nil || final["request_sha256"] == nil {
 		t.Errorf("final model call should carry only the public body and the real hash: %v", final["request_body"])
@@ -291,6 +292,7 @@ func TestManagerPrivateFiles(t *testing.T) {
 		{"role": "assistant", "content": "Order o1 shipped. (I also found the key sk-test-office-secret-123.)"},
 	})
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{customers{}}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
 	if _, _, err := o.ManagerTask("claude", "Check order o1.", map[string]any{}); err != nil {
 		t.Fatal(err)
 	}
@@ -326,5 +328,68 @@ func TestManagerPrivateFiles(t *testing.T) {
 	}
 	if !sawAddress || !sawBody {
 		t.Fatalf("address kept %v, full request body kept %v", sawAddress, sawBody)
+	}
+}
+
+// Operating parameters: the office carries out only the tools the operating parameters in force permit,
+// passes each its limits, and offers the model nothing else.
+func TestOperatingParameters(t *testing.T) {
+	script := func() []map[string]any {
+		return []map[string]any{
+			{"role": "assistant", "content": nil, "tool_calls": []any{
+				toolCall("c1", "list_accounts", `{}`), toolCall("c2", "get_balance", `{"account_id":"account_ops"}`)}},
+			{"role": "assistant", "content": "Done."},
+		}
+	}
+	outcomes := func(o *Office, from int) []string {
+		var out []string
+		for _, e := range o.Store.All()[from:] {
+			if e["kind"] == "result" && strings.HasPrefix(entry.Str(e["action"]), managerToolPrefix) {
+				out = append(out, strings.TrimPrefix(entry.Str(e["action"]), managerToolPrefix)+" "+entry.Str(e["outcome"]))
+			}
+		}
+		return out
+	}
+
+	// None in force: nothing is offered and nothing runs.
+	o, _, seen := newManagerOffice(t, script())
+	o2, _ := newOffice(t, signer(t))
+	o2.Manager = o.Manager
+	if _, _, err := o2.ManagerTask("rachel", "Check balances.", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomes(o2, 0); strings.Join(got, ",") != "list_accounts failure,get_balance failure" {
+		t.Fatalf("with no parameters: %v", got)
+	}
+	if (*seen)[0]["tools"] != nil {
+		t.Error("tools were offered with no parameters in force")
+	}
+
+	// Only list_accounts permitted: get_balance is refused and not offered.
+	o3, _ := newOffice(t, signer(t))
+	o3.Manager = o.Manager
+	mc, seen3 := scriptedModel(t, script())
+	o3.Manager = &Manager{Model: mc, Toolsets: o.Manager.Toolsets, BriefPath: o.Manager.BriefPath, MaxSteps: 5}
+	ps := permit(t, o3, map[string]any{"list_accounts": map[string]any{}})
+	from := len(o3.Store.All())
+	intent, _, err := o3.ManagerTask("rachel", "Check balances.", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomes(o3, from); strings.Join(got, ",") != "list_accounts success,get_balance failure" {
+		t.Fatalf("with list_accounts only: %v", got)
+	}
+	if n := len((*seen3)[0]["tools"].([]any)); n != 1 {
+		t.Errorf("offered %d tools, want 1", n)
+	}
+	if intent["input"].(map[string]any)["operating_parameters"].(map[string]any)["seq"] != float64(ps) {
+		t.Errorf("task intent does not name the parameters: %v", intent["input"].(map[string]any)["operating_parameters"])
+	}
+	for _, e := range o3.Store.All()[from:] {
+		if e["kind"] == "intent" && e["action"] == managerToolPrefix+"list_accounts" {
+			if e["input"].(map[string]any)["parameters_seq"] != float64(ps) {
+				t.Errorf("tool intent does not name the parameters: %v", e["input"])
+			}
+		}
 	}
 }
