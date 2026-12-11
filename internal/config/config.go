@@ -166,7 +166,7 @@ func Load() (Config, error) {
 	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
 	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
 	c.AuditorModel = os.Getenv("AUDITOR_MODEL")
-	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
+	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"usage":{"include":true},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
 		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}
 	if p := env("MODEL_PROVIDER", `{"aci_verified":true}`); p != "none" {

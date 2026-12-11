@@ -59,7 +59,6 @@ type server struct {
 	managerErr string
 	privateErr string // why entries' private files are not being written
 	sources    []collect.Source
-	auditor    office.Model // nil: audits log the office's checks only
 	auditorOff string       // why there is no auditor model
 	// toolsetsOff: toolset name -> why it is off
 	toolsetsOff map[string]string
@@ -167,7 +166,7 @@ func newServer(cfg config.Config) (*server, error) {
 	case cfg.AuditorModel == "":
 		s.auditorOff = "AUDITOR_MODEL is not set: choose the auditor; audits log the office's checks only"
 	default:
-		s.auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
+		s.office.Auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
 			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
 	}
 	s.setUpGitHub(cfg, dc)

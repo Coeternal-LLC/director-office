@@ -156,10 +156,10 @@ func (s *server) managerInfo() any {
 }
 
 func (s *server) auditorInfo() any {
-	if s.auditor == nil {
+	if s.office.Auditor == nil {
 		return map[string]any{"model": nil, "why": s.auditorOff}
 	}
-	return s.auditor.Describe()
+	return s.office.Auditor.Describe()
 }
 
 // audit: POST /audit by a named caller; the office reconciles the period since the last audit and
@@ -189,7 +189,7 @@ func (s *server) audit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req := office.AuditRequest{FromSeq: body.FromSeq, ToSeq: body.ToSeq, Checks: body.Checks, Focus: body.Focus}
-	intent, result, err := s.office.Audit(caller, s.auditor, req)
+	intent, result, err := s.office.Audit(caller, req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error(), "checks": office.CheckNames()})
 		return
