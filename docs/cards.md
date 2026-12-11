@@ -27,9 +27,18 @@ Sandbox only: `internal/stripe` refuses any key that is not a test key and any o
   - `outcome: other` and a `problem` when the paid subtotal is not the one the log recorded; nothing is fulfilled then
 - result `card order closed` following it (operation `cancel`)
 
-## Fulfillment
-- `Cards.OnPaid` is called once per paid order, after its entry is written, with the session (shipping address included)
-- not wired yet: creating the Printify order from it is the next step, alongside the Printify toolset
+## Printing (Printify)
+- off unless `CARDS_PRINT=printify`, which also needs `PRINTIFY_API_TOKEN` and `PRINTIFY_MANUAL_APPROVAL=on`
+  - new Printify shops send orders to production, and charge for them, after 24 hours on their own; `PRINTIFY_MANUAL_APPROVAL=on` says a person has set the shop to manual order approval
+  - orders are created on hold and never sent to production here; that step stays with a person or a later reviewed change
+- while printing is on, only listed prices whose Stripe metadata has `printify_product_id` and `printify_variant_id` can be bought (one price per size or color); the order's intent records both, so what is printed is what the log says was sold
+- a paid order gets one print order, to the shipping address the buyer gave at checkout
+  - intent `card print order` following the `card order paid` entry; the address is withheld into the private file
+  - result completing it: the Printify order id (`external_id` is the order id), or why not
+  - `unknown` when Printify did not answer: it is not retried, since Printify may have taken it; a person checks by external id
+- paid orders that never got a print order (the office stopped in between) are placed at startup by `PrintPending`
+- printing uses its own small client (internal/printorder), since the Printify toolset is not on main yet; once it is, this can move onto that client
+- `Cards.OnPaid` is still called once per paid order, after printing
 
 ## Settings
 - `CARDS=sandbox`; anything else but off is refused
@@ -38,6 +47,7 @@ Sandbox only: `internal/stripe` refuses any key that is not a test key and any o
 - `CARDS_PRICES`, `CARDS_SHIPPING_RATES`: comma-separated Stripe ids
 - `CARDS_SUCCESS_URL`, `CARDS_CANCEL_URL`: https
 - `CARDS_MAX_OPEN` (default 20), `CARDS_TTL` (default 1h, 30m to 24h)
+- `CARDS_PRINT` (`printify` or off); staging variable `STAGING_CARDS_PRINT`
 - staging: secrets `STAGING_STRIPE_SECRET_KEY`, `STAGING_STRIPE_WEBHOOK_SECRET`; variables `STAGING_CARDS_PRICES`, `STAGING_CARDS_SHIPPING_RATES`, `STAGING_CARDS_RETURN_URL`; on once the key is set
 - the office's own secrets guard keeps both Stripe secrets out of entries and private files
 

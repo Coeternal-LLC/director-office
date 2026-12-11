@@ -112,13 +112,14 @@ func (c *Client) do(method, path string, form url.Values, idemKey string, out an
 
 // Price is the part of a Stripe Price the office checks.
 type Price struct {
-	ID         string `json:"id"`
-	Active     bool   `json:"active"`
-	Currency   string `json:"currency"`
-	UnitAmount int64  `json:"unit_amount"`
-	Type       string `json:"type"`
-	Livemode   bool   `json:"livemode"`
-	Product    string `json:"product"`
+	ID         string            `json:"id"`
+	Active     bool              `json:"active"`
+	Currency   string            `json:"currency"`
+	UnitAmount int64             `json:"unit_amount"`
+	Type       string            `json:"type"`
+	Livemode   bool              `json:"livemode"`
+	Product    string            `json:"product"`
+	Metadata   map[string]string `json:"metadata"`
 }
 
 // GetPrice retrieves a price.
