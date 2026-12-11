@@ -82,8 +82,8 @@ func newCards(o *office.Office, env tools.Env) (*office.Cards, string, string) {
 	if !httpsURL(env("CARDS_SUCCESS_URL")) || !httpsURL(env("CARDS_CANCEL_URL")) {
 		return nil, "", "CARDS_SUCCESS_URL and CARDS_CANCEL_URL must be https urls"
 	}
-	maxOpen, err1 := strconv.Atoi(envOr(env, "CARDS_MAX_OPEN", "20"))
-	ttl, err2 := time.ParseDuration(envOr(env, "CARDS_TTL", "1h"))
+	maxOpen, err1 := strconv.Atoi(cardsEnvOr(env, "CARDS_MAX_OPEN", "20"))
+	ttl, err2 := time.ParseDuration(cardsEnvOr(env, "CARDS_TTL", "1h"))
 	if err1 != nil || err2 != nil || maxOpen < 1 || ttl < 30*time.Minute || ttl > 24*time.Hour {
 		return nil, "", "CARDS_MAX_OPEN or CARDS_TTL is malformed"
 	}
@@ -92,7 +92,7 @@ func newCards(o *office.Office, env tools.Env) (*office.Cards, string, string) {
 		MaxOpen: maxOpen, TTL: ttl}, env("STRIPE_WEBHOOK_SECRET"), ""
 }
 
-func envOr(env tools.Env, k, def string) string {
+func cardsEnvOr(env tools.Env, k, def string) string {
 	if v := env(k); v != "" {
 		return v
 	}
