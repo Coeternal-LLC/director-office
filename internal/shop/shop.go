@@ -32,8 +32,7 @@ const (
 	// Notice is printed on every listing and certificate while the shop runs on testnet.
 	Notice = "Sample certificate, testnet only: paid for with testnet USDC, it has no monetary value and confers no rights or standing."
 
-	MaxPriceCents   = 10000 // testnet caps, in code
-	MaxSupply       = 100
+	MaxSupply       = 100 // testnet cap, in code
 	MaxInscription  = 280 // characters
 	USDCDecimals    = 6
 	centsToBaseUnit = 10000 // 10^(6-2)
@@ -135,8 +134,10 @@ func Authorized(all []entry.Entry, seq int) (map[string]any, error) {
 	return prop, nil
 }
 
-// CheckProposal reports what is wrong with a proposal's terms; nil means none.
-func CheckProposal(p map[string]any) []string {
+// CheckProposal reports what is wrong with a proposal's terms; nil means none. maxPrice is the
+// shop limit certificate_max_price_cents in cents, or -1 when none is set (then the price is
+// reported as unsellable).
+func CheckProposal(p map[string]any, maxPrice int64) []string {
 	var problems []string
 	if t := strings.TrimSpace(entry.Str(p["title"])); t == "" || len([]rune(t)) > 100 {
 		problems = append(problems, "title must be 1 to 100 characters")
@@ -144,8 +145,13 @@ func CheckProposal(p map[string]any) []string {
 	if d := entry.Str(p["description"]); len([]rune(d)) > 1000 {
 		problems = append(problems, "description must be at most 1000 characters")
 	}
-	if n, ok := int64Of(p["price_cents"]); !ok || n < 1 || n > MaxPriceCents {
-		problems = append(problems, fmt.Sprintf("price_cents must be a whole number from 1 to %d", MaxPriceCents))
+	switch n, ok := int64Of(p["price_cents"]); {
+	case !ok || n < 1:
+		problems = append(problems, "price_cents must be a positive whole number")
+	case maxPrice < 0:
+		problems = append(problems, "no certificate price limit is set (certificate_max_price_cents), so no product can be sold")
+	case n > maxPrice:
+		problems = append(problems, fmt.Sprintf("price_cents %d is above the certificate price limit of %d", n, maxPrice))
 	}
 	if n, ok := int64Of(p["max_supply"]); !ok || n < 1 || n > MaxSupply {
 		problems = append(problems, fmt.Sprintf("max_supply must be a whole number from 1 to %d", MaxSupply))

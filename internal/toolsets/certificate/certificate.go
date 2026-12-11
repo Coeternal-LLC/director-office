@@ -10,6 +10,8 @@ package certificate
 
 import (
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/internal/approval"
+	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"sort"
 	"strings"
 
@@ -103,7 +105,7 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		}
 		out, _ := all[seq]["output"].(map[string]any)
 		return tools.Result{Output: map[string]any{"authorization_seq": seq, "proposal": prop,
-			"problems": shop.CheckProposal(prop), "director_answer": out["content"],
+			"problems": shop.CheckProposal(prop, certMaxPrice(all)), "director_answer": out["content"],
 			"shop_notice": map[string]any{"text": shop.Notice, "printed_on": []any{"listing", "certificate"}, "fixed_in_code": true},
 			"delisting":   "available any time with delist_certificate_product"}}, nil
 	case "delist_certificate_product":
@@ -128,7 +130,7 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		if err != nil {
 			return tools.Result{}, err
 		}
-		if p := shop.CheckProposal(prop); len(p) > 0 {
+		if p := shop.CheckProposal(prop, certMaxPrice(all)); len(p) > 0 {
 			return tools.Result{}, fmt.Errorf("the authorized proposal is not sellable: %s", strings.Join(p, "; "))
 		}
 		price, _ := tools.Int(prop, "price_cents")
@@ -154,4 +156,12 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		return tools.Result{Output: map[string]any{"product": p.Map()}}, nil
 	}
 	return tools.Result{}, fmt.Errorf("no such tool %q", c.Name)
+}
+
+// certMaxPrice is the shop limit certificate_max_price_cents the manager set, or -1 if none is set.
+func certMaxPrice(all []entry.Entry) int64 {
+	if v, _, ok := approval.ShopLimit(all, approval.CertificateMaxPrice); ok {
+		return v
+	}
+	return -1
 }

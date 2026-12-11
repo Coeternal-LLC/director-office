@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -225,6 +226,16 @@ func TestCertificateSlice(t *testing.T) {
 
 	cert := &certificate.Toolset{}
 	cert.UseLog(storeLog{o})
+	// The manager has set the certificate price limit (a shop limit) to $1.00.
+	limIn := map[string]any{"tool": "set_shop_limit"}
+	limRef, _ := jcs.Hash(limIn)
+	li, _ := o.append(map[string]any{"kind": "intent", "operation": "configure", "action": "manager tool: set_shop_limit",
+		"role": "manager", "system": "office", "outcome": "pending", "input": limIn, "reference": limRef})
+	if _, err := o.append(map[string]any{"kind": "result", "operation": "configure", "action": "manager tool: set_shop_limit",
+		"role": "manager", "system": "office", "outcome": "success", "refers_to": map[string]any{"seq": li["seq"], "relation": "completes"},
+		"output": map[string]any{"result": map[string]any{"name": "certificate_max_price_cents", "cents": 100}}}); err != nil {
+		t.Fatal(err)
+	}
 	brief := filepath.Join(t.TempDir(), "MANAGER_BRIEF.md")
 	os.WriteFile(brief, []byte("Do the task."), 0o644)
 	mc, _ := scriptedModel(t, []map[string]any{
