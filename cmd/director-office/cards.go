@@ -14,6 +14,11 @@ package main
 //   CARDS_SHIPPING_RATES     optional comma-separated shipping_rate ids
 //   CARDS_MAX_OPEN           default 20 open checkouts
 //   CARDS_TTL                default 1h (30m to 24h)
+//   CARDS_PRINT=printify     place an on-hold Printify order for each paid order; needs
+//                            PRINTIFY_API_TOKEN (PRINTIFY_SHOP_ID optional) and
+//                            PRINTIFY_MANUAL_APPROVAL=on, set only once a person has set the
+//                            shop to manual order approval; listed prices then need
+//                            printify_product_id and printify_variant_id in their Stripe metadata
 //
 //	POST /cards/checkout        form or JSON {price_id}; 303 to Stripe's hosted page
 //	POST /cards/webhook         Stripe events, signature checked on the raw body
@@ -33,6 +38,7 @@ import (
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/office"
+	"github.com/Coeternal-LLC/director-office/internal/printorder"
 	"github.com/Coeternal-LLC/director-office/internal/stripe"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
@@ -87,9 +93,24 @@ func newCards(o *office.Office, env tools.Env) (*office.Cards, string, string) {
 	if err1 != nil || err2 != nil || maxOpen < 1 || ttl < 30*time.Minute || ttl > 24*time.Hour {
 		return nil, "", "CARDS_MAX_OPEN or CARDS_TTL is malformed"
 	}
-	return &office.Cards{Office: o, Stripe: client, Prices: prices, SuccessURL: env("CARDS_SUCCESS_URL"),
+	c := &office.Cards{Office: o, Stripe: client, Prices: prices, SuccessURL: env("CARDS_SUCCESS_URL"),
 		CancelURL: env("CARDS_CANCEL_URL"), ShippingRates: splitList(env("CARDS_SHIPPING_RATES")),
-		MaxOpen: maxOpen, TTL: ttl}, env("STRIPE_WEBHOOK_SECRET"), ""
+		MaxOpen: maxOpen, TTL: ttl}
+	switch env("CARDS_PRINT") {
+	case "", "off":
+	case "printify":
+		if env("PRINTIFY_MANUAL_APPROVAL") != "on" {
+			return nil, "", "CARDS_PRINT=printify needs PRINTIFY_MANUAL_APPROVAL=on: a person must first set the Printify shop to manual order approval"
+		}
+		p, err := printorder.New(env("PRINTIFY_API_TOKEN"), env("PRINTIFY_SHOP_ID"))
+		if err != nil {
+			return nil, "", "CARDS_PRINT: " + err.Error()
+		}
+		c.Printer = p
+	default:
+		return nil, "", "CARDS_PRINT: want printify or off"
+	}
+	return c, env("STRIPE_WEBHOOK_SECRET"), ""
 }
 
 func cardsEnvOr(env tools.Env, k, def string) string {

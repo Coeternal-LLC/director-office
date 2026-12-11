@@ -46,6 +46,17 @@ func TestNewCardsSettings(t *testing.T) {
 	}
 }
 
+func TestNewCardsPrinting(t *testing.T) {
+	c, _, off := newCards(&office.Office{}, cardEnv(map[string]string{"CARDS_PRINT": "printify",
+		"PRINTIFY_MANUAL_APPROVAL": "on", "PRINTIFY_API_TOKEN": "tok", "PRINTIFY_SHOP_ID": "1"}))
+	if c == nil || c.Printer == nil || off != "" {
+		t.Fatalf("%v %q", c, off)
+	}
+	if c, _, _ := newCards(&office.Office{}, cardEnv(nil)); c.Printer != nil {
+		t.Fatal("printing on by default")
+	}
+}
+
 func TestCardWebhookRefusesBadSignatures(t *testing.T) {
 	s := &server{cards: &office.Cards{}, cardsSecret: "whsec_test"}
 	mux := http.NewServeMux()

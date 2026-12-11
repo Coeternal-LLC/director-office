@@ -160,6 +160,12 @@ func newServer(cfg config.Config) (*server, error) {
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
 		log.Printf("cards: off: %s", s.cardsOff)
+	} else if s.cards.Printer != nil {
+		go func() { // print orders a stop left unplaced
+			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
+				log.Printf("cards: placed %d pending print orders: %v", n, err)
+			}
+		}()
 	}
 	var accounts []any
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {

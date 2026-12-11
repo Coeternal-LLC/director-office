@@ -61,7 +61,10 @@ type Cards struct {
 	// OnPaid, when set, is called once per paid order after its entry is written, with the
 	// session as retrieved (shipping address included). Fulfillment hangs here.
 	OnPaid func(orderID string, paidSeq int, s *stripe.Session)
-	mu     sync.Mutex // one checkout or webhook at a time keeps check-then-write exact
+	// Printer, when set, places one print order per paid order (cardprint.go). Only listed prices
+	// whose Stripe metadata names the Printify product and variant can be bought then.
+	Printer CardPrinter
+	mu      sync.Mutex // one checkout or webhook at a time keeps check-then-write exact
 }
 
 // CardOrder is an order as the log tells it.
@@ -75,6 +78,12 @@ type CardOrder struct {
 	Opened         bool   // a completion was written
 	State          string // open, paid, closed, failed, unknown
 	PaidSeq        int
+	PaidOK         bool   // the paid entry's outcome is success (amounts matched)
+	PrintProduct   string // Printify product and variant recorded at order time
+	PrintVariant   int64
+	PrintSeq       int    // the print order's intent
+	PrintState     string // "", placed, failed, unknown
+	PrintOrderID   string
 }
 
 func (c *Cards) now() time.Time {
@@ -87,7 +96,9 @@ func (c *Cards) now() time.Time {
 // CardOrders reads every card order from the log, by id.
 func CardOrders(all []entry.Entry) map[string]*CardOrder {
 	out := map[string]*CardOrder{}
-	bySeq := map[int]*CardOrder{}
+	bySeq := map[int]*CardOrder{}   // by intent seq
+	byPaid := map[int]*CardOrder{}  // by paid entry seq
+	byPrint := map[int]*CardOrder{} // by print intent seq
 	for _, e := range all {
 		seq, _ := entry.Int(e["seq"])
 		ref, _ := e["refers_to"].(map[string]any)
@@ -101,6 +112,10 @@ func CardOrders(all []entry.Entry) map[string]*CardOrder {
 				continue
 			}
 			o := &CardOrder{ID: id, IntentSeq: seq, PriceID: entry.Str(in["price_id"]), AmountSubtotal: int64(amt), State: "unknown"}
+			if pr, ok := in["print"].(map[string]any); ok {
+				v, _ := entry.Int(pr["variant_id"])
+				o.PrintProduct, o.PrintVariant = entry.Str(pr["product_id"]), int64(v)
+			}
 			out[id], bySeq[seq] = o, o
 		case e["kind"] == "result" && e["action"] == CardOrderAction && hasRef && ref["relation"] == "completes":
 			o := bySeq[rseq]
@@ -126,9 +141,28 @@ func CardOrders(all []entry.Entry) map[string]*CardOrder {
 				continue
 			}
 			if e["action"] == CardPaidAction {
-				o.State, o.PaidSeq = "paid", seq
+				o.State, o.PaidSeq, o.PaidOK = "paid", seq, e["outcome"] == "success"
+				byPaid[seq] = o
 			} else {
 				o.State = "closed"
+			}
+		case e["kind"] == "intent" && e["action"] == CardPrintAction && hasRef && ref["relation"] == "follows":
+			o := byPaid[rseq]
+			if o == nil || o.PrintSeq != 0 {
+				continue
+			}
+			o.PrintSeq, o.PrintState = seq, "unknown"
+			byPrint[seq] = o
+		case e["kind"] == "result" && e["action"] == CardPrintAction && hasRef && ref["relation"] == "completes":
+			o := byPrint[rseq]
+			if o == nil || o.PrintState != "unknown" {
+				continue
+			}
+			switch e["outcome"] {
+			case "success":
+				o.PrintState, o.PrintOrderID = "placed", entry.Str(e["reference"])
+			case "failure":
+				o.PrintState = "failed"
 			}
 		}
 	}
@@ -184,6 +218,14 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 	if !p.Active || p.Currency != "usd" || p.Type != "one_time" || p.UnitAmount < 1 || p.UnitAmount > MaxCardPriceCents {
 		return "", "", &CardError{"that item is not for sale"}
 	}
+	var printTo map[string]any
+	if c.Printer != nil {
+		pp, pv, ok := printTarget(p.Metadata)
+		if !ok {
+			return "", "", &CardError{"that item is not for sale"} // no print mapping: it could not be fulfilled
+		}
+		printTo = map[string]any{"system": printSystem, "product_id": pp, "variant_id": pv}
+	}
 	id, err := newOrderID()
 	if err != nil {
 		return "", "", err
@@ -199,11 +241,14 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 	}
 	params := stripe.CheckoutParams{OrderID: id, PriceID: priceID, SuccessURL: success, CancelURL: cancel,
 		ShippingRates: c.ShippingRates, ExpiresAt: c.now().Add(ttl)}
+	input := map[string]any{"format": CardOrderFormat, "order_id": id, "price_id": priceID,
+		"product_id": p.Product, "unit_amount": p.UnitAmount, "currency": p.Currency, "quantity": 1,
+		"expires_at": params.ExpiresAt.Unix(), "seller_of_record": "Coeternal Word LLC"}
+	if printTo != nil {
+		input["print"] = printTo
+	}
 	intent, err := c.Office.append(map[string]any{"kind": "intent", "operation": "create", "action": CardOrderAction,
-		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "reference": id,
-		"input": map[string]any{"format": CardOrderFormat, "order_id": id, "price_id": priceID,
-			"product_id": p.Product, "unit_amount": p.UnitAmount, "currency": p.Currency, "quantity": 1,
-			"expires_at": params.ExpiresAt.Unix(), "seller_of_record": "Coeternal Word LLC"}})
+		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "reference": id, "input": input})
 	if err != nil {
 		return "", "", err
 	}
@@ -306,9 +351,16 @@ func (c *Cards) HandleEvent(ev *stripe.Event) error {
 		if err != nil {
 			return err
 		}
-		if follow["outcome"] == "success" && c.OnPaid != nil {
+		if follow["outcome"] == "success" {
 			seq, _ := entry.Int(paid["seq"])
-			c.OnPaid(id, seq, s)
+			if c.Printer != nil {
+				if err := c.printOrder(id, s); err != nil {
+					return nil // the payment is recorded; PrintPending picks the print order up again
+				}
+			}
+			if c.OnPaid != nil {
+				c.OnPaid(id, seq, s)
+			}
 		}
 	case s.Status == "expired" || ev.Type == "checkout.session.async_payment_failed":
 		reason := "checkout expired unpaid"
@@ -364,7 +416,14 @@ func (c *Cards) CardOrderView(id string) (map[string]any, bool) {
 		state = "expired"
 	}
 	return map[string]any{"order_id": id, "state": state, "amount_subtotal": o.AmountSubtotal, "currency": "usd",
-		"intent_seq": o.IntentSeq, "paid_seq": nilIfZero(o.PaidSeq)}, true
+		"intent_seq": o.IntentSeq, "paid_seq": nilIfZero(o.PaidSeq), "print": printView(o)}, true
+}
+
+func printView(o *CardOrder) any {
+	if o.PrintSeq == 0 {
+		return nil
+	}
+	return map[string]any{"state": o.PrintState, "intent_seq": o.PrintSeq}
 }
 
 func nilIfZero(n int) any {
