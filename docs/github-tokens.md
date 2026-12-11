@@ -22,7 +22,7 @@ The Director can be persuaded to grant something unwise. The limits above bound 
 
 ## Setup
 1. Create the App on Coeternal-LLC with the permissions above, no webhook; install it on the repositories it should reach
-2. Put its client ID in `GITHUB_APP_CLIENT_ID` in deploy/docker-compose.yml (public)
+2. Put its client ID in `GITHUB_APP_CLIENT_ID` in deploy/docker-compose.yml (public). The App is `coeternal-office`, App ID 6163910, client ID Iv23liUIT93tgPaqvOZS
 3. Generate a private key and set it as the CVM's encrypted secret `GITHUB_APP_PRIVATE_KEY` in Phala (PEM, or base64 of the PEM on one line); delete every other copy
 4. Deploy; `/identity` shows `github.on`
 5. Propose grants; the Director decides
