@@ -65,6 +65,13 @@ jobs:
           # Staging anchors to Base Sepolia (free test ETH) every 10 minutes when anything changed.
           sed -i '/REASONING_EFFORT:/a\      ANCHOR_CHAIN_ID: "84532"\n      ANCHOR_RPC_URL: https://sepolia.base.org\n      ANCHOR_INTERVAL: 10m' staging-compose.yml
           grep -q 'ANCHOR_CHAIN_ID: "84532"' staging-compose.yml
+          # Staging creates its own GitHub App (coeternal-office-staging) through its own URL, and
+          # takes no token requests from Actions jobs.
+          sed -i -e 's#^      OFFICE_URL: .*#      OFFICE_URL: https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network#' \
+            -e 's#^      GITHUB_APP_NAME: .*#      GITHUB_APP_NAME: coeternal-office-staging#' \
+            -e '/^      GITHUB_OIDC_REQUESTERS: /d' staging-compose.yml
+          grep -q 'GITHUB_APP_NAME: coeternal-office-staging' staging-compose.yml
+          if grep -q 'GITHUB_OIDC_REQUESTERS' staging-compose.yml; then exit 1; fi
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       # A GitHub-signed (Sigstore) statement that this workflow run, at this commit, built this

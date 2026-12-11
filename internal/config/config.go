@@ -56,6 +56,17 @@ type Config struct {
 	ManagerMaxSteps  int
 	ManagerBriefPath string
 
+	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
+	// /github/app/setup and keeps the key sealed; there is no setting for the key. OfficeURL is
+	// the office's public base URL, for GitHub's callback. GitHubOIDC lists the Actions jobs that
+	// may ask for tokens with their OIDC identity instead of a caller token; it is public, like
+	// Callers.
+	OfficeURL     string
+	GitHubAppName string
+	GitHubAppOrg  string
+	GitHubOIDCAud string
+	GitHubOIDC    []GitHubOIDCRule
+
 	// Provenance, set at build time
 	ServiceVersion string
 }
@@ -115,6 +126,23 @@ func Load() (Config, error) {
 			c.AnchorHeads = append(c.AnchorHeads, r)
 		}
 	}
+	c.OfficeURL = strings.TrimRight(os.Getenv("OFFICE_URL"), "/")
+	c.GitHubAppName = env("GITHUB_APP_NAME", "coeternal-office")
+	c.GitHubAppOrg = env("GITHUB_APP_ORG", "Coeternal-LLC")
+	c.GitHubOIDCAud = env("GITHUB_OIDC_AUDIENCE", "coeternal-office")
+	if raw := os.Getenv("GITHUB_OIDC_REQUESTERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.GitHubOIDC); err != nil {
+			return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: %w", err)
+		}
+		for _, r := range c.GitHubOIDC {
+			if !callerName.MatchString(r.Name) {
+				return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: name %q: use lowercase letters, digits and dashes", r.Name)
+			}
+			if _, clash := c.Callers[r.Name]; clash {
+				return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: %q is also a caller name", r.Name)
+			}
+		}
+	}
 	c.ManagerBaseURL = env("MANAGER_BASE_URL", "https://openrouter.ai/api/v1")
 	c.ManagerAPIKey = os.Getenv("MANAGER_API_KEY")
 	c.ManagerModel = env("MANAGER_MODEL", "google/gemini-4-carbon")
@@ -132,6 +160,15 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// GitHubOIDCRule identifies an Actions job by its OIDC claims (see internal/ghapp.Rule).
+type GitHubOIDCRule struct {
+	Name        string `json:"name"`
+	Repository  string `json:"repository"`
+	WorkflowRef string `json:"workflow_ref"`
+	Ref         string `json:"ref"`
+	Environment string `json:"environment"`
 }
 
 var callerName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
