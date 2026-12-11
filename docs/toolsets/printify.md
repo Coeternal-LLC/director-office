@@ -15,7 +15,7 @@ The manager can search Printify's catalog, upload the company's designs, make un
 - each product needs a Director decision, checked by `internal/approval`, the office's shared approval check
 - the request to the Director (`POST /decide`, or the decide workflow) puts the proposal in `context.proposal`:
   - `kind: "printify_product"`, `title`, `description` (optional), `blueprint_id`, `print_provider_id`, `variant_ids`, `price_cents`, `design`, `position`
-  - price at most 20,000 cents, in code; design one of the company's
+  - price at most the operating parameters' `max_price_cents` for `printify_create_product` (see docs/operating-parameters.md); design one of the company's
 - only `DECISION: authorize` approves; a conditional yes, a decline or no DECISION line does not
 - the manager's call repeats the proposal's terms exactly (variant ids in any order); any difference is refused before Printify is called
 - one approval makes one product: an earlier call citing it that did not fail, or that has no result, uses it up

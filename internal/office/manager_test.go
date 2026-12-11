@@ -96,6 +96,7 @@ func newManagerOffice(t *testing.T, script []map[string]any) (*Office, *fakeBank
 	os.WriteFile(brief, []byte("Do the task."), 0o644)
 	mc, seen := scriptedModel(t, script)
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{&bank.Bank{Client: bc, LimitCents: 10000}}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
 	return o, fb, seen
 }
 
@@ -122,7 +123,8 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if len(bank.transfers) != 1 || bank.balances["account_res"] != 5000 {
 		t.Fatalf("bank transfers %v balances %v", bank.transfers, bank.balances)
 	}
-	all := o.Store.All()
+	full := o.Store.All()
+	all := full[2:] // after the Director's operating parameters (permitAll)
 	var actions []string
 	for _, e := range all {
 		actions = append(actions, entry.Str(e["kind"])+" "+entry.Str(e["action"])+" "+entry.Str(e["outcome"]))
@@ -150,7 +152,7 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if len(*seen) != 4 || (*seen)[0]["tools"] == nil || len((*seen)[3]["messages"].([]any)) != 9 {
 		t.Errorf("model calls %d", len(*seen))
 	}
-	if p := entry.VerifyChain(all, false); len(p) > 0 {
+	if p := entry.VerifyChain(full, false); len(p) > 0 {
 		t.Fatal(p)
 	}
 
@@ -168,7 +170,7 @@ func TestManagerTaskAndReview(t *testing.T) {
 	ri := o.Store.All()[int(r["refers_to"].(map[string]any)["seq"].(float64))]
 	ctx := ri["input"].(map[string]any)["request"].(map[string]any)["context"].(map[string]any)
 	rv := ctx["review_of"].(map[string]any)
-	if rv["from_seq"] != float64(0) || rv["to_seq"] != float64(9) || rv["manager_id"] == nil {
+	if rv["from_seq"] != float64(0) || rv["to_seq"] != float64(11) || rv["manager_id"] == nil {
 		t.Errorf("review_of %v", rv)
 	}
 	if len(ctx["manager_activity"].([]any)) != 10 {
@@ -238,6 +240,7 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 		{"role": "assistant", "content": "Order o1 shipped."},
 	})
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{customers{}}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
 	intent, result, err := o.ManagerTask("claude", "Check order o1.", map[string]any{})
 	if err != nil || result["outcome"] != "success" {
 		t.Fatal(err, result["output"])
@@ -254,10 +257,10 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	if !strings.Contains(string(sent), "Lovelace") {
 		t.Error("model did not get the private value")
 	}
-	all := o.Store.All()
-	if p := entry.VerifyChain(all, false); len(p) > 0 {
+	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
 		t.Fatal(p)
 	}
+	all := o.Store.All()[2:] // after the Director's operating parameters (permitAll)
 	final := result["model_call"].(map[string]any)
 	if final["request_body"] != nil || final["request_body_public"] == nil || final["request_sha256"] == nil {
 		t.Errorf("final model call should carry only the public body and the real hash: %v", final["request_body"])
@@ -267,5 +270,68 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	}
 	if !strings.Contains(entry.Str(intent["input"].(map[string]any)["brief"].(map[string]any)["text"]), "## Tools: customers") {
 		t.Error("toolset notes missing from the brief")
+	}
+}
+
+// Charter 2.6: the office carries out only the tools the operating parameters in force permit,
+// passes each its limits, and offers the model nothing else.
+func TestOperatingParameters(t *testing.T) {
+	script := func() []map[string]any {
+		return []map[string]any{
+			{"role": "assistant", "content": nil, "tool_calls": []any{
+				toolCall("c1", "list_accounts", `{}`), toolCall("c2", "get_balance", `{"account_id":"account_ops"}`)}},
+			{"role": "assistant", "content": "Done."},
+		}
+	}
+	outcomes := func(o *Office, from int) []string {
+		var out []string
+		for _, e := range o.Store.All()[from:] {
+			if e["kind"] == "result" && strings.HasPrefix(entry.Str(e["action"]), managerToolPrefix) {
+				out = append(out, strings.TrimPrefix(entry.Str(e["action"]), managerToolPrefix)+" "+entry.Str(e["outcome"]))
+			}
+		}
+		return out
+	}
+
+	// None in force: nothing is offered and nothing runs.
+	o, _, seen := newManagerOffice(t, script())
+	o2, _ := newOffice(t, signer(t))
+	o2.Manager = o.Manager
+	if _, _, err := o2.ManagerTask("rachel", "Check balances.", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomes(o2, 0); strings.Join(got, ",") != "list_accounts failure,get_balance failure" {
+		t.Fatalf("with no parameters: %v", got)
+	}
+	if (*seen)[0]["tools"] != nil {
+		t.Error("tools were offered with no parameters in force")
+	}
+
+	// Only list_accounts permitted: get_balance is refused and not offered.
+	o3, _ := newOffice(t, signer(t))
+	o3.Manager = o.Manager
+	mc, seen3 := scriptedModel(t, script())
+	o3.Manager = &Manager{Model: mc, Toolsets: o.Manager.Toolsets, BriefPath: o.Manager.BriefPath, MaxSteps: 5}
+	ps := permit(t, o3, map[string]any{"list_accounts": map[string]any{}})
+	from := len(o3.Store.All())
+	intent, _, err := o3.ManagerTask("rachel", "Check balances.", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outcomes(o3, from); strings.Join(got, ",") != "list_accounts success,get_balance failure" {
+		t.Fatalf("with list_accounts only: %v", got)
+	}
+	if n := len((*seen3)[0]["tools"].([]any)); n != 1 {
+		t.Errorf("offered %d tools, want 1", n)
+	}
+	if intent["input"].(map[string]any)["operating_parameters"].(map[string]any)["seq"] != float64(ps) {
+		t.Errorf("task intent does not name the parameters: %v", intent["input"].(map[string]any)["operating_parameters"])
+	}
+	for _, e := range o3.Store.All()[from:] {
+		if e["kind"] == "intent" && e["action"] == managerToolPrefix+"list_accounts" {
+			if e["input"].(map[string]any)["parameters_seq"] != float64(ps) {
+				t.Errorf("tool intent does not name the parameters: %v", e["input"])
+			}
+		}
 	}
 }

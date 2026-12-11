@@ -14,7 +14,10 @@ import (
 )
 
 // fakeLog is a company log in memory, indexed by seq.
-type fakeLog struct{ entries []entry.Entry }
+type fakeLog struct {
+	entries []entry.Entry
+	limits  map[string]any // the operating parameters' limits for each call; nil means the default below
+}
 
 func (l *fakeLog) All() []entry.Entry { return l.entries }
 
@@ -40,7 +43,11 @@ func (l *fakeLog) call(p *Printify, name string, args map[string]any) (tools.Res
 	self := fmt.Sprintf("intent-%d", len(l.entries))
 	is := l.add(entry.Entry{"kind": "intent", "role": "manager", "action": "manager tool: " + name, "entry_sha256": self,
 		"input": map[string]any{"tool": name, "arguments_text": string(text)}})
-	res, err := p.Run(tools.Call{Name: name, Args: args, IdempotencyKey: self})
+	lim := l.limits
+	if lim == nil {
+		lim = map[string]any{"max_price_cents": 20000.0}
+	}
+	res, err := p.Run(tools.Call{Name: name, Args: args, IdempotencyKey: self, Limits: lim})
 	outcome := "success"
 	if err != nil {
 		outcome = "failure"
@@ -224,6 +231,15 @@ func TestApproval(t *testing.T) {
 	}
 
 	ok := log.decide(tee(), "**DECISION: Authorize.**")
+	// The price limit comes from the operating parameters: none set, or one below the approved
+	// price, refuses the call.
+	for _, lim := range []map[string]any{{}, {"max_price_cents": 2499.0}, {"max_price_cents": "2500"}} {
+		log.limits = lim
+		if err := create(teeArgs(ok)); err == nil {
+			t.Errorf("limits %v must refuse a $25 product", lim)
+		}
+	}
+	log.limits = nil
 	for k, v := range map[string]any{"title": "T2", "price_cents": 2400.0, "variant_ids": []any{18100.0},
 		"blueprint_id": 13.0, "design": "other", "position": "back", "description": "new"} {
 		a := teeArgs(ok)

@@ -48,8 +48,9 @@ const ProposalKind = "printify_product"
 var proposalKeys = []string{"title", "description", "blueprint_id", "print_provider_id", "variant_ids",
 	"price_cents", "design", "position"}
 
-// MaxPriceCents caps a product's retail price, in code.
-const MaxPriceCents = 20000
+// PriceLimit is the key in printify_create_product's operating parameters (charter 2.6) that caps
+// a product's retail price, in cents. The Director sets it; the tool refuses without one.
+const PriceLimit = "max_price_cents"
 
 func (p *Printify) UseLog(l tools.LogReader) { p.log = l }
 
@@ -99,7 +100,8 @@ func (p *Printify) Notes() string {
 		"context." + approval.ProposalKey + " is a " + ProposalKind + " proposal listing title, description, blueprint_id, " +
 		"print_provider_id, variant_ids, price_cents, design and position. Read it with printify_read_authorization, " +
 		"then call printify_create_product with its log seq as authorization_seq and the same terms. One approval " +
-		"makes one product. If you have no approval, say what you would propose and stop."
+		"makes one product, and its price must be within the operating parameters' max_price_cents. If you have no " +
+		"approval, say what you would propose and stop."
 	if !p.manualOK {
 		n += " Orders are off until a person confirms the shop uses manual order approval."
 	}
@@ -316,7 +318,8 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 			use = uerr.Error()
 		}
 		return tools.Result{Output: map[string]any{"authorization_seq": g.Seq, "request_seq": g.RequestSeq,
-			"proposal": g.Proposal, "problems": checkProposal(g.Proposal), "use": use}}, nil
+			"proposal": g.Proposal, "problems": checkProposal(g.Proposal, -1), "use": use,
+			"note": "the price is also checked against the operating parameters when the product is made"}}, nil
 	}
 	if err := p.shop(); err != nil {
 		return tools.Result{}, err
@@ -329,7 +332,11 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 		if gerr != nil {
 			return tools.Result{}, gerr
 		}
-		if probs := checkProposal(g.Proposal); len(probs) > 0 {
+		maxPrice, lerr := approval.Cents(c.Limits, PriceLimit)
+		if lerr != nil {
+			return tools.Result{}, lerr
+		}
+		if probs := checkProposal(g.Proposal, maxPrice); len(probs) > 0 {
 			return tools.Result{}, fmt.Errorf("the approved proposal cannot be made: %s", strings.Join(probs, "; "))
 		}
 		if d := approval.Match(g.Proposal, a, proposalKeys, "variant_ids"); len(d) > 0 {
@@ -467,8 +474,9 @@ func (p *Printify) grant(a map[string]any) (approval.Grant, error) {
 	return approval.Find(p.log.All(), int(seq), ProposalKind)
 }
 
-// checkProposal lists what keeps an approved proposal from being made; nil means none.
-func checkProposal(prop map[string]any) []string {
+// checkProposal lists what keeps an approved proposal from being made; nil means none. maxPrice
+// is the operating parameters' price limit in cents, or -1 to leave the price unchecked.
+func checkProposal(prop map[string]any, maxPrice int64) []string {
 	var probs []string
 	if t := strings.TrimSpace(fmt.Sprint(prop["title"])); prop["title"] == nil || t == "" || len([]rune(t)) > 100 {
 		probs = append(probs, "title must be 1 to 100 characters")
@@ -481,8 +489,10 @@ func checkProposal(prop map[string]any) []string {
 	if v, ok := prop["variant_ids"].([]any); !ok || len(v) == 0 || len(v) > 100 {
 		probs = append(probs, "variant_ids must list 1 to 100 variant ids")
 	}
-	if n, ok := prop["price_cents"].(float64); !ok || n < 1 || n > MaxPriceCents || n != float64(int64(n)) {
-		probs = append(probs, fmt.Sprintf("price_cents must be a whole number from 1 to %d", MaxPriceCents))
+	if n, ok := prop["price_cents"].(float64); !ok || n < 1 || n != float64(int64(n)) {
+		probs = append(probs, "price_cents must be a positive whole number")
+	} else if maxPrice >= 0 && int64(n) > maxPrice {
+		probs = append(probs, fmt.Sprintf("price_cents %d is above the operating parameters' limit of %d", int64(n), maxPrice))
 	}
 	if d, _ := prop["design"].(string); !slices.Contains(designs.Names(), d) {
 		probs = append(probs, "design must be one of: "+strings.Join(designs.Names(), ", "))

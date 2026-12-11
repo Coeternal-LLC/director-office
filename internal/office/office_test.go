@@ -69,6 +69,32 @@ func newOffice(t *testing.T, signer *signing.Signer) (*Office, string) {
 		Service: map[string]any{"app_id": "test"}}, filepath.Join(dir, "data", "entries.jsonl")
 }
 
+// permit has the Director set operating parameters (charter 2.6) permitting these tools, each
+// with the given limits.
+func permit(t *testing.T, o *Office, tools map[string]any) int {
+	t.Helper()
+	fm := o.Model.(*fakeModel)
+	fm.answers = append([]string{"DECISION: authorize"}, fm.answers...)
+	_, res, err := o.Decide("test", map[string]any{"question": "Set the manager's operating parameters?",
+		"context": map[string]any{"proposal": map[string]any{"kind": "operating_parameters", "tools": tools}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, _ := entry.Int(res["seq"])
+	return seq
+}
+
+// permitAll permits every tool of the office's manager, with no limits.
+func permitAll(t *testing.T, o *Office) int {
+	all := map[string]any{}
+	for _, ts := range o.Manager.Toolsets {
+		for _, s := range ts.Specs() {
+			all[s.Name] = map[string]any{}
+		}
+	}
+	return permit(t, o, all)
+}
+
 func signer(t *testing.T) *signing.Signer {
 	if sharedSigner == nil {
 		sharedSigner = newSigner(t, 7)
