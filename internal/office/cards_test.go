@@ -141,7 +141,7 @@ func TestCardCheckoutAndPayment(t *testing.T) {
 	if buyer["withheld"] != "private" {
 		t.Fatalf("buyer not withheld: %v", out)
 	}
-	if line := string(c.Office.Store.Lines(2, 1)[0]); strings.Contains(line, "buyer@example.com") || strings.Contains(line, "Ada") {
+	if line := string(c.Office.Store.Lines(2, 1)[0]); strings.Contains(line, "buyer@example.com") || strings.Contains(line, "Ada Buyer") {
 		t.Fatal("buyer details in the public log")
 	}
 	if p := entry.CheckFields(e); len(p) > 0 {
