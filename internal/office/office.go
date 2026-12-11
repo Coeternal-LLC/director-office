@@ -237,8 +237,8 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 	msgs, err := Messages(bundle)
 	if err == nil {
 		tm, canTools := o.Model.(ToolModel)
-		if dts := o.directorTools(); canTools && len(dts) > 0 {
-			seq, _ := entry.Int(intent["seq"])
+		seq, _ := entry.Int(intent["seq"])
+		if dts := o.directorTools(seq); canTools && len(dts) > 0 {
 			call, err = o.directorLoop(tm, msgs, dts, seq)
 		} else {
 			call, err = o.Model.Complete(msgs)

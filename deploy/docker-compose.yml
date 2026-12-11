@@ -15,7 +15,6 @@ services:
       MANAGER_API_KEY: ${MANAGER_API_KEY}
       # The auditor (internal/office/audit.go): without a key or a model, audits log the checks only.
       AUDITOR_API_KEY: ${AUDITOR_API_KEY}
-      AUDITOR_MODEL: openai/gpt-6.2-sol-20261117
       TRIGGER_TOKEN: ${TRIGGER_TOKEN}
       TRIGGER_TOKENS_SHA256: '{"rachel":"5af6a362c4ab67a83f8d2dcf3025101040457c50a179a86b08ec9f6421e8082e","claude":"8b7e7781e39357df1bb29e3f4cc1963fb509a017ae1dafa6f7cf55b324223d45"}'
       # Read-only keys for vendor records (POST /collect); each source is off while its key is empty

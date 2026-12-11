@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"io"
 	"net/http"
@@ -157,10 +158,11 @@ func (s *server) managerInfo() any {
 }
 
 func (s *server) auditorInfo() any {
-	if s.office.Auditor == nil {
-		return map[string]any{"model": nil, "why": s.auditorOff}
+	m := map[string]any{"model": nil, "why": s.auditorOff, "base_url": s.cfg.AuditorBaseURL}
+	if p, ok, err := approval.InForce(s.office.Store.All()); ok && err == nil {
+		m["model"], m["set_at_seq"] = p.Audit["model"], p.Seq
 	}
-	return s.office.Auditor.Describe()
+	return m
 }
 
 // audit: POST /audit by a named caller; the office reconciles the period since the last audit and

@@ -58,11 +58,10 @@ type Config struct {
 
 	// The auditor: an outside model, from a different family than the manager, that reads the
 	// office's reconciliation checks and writes findings (internal/office/audit.go). Without
-	// AUDITOR_API_KEY, POST /audit logs the checks alone. AUDITOR_MODEL has no default in code: choosing
-	// the auditor is a decision, set in deploy/docker-compose.yml.
+	// AUDITOR_API_KEY, POST /audit logs the checks alone. Which model audits is
+	// not configuration: the Director chooses it in the operating parameters (audit.model).
 	AuditorBaseURL string
 	AuditorAPIKey  string
-	AuditorModel   string
 	AuditorParams  map[string]any
 
 	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
@@ -165,7 +164,6 @@ func Load() (Config, error) {
 	}
 	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
 	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
-	c.AuditorModel = os.Getenv("AUDITOR_MODEL")
 	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"usage":{"include":true},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
 		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}

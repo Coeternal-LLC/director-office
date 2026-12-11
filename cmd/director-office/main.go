@@ -172,15 +172,19 @@ func newServer(cfg config.Config) (*server, error) {
 		s.tsKeys = dc.GetKey
 	}
 	s.setUpManager(cfg, os.Getenv)
-	switch {
-	case cfg.AuditorAPIKey == "":
+	// The auditor model is an operating parameter, chosen by the Director; the office holds only
+	// the endpoint and its key.
+	var newAuditor func(string) office.Model
+	if cfg.AuditorAPIKey == "" {
 		s.auditorOff = "AUDITOR_API_KEY is not set: audits log the office's checks only"
-	case cfg.AuditorModel == "":
-		s.auditorOff = "AUDITOR_MODEL is not set: choose the auditor; audits log the office's checks only"
-	default:
-		s.office.Auditor = model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
-			Model: cfg.AuditorModel, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+	} else {
+		s.auditorOff = "the auditor model is set in the operating parameters (audit.model)"
+		newAuditor = func(id string) office.Model {
+			return model.NewEndpoint(model.Endpoint{BaseURL: cfg.AuditorBaseURL, APIKey: cfg.AuditorAPIKey,
+				Model: id, Params: cfg.AuditorParams, Timeout: cfg.ModelTimeout}, nil)
+		}
 	}
+	s.office.AuditSetup = office.AuditFromParameters(newAuditor)
 	s.setUpGitHub(cfg, dc)
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
