@@ -6,7 +6,7 @@ Sandbox only: `internal/stripe` refuses any key that is not a test key and any o
 
 ## Flow
 - The storefront posts `price_id` to `POST /cards/checkout`
-  - only prices listed in `CARDS_PRICES` can be bought; the price is read from Stripe and must be active, one-time, USD, and at most `MaxCardPriceCents`
+  - only prices listed in `CARDS_PRICES` can be bought; the price is read from Stripe and must be active, one-time, USD, and at most the shop limit `card_max_price_cents`, which the manager sets within the Director's operating parameters (docs/operating-parameters.md); with none set, the shop sells nothing
   - the office writes the order's intent entry, then opens a Checkout Session with that entry's hash as the idempotency key, then writes the completion (the session id, or why not)
   - the buyer's browser is sent to Stripe with a 303
 - Checkout collects a US shipping address and calculates tax with Stripe Tax (`automatic_tax`)

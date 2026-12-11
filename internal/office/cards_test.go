@@ -96,7 +96,8 @@ func newCards(t *testing.T) (*Cards, *fakeStripe) {
 	o.Private = &PrivateFiles{Dir: t.TempDir(), Recipients: []age.Recipient{reader.Recipient()}}
 	fs := newFakeStripe()
 	return &Cards{Office: o, Stripe: fs, Prices: map[string]bool{"price_shirt": true}, SuccessURL: "https://shop.example/thanks",
-		CancelURL: "https://shop.example/", MaxOpen: 2, TTL: time.Hour}, fs
+		CancelURL: "https://shop.example/", MaxOpen: 2, TTL: time.Hour,
+		MaxPrice: func() (int64, bool) { return 20000, true }}, fs
 }
 
 func TestCardCheckoutAndPayment(t *testing.T) {
@@ -166,7 +167,7 @@ func TestCardRefusals(t *testing.T) {
 	if _, _, err := c.Checkout("price_other"); !errors.As(err, &ce) {
 		t.Fatalf("unlisted price: %v", err)
 	}
-	fs.price.UnitAmount = MaxCardPriceCents + 1
+	fs.price.UnitAmount = 20001
 	if _, _, err := c.Checkout("price_shirt"); !errors.As(err, &ce) {
 		t.Fatalf("price over the cap: %v", err)
 	}
@@ -256,4 +257,35 @@ func TestCardTimeoutThenRetrySucceeds(t *testing.T) {
 	if err != nil || url == "" || fs.creates != 2 || len(fs.sessions) != 1 {
 		t.Fatalf("%v creates=%d sessions=%d", err, fs.creates, len(fs.sessions))
 	}
+}
+
+// The price limit is the latest card_max_price_cents the manager set; with none, nothing sells.
+func TestCardPriceLimitFromLog(t *testing.T) {
+	c, fs := newCards(t)
+	c.MaxPrice = nil
+	var ce *CardError
+	if _, _, err := c.Checkout("price_shirt"); !errors.As(err, &ce) || c.Office.Store.Len() != 0 {
+		t.Fatalf("no limit set: %v", err)
+	}
+	setLimit := func(cents int64) {
+		in, err := c.Office.append(map[string]any{"kind": "intent", "operation": "configure", "action": "manager tool: set_shop_limit",
+			"role": "manager", "system": "office", "outcome": "pending", "input": map[string]any{"tool": "set_shop_limit"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Office.append(map[string]any{"kind": "result", "operation": "configure", "action": "manager tool: set_shop_limit",
+			"role": "manager", "system": "office", "outcome": "success", "refers_to": map[string]any{"seq": in["seq"], "relation": "completes"},
+			"output": map[string]any{"result": map[string]any{"name": "card_max_price_cents", "cents": cents}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLimit(2999) // the fake price is $30.00
+	if _, _, err := c.Checkout("price_shirt"); !errors.As(err, &ce) {
+		t.Fatalf("price above the limit: %v", err)
+	}
+	setLimit(3000)
+	if _, _, err := c.Checkout("price_shirt"); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	_ = fs
 }
