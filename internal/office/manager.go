@@ -27,10 +27,52 @@ import (
 // of them; a toolset only says what its tools are, what system it talks to, and how to run a call.
 
 type Manager struct {
+	// NewModel makes the manager model for an id at the manager endpoint. The id, and the step
+	// limit, come from the operating parameters in force (approval.ManagerKeys), not code or
+	// configuration: see current. When NewModel is nil, Model and MaxSteps are used as given.
+	NewModel  func(id string) *model.Client
 	Model     *model.Client
 	Toolsets  []tools.Toolset
 	BriefPath string
 	MaxSteps  int
+}
+
+// DefaultManagerSteps is the step limit when the operating parameters set none.
+const DefaultManagerSteps = 12
+
+// current is the manager as the operating parameters in force make it: their model and step limit.
+// With no manager model in force the manager cannot run.
+func (m *Manager) current(all []entry.Entry) (*Manager, error) {
+	c := *m
+	p, ok, err := approval.InForce(all)
+	settings := map[string]any{}
+	if ok && err == nil {
+		settings = p.Manager
+	}
+	if m.NewModel != nil {
+		id, _ := settings["model"].(string)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("the manager's model is set in the operating parameters, which cannot be applied: %w", err)
+		case strings.TrimSpace(id) == "":
+			return nil, fmt.Errorf("no manager model is set in the operating parameters in force (manager.model)")
+		}
+		c.Model = m.NewModel(id)
+	}
+	if n, has := settings["max_steps"].(float64); has && n >= 1 {
+		c.MaxSteps = int(n)
+	} else if m.NewModel != nil || c.MaxSteps < 1 {
+		c.MaxSteps = DefaultManagerSteps
+	}
+	return &c, nil
+}
+
+// CurrentManager is the manager as the operating parameters in force make it (see current).
+func (o *Office) CurrentManager() (*Manager, error) {
+	if o.Manager == nil {
+		return nil, fmt.Errorf("manager is not configured")
+	}
+	return o.Manager.current(o.Store.All())
 }
 
 const (
@@ -93,7 +135,10 @@ func (m *Manager) brief() (string, error) {
 
 // Describe is the manager's setup, for /identity.
 func (m *Manager) Describe() map[string]any {
-	d := m.Model.Describe()
+	d := map[string]any{}
+	if m.Model != nil {
+		d = m.Model.Describe()
+	}
 	var sets []any
 	for _, ts := range m.Toolsets {
 		var names []string
@@ -118,9 +163,9 @@ func (o *Office) appendP(fields map[string]any, part *priv.Part) (entry.Entry, e
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
 // intent and result entries.
 func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
-	m := o.Manager
-	if m == nil {
-		return nil, nil, fmt.Errorf("manager is not configured")
+	m, err := o.CurrentManager()
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(m.Toolsets) == 0 {
 		return nil, nil, fmt.Errorf("manager has no tools")

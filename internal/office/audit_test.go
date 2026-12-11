@@ -227,11 +227,11 @@ func TestAuditRequestsAreChecked(t *testing.T) {
 			t.Fatal(i, err)
 		}
 	}
-	o.AuditSetup = func(all []entry.Entry, req AuditRequest, now time.Time) (Model, error) {
+	o.AuditSetup = func(all []entry.Entry, req AuditRequest, now time.Time) (AuditPlan, error) {
 		if req.routine() {
-			return nil, nil
+			return AuditPlan{OpenIntentAge: OpenIntentAge}, nil
 		}
-		return nil, fmt.Errorf("limit reached")
+		return AuditPlan{}, fmt.Errorf("limit reached")
 	}
 	if _, _, err := o.Audit("director", AuditRequest{FromSeq: &zero}); err == nil {
 		t.Fatal("AuditSetup should refuse a requested audit")
@@ -269,4 +269,15 @@ func (r *recordingModel) Complete(messages []map[string]any) (model.Call, error)
 func auditWith(o *Office, caller string, auditor Model, req AuditRequest) (entry.Entry, entry.Entry, error) {
 	o.Auditor = auditor
 	return o.Audit(caller, req)
+}
+
+func TestOpenIntentThreshold(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	all := []entry.Entry{{"seq": 0.0, "kind": "intent", "time": "2026-12-11T06:50:00.000-05:00", "role": "manager", "action": "x"}}
+	if c := byName(ReconcileWith(all, -1, now, time.Hour), "open intents"); !c.Passed {
+		t.Fatal("ten minutes old is within an hour")
+	}
+	if c := byName(ReconcileWith(all, -1, now, 5*time.Minute), "open intents"); c.Passed {
+		t.Fatal("ten minutes old is past five minutes")
+	}
 }

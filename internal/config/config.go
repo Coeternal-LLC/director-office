@@ -51,9 +51,7 @@ type Config struct {
 	// (see internal/tools), so they are not listed here.
 	ManagerBaseURL   string
 	ManagerAPIKey    string
-	ManagerModel     string
 	ManagerParams    map[string]any
-	ManagerMaxSteps  int
 	ManagerBriefPath string
 
 	// The auditor: an outside model, from a different family than the manager, that reads the
@@ -153,11 +151,7 @@ func Load() (Config, error) {
 	}
 	c.ManagerBaseURL = env("MANAGER_BASE_URL", "https://openrouter.ai/api/v1")
 	c.ManagerAPIKey = os.Getenv("MANAGER_API_KEY")
-	c.ManagerModel = env("MANAGER_MODEL", "google/gemini-4-carbon")
 	c.ManagerBriefPath = env("MANAGER_BRIEF_PATH", "/app/charter/MANAGER_BRIEF.md")
-	if c.ManagerMaxSteps, err = strconv.Atoi(env("MANAGER_MAX_STEPS", "12")); err != nil || c.ManagerMaxSteps < 1 {
-		return c, fmt.Errorf("MANAGER_MAX_STEPS: want a positive whole number")
-	}
 	// OpenRouter: do not let providers keep or train on the company's data.
 	if err := json.Unmarshal([]byte(env("MANAGER_PARAMS", `{"temperature":0.2,"max_tokens":4000,"provider":{"data_collection":"deny"}}`)), &c.ManagerParams); err != nil {
 		return c, fmt.Errorf("MANAGER_PARAMS: %w", err)

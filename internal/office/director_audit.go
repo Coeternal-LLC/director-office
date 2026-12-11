@@ -18,24 +18,27 @@ import (
 // key), so audits record the office's checks only. A routine audit is never refused: with no
 // usable parameters it records the checks only.
 func AuditFromParameters(newAuditor func(id string) Model) AuditSetup {
-	return func(all []entry.Entry, req AuditRequest, now time.Time) (Model, error) {
+	return func(all []entry.Entry, req AuditRequest, now time.Time) (AuditPlan, error) {
+		plan := AuditPlan{OpenIntentAge: OpenIntentAge}
 		p, ok, err := approval.InForce(all)
 		if !req.routine() {
 			if err != nil {
-				return nil, fmt.Errorf("requested audits follow the operating parameters, which cannot be applied: %w", err)
+				return plan, fmt.Errorf("requested audits follow the operating parameters, which cannot be applied: %w", err)
 			}
 			if err := auditLimits(all, req, p.Audit, now); err != nil {
-				return nil, err
+				return plan, err
 			}
 		}
-		if !ok || err != nil || newAuditor == nil {
-			return nil, nil
+		if !ok || err != nil {
+			return plan, nil
 		}
-		id, _ := p.Audit["model"].(string)
-		if strings.TrimSpace(id) == "" {
-			return nil, nil
+		if m, has := p.Audit["open_intent_minutes"].(float64); has {
+			plan.OpenIntentAge = time.Duration(m * float64(time.Minute))
 		}
-		return newAuditor(id), nil
+		if id, _ := p.Audit["model"].(string); newAuditor != nil && strings.TrimSpace(id) != "" {
+			plan.Auditor = newAuditor(id)
+		}
+		return plan, nil
 	}
 }
 

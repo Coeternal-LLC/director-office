@@ -142,9 +142,14 @@ func (s *server) anchorNow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) managerInfo() any {
-	m := s.office.Manager
-	if m == nil {
+	if s.office.Manager == nil {
 		return map[string]any{"enabled": false, "why": s.managerErr, "toolsets_off": s.toolsetsOff}
+	}
+	m, err := s.office.CurrentManager()
+	if err != nil {
+		out := s.office.Manager.Describe()
+		out["enabled"], out["toolsets_off"], out["why_no_model"] = true, s.toolsetsOff, err.Error()
+		return out
 	}
 	out := m.Describe()
 	out["enabled"], out["toolsets_off"] = true, s.toolsetsOff
