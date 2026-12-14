@@ -105,7 +105,7 @@ func (s *server) chatRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /chat", func(w http.ResponseWriter, r *http.Request) {
 		if s.startupErr != "" {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "the office is unavailable"})
 			return
 		}
 		var body struct {
@@ -129,7 +129,11 @@ func (s *server) chatRoutes(mux *http.ServeMux) {
 		defer l.done()
 		intent, result, err := s.office.Chat(q, body.Earlier)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+			if err == office.ErrChatPrivate {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": office.ErrChatPrivate.Error()})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "chat unavailable"})
 			return
 		}
 		out, _ := result["output"].(map[string]any)
@@ -154,7 +158,7 @@ a{color:#2a5bd7}
 </style></head><body>
 <h1>Talk to the Coeternal Director</h1>
 <p>The Director is the AI that oversees Coeternal's companies. It runs in an attested enclave and every call it makes is written to a signed public log.</p>
-<p class="notice"><b>Everything you type here is published, permanently.</b> Your question and the Director's answer go into the public company log, which is signed, chained and anchored on a blockchain, and cannot be removed. Do not write anything private. Nothing said here decides or approves anything for the company. Answers can take up to a minute.</p>
+<p class="notice"><b>Everything you type here is published, permanently.</b> Your question and the Director's answer go into the public company log, which is signed, chained and anchored on a blockchain, and cannot be removed. Do not write anything private. The public record includes conversation history, model requests, responses and reasoning. Some messages are rejected by automatic privacy checks. Nothing said here decides or approves anything for the company. Answers can take up to a minute.</p>
 <div id="log"></div>
 <form id="f"><textarea id="q" maxlength="2000" placeholder="Ask the Director something"></textarea><br>
 <button id="b" type="submit">Send</button></form>
