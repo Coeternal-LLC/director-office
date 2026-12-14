@@ -254,24 +254,78 @@ func TestManagerWithholdsPrivateAndRejectsUnknownTools(t *testing.T) {
 	if !strings.Contains(string(logged), `"withheld":"private"`) {
 		t.Error("no withheld marker in the log")
 	}
-	// The model still saw the address, in the tool message of its second call.
+	// The next request keeps the useful status and has only a commitment for ship_to.
 	sent, _ := json.Marshal((*seen)[1]["messages"])
-	if !strings.Contains(string(sent), "Lovelace") {
-		t.Error("model did not get the private value")
+	if strings.Contains(string(sent), "Lovelace") || strings.Contains(string(sent), "London") ||
+		!strings.Contains(string(sent), "withheld") || !strings.Contains(string(sent), "shipped") {
+		t.Error("model should see order status with the address withheld")
 	}
 	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
 		t.Fatal(p)
 	}
 	all := o.Store.All()[2:] // after the Director's operating parameters (permitAll)
 	final := result["model_call"].(map[string]any)
-	if final["request_body"] != nil || final["request_body_public"] == nil || final["request_sha256"] == nil {
-		t.Errorf("final model call should carry only the public body and the real hash: %v", final["request_body"])
+	if final["request_body"] == nil || final["request_sha256"] == nil {
+		t.Error("missing public model request or hash")
 	}
 	if all[3]["outcome"] != "pending" || all[4]["outcome"] != "failure" || all[3]["system"] != "none" {
 		t.Errorf("unknown tool entries: %v %v", all[3], all[4])
 	}
 	if !strings.Contains(entry.Str(intent["input"].(map[string]any)["brief"].(map[string]any)["text"]), "## Tools: customers") {
 		t.Error("toolset notes missing from the brief")
+	}
+}
+
+// A model that repeats the entire tool message must not copy the customer into
+// a public answer, reasoning, or a later tool call.
+func TestManagerEchoesOnlyPublicToolData(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	brief := filepath.Join(t.TempDir(), "brief")
+	if err := os.WriteFile(brief, []byte("Check status."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		msg := map[string]any{"role": "assistant"}
+		switch len(body.Messages) {
+		case 2:
+			msg["tool_calls"] = []any{toolCall("first", "get_order", `{"order_id":"o1"}`)}
+		case 4:
+			echo := entry.Str(body.Messages[3]["content"])
+			msg["reasoning_content"] = echo
+			msg["tool_calls"] = []any{toolCall("next", "get_order", echo)}
+		default:
+			msg["content"] = body.Messages[3]["content"]
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+	}))
+	defer srv.Close()
+	mc := model.NewEndpoint(model.Endpoint{BaseURL: srv.URL, APIKey: "k", Model: "test/manager"}, nil)
+	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{customers{}}, BriefPath: brief, MaxSteps: 5}
+	permitAll(t, o)
+	_, result, err := o.ManagerTask("claude", "Check order o1.", map[string]any{})
+	if err != nil || result["outcome"] != "success" {
+		t.Fatal(err, result["outcome"])
+	}
+	answer := entry.Str(result["output"].(map[string]any)["answer"])
+	if !strings.Contains(answer, "shipped") || !strings.Contains(answer, "withheld") {
+		t.Fatal("missing public order status or marker")
+	}
+	for seq := range o.Store.All() {
+		e, err := o.readEntry(map[string]any{"seq": float64(seq)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(e)
+		if strings.Contains(string(b), "Lovelace") || strings.Contains(string(b), "London") {
+			t.Fatalf("private data in entry %d", seq)
+		}
 	}
 }
 
@@ -303,8 +357,8 @@ func TestManagerPrivateFiles(t *testing.T) {
 		t.Fatal("an office secret reached the log")
 	}
 	files, _ := filepath.Glob(filepath.Join(o.Private.Dir, "*.age"))
-	if len(files) != 2 {
-		t.Fatalf("want private files for the tool result and the final model call, got %v", files)
+	if len(files) != 1 {
+		t.Fatalf("want just the private file for the tool result, got %v", files)
 	}
 	sawAddress, sawBody := false, false
 	for _, f := range files {
@@ -327,7 +381,7 @@ func TestManagerPrivateFiles(t *testing.T) {
 			t.Fatal("an office secret reached a private file")
 		}
 	}
-	if !sawAddress || !sawBody {
+	if !sawAddress || sawBody {
 		t.Fatalf("address kept %v, full request body kept %v", sawAddress, sawBody)
 	}
 }
