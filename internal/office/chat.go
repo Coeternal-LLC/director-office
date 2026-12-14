@@ -7,11 +7,13 @@ package office
 // proposal can reach the Director this way. The Director gets read tools over the log only.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
+	"github.com/Coeternal-LLC/director-office/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 )
 
@@ -23,8 +25,9 @@ const (
 )
 
 // chatToolNames are the tools a chat turn may use: the office's own reads over the public log.
-// Not request_audit (it spends money) and not the manager's vendor reads.
-var chatToolNames = map[string]bool{"read_log": true, "read_entry": true, "read_operating_parameters": true,
+// read_log gives summaries. Avoid read_entry, which also returns historical free text
+// including other visitors' conversations. No vendor reads or paid audit requests.
+var chatToolNames = map[string]bool{"read_log": true, "read_operating_parameters": true,
 	"read_approvals": true, "read_shop_limits": true, "list_audits": true, "read_audit": true}
 
 const chatNote = "This request comes from a public chat on the office's web page. Anyone may write here, and " +
@@ -47,6 +50,29 @@ func clip(s string, n int) string {
 	return s
 }
 
+var ErrChatPrivate = errors.New("this message or its history may contain private information; remove it or start a new chat")
+
+// Check every model response before directorLoop can log an intermediate tool call.
+// Never publish raw provider errors, which may include request or response fragments.
+type chatModel struct {
+	ToolModel
+	allow leaks.Allow
+}
+
+func (m chatModel) CompleteWith(messages []map[string]any, extra map[string]any) (model.Call, error) {
+	return m.screen(m.ToolModel.CompleteWith(messages, extra))
+}
+
+func (m chatModel) screen(call model.Call, err error) (model.Call, error) {
+	if err != nil {
+		return nil, errors.New("chat model unavailable")
+	}
+	if len(leaks.Scan("response", call["response"], m.allow)) != 0 {
+		return nil, ErrChatPrivate
+	}
+	return call, nil
+}
+
 // Chat records an intent, asks the Director, and records the result, as Decide does.
 func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry.Entry, err error) {
 	question = strings.TrimSpace(question)
@@ -65,6 +91,11 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	allow := leaks.Allow{Addresses: map[string]bool{}}
+	allow.AllowAttested(o.Store.All())
+	if len(leaks.Scan("request", request, allow)) != 0 {
+		return nil, nil, ErrChatPrivate
+	}
 	ch, err := o.charter()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading charter: %w", err)
@@ -108,13 +139,12 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 			}
 		}
 		if canTools && len(dts) > 0 {
-			call, err = o.directorLoop(tm, msgs, dts, seq)
+			call, err = o.directorLoop(chatModel{tm, allow}, msgs, dts, seq)
 		} else {
-			call, err = o.Model.Complete(msgs)
+			call, err = (chatModel{allow: allow}).screen(o.Model.Complete(msgs))
 		}
 	}
-	switch ce := err.(type) {
-	case nil:
+	if err == nil {
 		out := model.ExtractOutput(call["response"])
 		out["receipt"] = model.ReceiptStatus(call)
 		outcome = "success"
@@ -122,10 +152,8 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 			outcome, out["problem"] = "failure", "the provider responded, but the response holds no answer"
 		}
 		output = out
-	case *model.CallError:
-		call = ce.Call
-	default:
-		call = model.Call{"error": err.Error()}
+	} else {
+		call = model.Call{"error": "chat response unavailable"}
 	}
 	ref2 := call["receipt_id"]
 	if ref2 == nil {

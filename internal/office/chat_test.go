@@ -1,6 +1,7 @@
 package office
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -50,5 +51,43 @@ func TestChatRefusesEmptyAndLong(t *testing.T) {
 	}
 	if o.Store.Len() != 0 {
 		t.Fatal("refused questions were logged")
+	}
+}
+
+func TestChatScreensBeforeToolLogging(t *testing.T) {
+	const email = "synthetic@example.invalid"
+	for _, msg := range []map[string]any{
+		{"role": "assistant", "content": email},
+		{"role": "assistant", "content": "OK", "reasoning_content": email},
+		{"role": "assistant", "tool_calls": []any{toolCall("t1", "read_log", `{"action_contains":"synthetic@example.invalid"}`)}},
+	} {
+		o, _ := newOffice(t, signer(t))
+		mc, _ := scriptedModel(t, []map[string]any{msg})
+		o.Model = mc
+		_, res, err := o.Chat("Hello", nil)
+		if err != nil || res["outcome"] != "failure" || o.Store.Len() != 2 {
+			t.Fatalf("expected only a chat intent and failure, got %v %v", err, res["outcome"])
+		}
+		b, _ := json.Marshal(o.Store.All())
+		if strings.Contains(string(b), email) {
+			t.Fatal("blocked response persisted")
+		}
+	}
+}
+
+func TestChatOffersSummariesOnlyForLogReads(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	mc, seen := scriptedModel(t, []map[string]any{
+		{"role": "assistant", "tool_calls": []any{toolCall("t1", "read_log", "{}")}},
+		{"role": "assistant", "content": "Checked."},
+	})
+	o.Model = mc
+	_, res, err := o.Chat("Check the log", nil)
+	if err != nil || res["outcome"] != "success" || len(*seen) != 2 {
+		t.Fatal("failed log read", err)
+	}
+	b, _ := json.Marshal((*seen)[0]["tools"])
+	if strings.Contains(string(b), "read_entry") || !strings.Contains(string(b), "read_log") {
+		t.Fatal("wrong log tools")
 	}
 }
