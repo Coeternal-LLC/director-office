@@ -37,7 +37,7 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - Test or sandbox hosts only, refused in code otherwise, until switching to the real service is its own reviewed change
 - Limits in code, not only in the notes: per-call caps on money, items created, messages sent
 - Anything that changes something outside passes `Call.IdempotencyKey` along, so a retried call cannot happen twice
-- Customer details are wrapped in `tools.Private`: the model sees them, the public log does not
+- Customer details are wrapped in `tools.Private`: both the model and the public log see only commitments
 - Tool names are unique across toolsets; `tools.Build` refuses duplicates at startup
 - A call's `Operation` is `read` unless it changes something; then a verb from the log's vocabulary (`entry.Vocab`: `create`, `update`, `publish`, `transfer`, `share` and so on). `tools.Build` refuses any other at startup, since the office would refuse to log it
 

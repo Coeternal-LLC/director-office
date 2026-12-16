@@ -380,3 +380,35 @@ func (k *keyTest) UseKeys(f tools.KeyFunc) error {
 func (k *keyTest) Accounts() []map[string]any {
 	return []map[string]any{{"address": k.addr, "purpose": "test", "key_domain": "keytest"}}
 }
+
+func TestChatPrivacy(t *testing.T) {
+	t.Setenv("PUBLIC_CHAT", "on")
+	s, h := start(t, testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t)))
+	post := func(body string, status int) {
+		t.Helper()
+		r, err := http.Post(h.URL+"/chat", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != status || strings.Contains(fmt.Sprint(out), "synthetic") {
+			t.Fatalf("status %d body %v", r.StatusCode, out)
+		}
+		if status == 200 && out["outcome"] != "success" {
+			t.Fatal(out)
+		}
+	}
+	before := s.office.Store.Len()
+	post(`{"question":"synthetic@example.invalid"}`, 422)
+	post(`{"question":"hi","earlier":[{"answer":"synthetic@example.invalid"}]}`, 422)
+	if s.office.Store.Len() != before {
+		t.Fatal("blocked input was logged")
+	}
+	post(`{"question":"hello"}`, 200)
+	s.startupErr = "synthetic internal error"
+	post(`{"question":"hello"}`, 503)
+}

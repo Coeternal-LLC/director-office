@@ -45,8 +45,7 @@ type Call struct {
 	Limits map[string]any
 }
 
-// Result is what a tool returns. Output goes to the model in full; in the log, any Private value
-// inside it is withheld (see Private).
+// Result is what a tool returns. Private values are withheld from both model and log.
 type Result struct {
 	Output any
 	Amount string // optional money moved, for the entry's amount field, like "50.00 USD (sandbox)"
@@ -83,8 +82,7 @@ type UsesKeys interface{ UseKeys(KeyFunc) error }
 // name them (address, purpose, key domain).
 type HasAccounts interface{ Accounts() []map[string]any }
 
-// Private marks a value the model may see but the public log must not: a customer's name, address
-// or email. Wrap it where the toolset builds its output; the office withholds it from the log.
+// Private marks a value for the encrypted record only, such as a customer address.
 type Private struct{ Value any }
 
 // Env reads a setting. Production passes os.Getenv; tests pass a map lookup.
@@ -170,7 +168,7 @@ func (s Spec) Schema() map[string]any {
 }
 
 // Withhold returns v with every Private value replaced by a marker, for the log, and v with every
-// Private unwrapped, for the model. Each marker carries a salted commitment to its value; the
+// Private unwrapped, for private use only. Each marker carries a salted commitment to its value; the
 // openings that prove what was withheld are dropped here. Use WithholdOpen to keep them for the
 // entry's private file.
 func Withhold(v any) (public, full any) {

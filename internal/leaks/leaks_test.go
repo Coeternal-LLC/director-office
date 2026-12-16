@@ -74,3 +74,27 @@ func TestShopAddressesArePublicByDecision(t *testing.T) {
 		t.Fatalf("outside the shop's entries, unknown addresses are still flagged: %v", f)
 	}
 }
+
+func TestJSONTextReadsAsWhatItSays(t *testing.T) {
+	allow := Allow{Addresses: map[string]bool{}}
+	for _, s := range []string{
+		`{"content":"hello\n@example.com"}`,           // a line break, then a handle
+		`{"a":"{\"b\":\"import x\\n@app.route()\"}"}`, // Python, JSON twice over
+		`a\qb`, `\`,
+	} {
+		if f := Scan("e", s, allow); len(f) != 0 {
+			t.Errorf("%s: %v", s, f)
+		}
+	}
+	for _, s := range []string{
+		`{"content":"hello\nme@example.com"}`,
+		`me\u0040example.com`,
+		`{"a":"{\"b\":\"x\\nme@example.com\"}"}`,
+		`{"content":"card\n4242424242424242"}`,
+		`C:\mail\bob@example.com`,
+	} {
+		if f := Scan("e", s, allow); len(f) != 1 {
+			t.Errorf("%s: %v", s, f)
+		}
+	}
+}
