@@ -60,16 +60,25 @@ func shipTo(s *stripe.Session) (printorder.Address, bool) {
 	if a.Country != "US" || a.Line1 == "" || a.City == "" || a.PostalCode == "" || a.State == "" {
 		return printorder.Address{}, false
 	}
-	name := strings.Fields(ci.ShippingDetails.Name)
-	if len(name) == 0 {
-		return printorder.Address{}, false
-	}
-	first, last := strings.Join(name[:len(name)-1], " "), name[len(name)-1]
+	first, last := splitName(ci.ShippingDetails.Name)
 	if first == "" {
-		first = last
+		return printorder.Address{}, false
 	}
 	return printorder.Address{FirstName: first, LastName: last, Country: "US", Region: a.State,
 		Address1: a.Line1, Address2: a.Line2, City: a.City, Zip: a.PostalCode}, true
+}
+
+// splitName is a name as Printify takes it, first and last; a single name is both.
+func splitName(full string) (first, last string) {
+	name := strings.Fields(full)
+	if len(name) == 0 {
+		return "", ""
+	}
+	first, last = strings.Join(name[:len(name)-1], " "), name[len(name)-1]
+	if first == "" {
+		first = last
+	}
+	return first, last
 }
 
 // printOrder places the print order for a paid order, once. Callers hold c.mu.

@@ -17,10 +17,11 @@ const ShopLimitTool = "set_shop_limit"
 const (
 	CardMaxPrice        = "card_max_price_cents"
 	CertificateMaxPrice = "certificate_max_price_cents"
+	WalletMaxCost       = "wallet_max_cost_cents"
 )
 
 // ShopLimitNames are all of them, in name order.
-var ShopLimitNames = []string{CardMaxPrice, CertificateMaxPrice}
+var ShopLimitNames = []string{CardMaxPrice, CertificateMaxPrice, WalletMaxCost}
 
 // ShopLimit returns the latest value the manager set for a shop limit, in cents, and the seq of
 // the tool result that set it.
