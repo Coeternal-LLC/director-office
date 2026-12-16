@@ -7,6 +7,7 @@ package office
 // proposal can reach the Director this way. The Director gets read tools over the log only.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -50,7 +51,55 @@ func clip(s string, n int) string {
 	return s
 }
 
+var errChatEntry = errors.New("chat entry withheld: it may contain private information")
+
 var ErrChatPrivate = errors.New("this message or its history may contain private information; remove it or start a new chat")
+
+// chatPrivate says whether the mirror would refuse to publish v. The log stores some values twice: as
+// themselves, and inside the model request as JSON text. The two can read differently ("\n@x.org"
+// becomes the email address "n@x.org"), so both forms are checked.
+func chatPrivate(v any, allow leaks.Allow) bool {
+	plain, err := jcs.Plain(v)
+	if err != nil {
+		return true
+	}
+	text, err := jcs.Marshal(plain)
+	if err != nil {
+		return true
+	}
+	// json.Marshal also escapes <, > and &; directorLoop uses it for tool results.
+	html, err := json.Marshal(plain)
+	if err != nil {
+		return true
+	}
+	return len(leaks.Scan("chat", []any{plain, string(text), string(html)}, allow)) != 0
+}
+
+// chatAllow is what chat entries may name: the accounts the office attests to, and whatever the
+// charter names, since the charter is part of every logged call.
+func chatAllow(all []entry.Entry, charter string) leaks.Allow {
+	a := leaks.Allow{Addresses: map[string]bool{}, Emails: map[string]bool{}}
+	a.AllowAttested(all)
+	a.AllowText(charter)
+	return a
+}
+
+// screenTool keeps a tool result out of the log, and from the Director, when it holds something
+// the mirror would refuse to publish. The Director sees an error and can carry on.
+func screenTool(t directorTool, allow leaks.Allow) directorTool {
+	run := t.run
+	t.run = func(args map[string]any) (any, error) {
+		out, err := run(args)
+		if err != nil && chatPrivate(err.Error(), allow) {
+			return nil, errors.New("the tool failed")
+		}
+		if err == nil && chatPrivate(out, allow) {
+			return nil, errors.New("not available in public chat: the result may contain private information")
+		}
+		return out, err
+	}
+	return t
+}
 
 // Check every model response before directorLoop can log an intermediate tool call.
 // Never publish raw provider errors, which may include request or response fragments.
@@ -67,7 +116,7 @@ func (m chatModel) screen(call model.Call, err error) (model.Call, error) {
 	if err != nil {
 		return nil, errors.New("chat model unavailable")
 	}
-	if len(leaks.Scan("response", call["response"], m.allow)) != 0 {
+	if chatPrivate(call["response"], m.allow) {
 		return nil, ErrChatPrivate
 	}
 	return call, nil
@@ -91,15 +140,23 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	allow := leaks.Allow{Addresses: map[string]bool{}}
-	allow.AllowAttested(o.Store.All())
-	if len(leaks.Scan("request", request, allow)) != 0 {
-		return nil, nil, ErrChatPrivate
-	}
 	ch, err := o.charter()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading charter: %w", err)
 	}
+	allow := chatAllow(o.Store.All(), entry.Str(ch["text"]))
+	if chatPrivate(request, allow) {
+		return nil, nil, ErrChatPrivate
+	}
+	// The last check: every entry this turn writes is scanned whole, as the mirror will scan it.
+	// A signed entry cannot be changed, and one the mirror refuses stops all publishing.
+	o.screen = func(e entry.Entry) error {
+		if len(leaks.Scan("entry", e, allow)) != 0 {
+			return errChatEntry
+		}
+		return nil
+	}
+	defer func() { o.screen = nil }()
 	ctx := o.officeContext(request)
 	ctx["channel"] = chatNote
 	oc, err := jcs.Plain(ctx)
@@ -135,7 +192,7 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 		var dts []directorTool
 		for _, t := range o.directorTools(seq) {
 			if chatToolNames[t.spec.Name] && t.spec.Operation == "read" {
-				dts = append(dts, t)
+				dts = append(dts, screenTool(t, allow))
 			}
 		}
 		if canTools && len(dts) > 0 {
@@ -159,8 +216,13 @@ func (o *Office) Chat(question string, earlier []ChatTurn) (intent, result entry
 	if ref2 == nil {
 		ref2 = call["response_id"]
 	}
+	refers := map[string]any{"seq": seq, "relation": "completes"}
 	result, err = o.appendEntry(with(map[string]any{"kind": "result", "outcome": outcome,
-		"time": call["finished_at"], "refers_to": map[string]any{"seq": seq, "relation": "completes"},
+		"time": call["finished_at"], "refers_to": refers,
 		"reference": ref2, "output": output, "model_call": call}))
+	if errors.Is(err, errChatEntry) { // close the intent without the withheld call
+		result, err = o.appendEntry(with(map[string]any{"kind": "result", "outcome": "failure",
+			"refers_to": refers, "model_call": model.Call{"error": "chat response unavailable"}}))
+	}
 	return intent, result, err
 }

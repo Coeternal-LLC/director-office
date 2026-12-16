@@ -85,6 +85,20 @@ func (a Allow) AllowAttested(es []entry.Entry) {
 	}
 }
 
+// AllowText adds every address and email in text, for text the company itself publishes.
+func (a Allow) AllowText(text string) {
+	for _, m := range address.FindAllStringSubmatch(text, -1) {
+		a.Addresses[strings.ToLower(m[1])] = true
+	}
+	for _, p := range patterns {
+		if p.what == "email address" {
+			for _, m := range p.re.FindAllString(text, -1) {
+				a.Emails[strings.ToLower(m)] = true
+			}
+		}
+	}
+}
+
 // ShopActionPrefix starts the action of the shop's own entries ("shop order", "shop sweep").
 //
 // Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a
