@@ -28,12 +28,14 @@ Standing limits and choices the Director sets: what the manager may do, which mo
 
 ## Limits read today
 - `printify_create_product`: `max_price_cents` (required; the tool refuses without it)
+- `list_print_product`: `max_supply` (optional; the most of one listing that may be sold)
 - `set_shop_limit`: one ceiling per shop limit the manager may set, by name (see Shop limits)
 
 ## Shop limits
 - figures the manager sets for the shops, with `set_shop_limit` (toolset `limits`, on with `LIMITS=on`)
   - `card_max_price_cents`: the most a card checkout charges for one item
   - `certificate_max_price_cents`: the most a certificate product may cost
+  - `wallet_max_cost_cents`: the most one printed order in the wallet store may cost the company: item, shipping and a tax allowance
 - each value must be at or below the ceiling the operating parameters give `set_shop_limit` for that name; a name with no ceiling cannot be set
 - the latest successful call is the value in force (`approval.ShopLimit`); each change is the tool call's own log entry
 - a shop with no value set refuses to sell; there is no fallback in code
