@@ -105,7 +105,9 @@ func newWalletStore(t *testing.T) *walletStore {
 	}
 	w.Shop = &Shop{Office: o, RPC: eth.NewRPC(rpc.URL), ChainID: 84532, Token: token, TokenName: "USDC", PayRoot: bytes.Repeat([]byte{3}, 32),
 		Vault: vault, Confirmations: 3, TTL: time.Hour, MaxOpen: 5, Now: func() time.Time { return time.Now().Add(w.clock) },
-		Wallet: &Wallet{Printer: w.printer, TaxPercent: 10, QuotesPerMinute: 100}}
+		DomainSeparator: w.chain.domain, Wallet: &Wallet{Printer: w.printer, TaxPercent: 10, QuotesPerMinute: 100}}
+	w.Wallet.Checkout, _ = eth.NewAccount(bytes.Repeat([]byte{8}, 32))
+	w.chain.eth[w.Wallet.Checkout.Address] = 1e18
 
 	as := w.decide(map[string]any{"kind": shop.PrintProposalKind, "title": "Tee", "price_cents": 100}, "DECISION: authorize")
 	w.tool("set_shop_limit", map[string]any{"name": approval.WalletMaxCost, "cents": 2000})
@@ -183,7 +185,7 @@ func (w *walletStore) decide(prop map[string]any, answer string) int {
 // order places a printed order and returns its id and its payment address.
 func (w *walletStore) order() (id, payTo string) {
 	w.t.Helper()
-	view, _, err := w.PlacePrintOrder(w.listing, buyerAda)
+	view, err := w.PlacePrintOrder(w.listing, buyerAda)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -244,7 +246,7 @@ func (w *walletStore) noLeaks(extra ...any) {
 
 func TestPrintedOrderFromPaymentToHold(t *testing.T) {
 	w := newWalletStore(t)
-	view, token, err := w.PlacePrintOrder(w.listing, buyerAda)
+	view, err := w.PlacePrintOrder(w.listing, buyerAda)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +271,7 @@ func TestPrintedOrderFromPaymentToHold(t *testing.T) {
 	if a := w.printer.addrs[0]; a.FirstName != "Ada Lovelace" || a.LastName != "Buyer" || a.Region != "DE" || a.Country != "US" {
 		t.Fatalf("address %+v", a)
 	}
-	mine, err := w.Order(id, token)
+	mine, err := w.Order(id, "")
 	if err != nil || mine["status"] != shop.SaleHeld || mine["certificate"] != nil || mine["needs"] != nil {
 		t.Fatalf("%v %v", mine, err)
 	}
@@ -287,7 +289,6 @@ func TestPrintedOrderFromPaymentToHold(t *testing.T) {
 	}
 	// The unchanged sweep covers printed orders too.
 	w.Treasury, _ = eth.NewAccount(bytes.Repeat([]byte{9}, 32))
-	w.DomainSeparator = w.chain.domain
 	w.chain.eth[w.Treasury.Address] = 1e18
 	if err := w.Sweep(); err != nil || w.chain.tokenBalance(w.Treasury.Address) != 1000000 {
 		t.Fatalf("sweep: %v", err)
@@ -302,7 +303,7 @@ func TestPrintOrderRefusedBeforePayment(t *testing.T) {
 	refused := func(why string) {
 		t.Helper()
 		n := w.Office.Store.Len()
-		_, _, err := w.PlacePrintOrder(w.listing, buyerAda)
+		_, err := w.PlacePrintOrder(w.listing, buyerAda)
 		var ue *UserError
 		if !errors.As(err, &ue) || !strings.Contains(err.Error(), why) || w.Office.Store.Len() != n {
 			t.Fatalf("want a refusal about %q with nothing logged: %v", why, err)
@@ -316,7 +317,7 @@ func TestPrintOrderRefusedBeforePayment(t *testing.T) {
 	refused("check it and try again")
 	w.printer.quoteErr = &printorder.Error{Status: 503, Message: "down"}
 	var be *BusyError
-	if _, _, err := w.PlacePrintOrder(w.listing, buyerAda); !errors.As(err, &be) || be.Limited {
+	if _, err := w.PlacePrintOrder(w.listing, buyerAda); !errors.As(err, &be) || be.Limited {
 		t.Fatal(err)
 	}
 	w.printer.quoteErr, w.printer.quote = nil, printorder.Cost{Item: 1200, Shipping: 500}
@@ -327,7 +328,7 @@ func TestPrintOrderRefusedBeforePayment(t *testing.T) {
 		"zip": func(r *Recipient) { r.Zip = "K1A 0B1" }, "city": func(r *Recipient) { r.City = "a\nb" }} {
 		to := buyerAda
 		mangle(&to)
-		if _, _, err := w.PlacePrintOrder(w.listing, to); err == nil || !strings.Contains(err.Error(), field) {
+		if _, err := w.PlacePrintOrder(w.listing, to); err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("bad %s: %v", field, err)
 		}
 	}
@@ -356,7 +357,7 @@ func TestStoreClosesAndReopens(t *testing.T) {
 	w := newWalletStore(t)
 	before := w.paid()
 	w.decide(map[string]any{"kind": shop.StoreKind, "open": false, "reason": "stocktaking"}, "DECISION: authorize")
-	if _, _, err := w.PlacePrintOrder(w.listing, buyerAda); err == nil || !strings.Contains(err.Error(), "closed") {
+	if _, err := w.PlacePrintOrder(w.listing, buyerAda); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatal(err)
 	}
 	if err := w.Fulfill(); err != nil || w.status(before) != shop.SaleHeld {
@@ -366,7 +367,7 @@ func TestStoreClosesAndReopens(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.decide(map[string]any{"kind": shop.StoreKind, "open": true}, "DECISION: authorize, if stock is checked")
-	if _, _, err := w.PlacePrintOrder(w.listing, buyerAda); err == nil {
+	if _, err := w.PlacePrintOrder(w.listing, buyerAda); err == nil {
 		t.Fatal("a conditional answer reopened the store")
 	}
 	w.decide(map[string]any{"kind": shop.StoreKind, "open": true}, "DECISION: authorize")
@@ -494,7 +495,7 @@ func TestSlowPrinterHoldsNobodyUpAndQuotesAreLimited(t *testing.T) {
 	w.printer.hang = make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := w.PlacePrintOrder(w.listing, buyerAda)
+		_, err := w.PlacePrintOrder(w.listing, buyerAda)
 		done <- err
 	}()
 	for asked := 0; asked == 0; time.Sleep(time.Millisecond) {
@@ -511,7 +512,7 @@ func TestSlowPrinterHoldsNobodyUpAndQuotesAreLimited(t *testing.T) {
 	}
 	w.order()
 	var be *BusyError
-	if _, _, err := w.PlacePrintOrder(w.listing, buyerAda); !errors.As(err, &be) || !be.Limited || w.printer.quotes != 2 {
+	if _, err := w.PlacePrintOrder(w.listing, buyerAda); !errors.As(err, &be) || !be.Limited || w.printer.quotes != 2 {
 		t.Fatalf("%v after %d quotes", err, w.printer.quotes)
 	}
 	w.clock = time.Minute

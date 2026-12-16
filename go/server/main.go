@@ -71,6 +71,7 @@ type server struct {
 	tsAccounts []any
 	shop       *office.Shop // nil: the shop is off (shopOff says why)
 	shopOff    string
+	walletOff  string // why the shop sells no printed products (wallet.go)
 	// cards: card payments through Stripe (cards.go); nil when off, with why in cardsOff
 	cards       *office.Cards
 	cardsOff    string
@@ -212,6 +213,13 @@ func newServer(cfg config.Config) (*server, error) {
 			log.Print("shop off: " + s.shopOff)
 		} else if s.shop.Treasury != nil {
 			accounts = append(accounts, s.shop.TreasuryEvidence())
+		}
+		if s.shop != nil {
+			if s.shop.Wallet, s.walletOff = newWallet(s.shop, dc, os.Getenv); s.shop.Wallet != nil {
+				accounts = append(accounts, s.shop.CheckoutEvidence())
+			} else {
+				log.Print("wallet store off: " + s.walletOff)
+			}
 		}
 	}
 	if s.startupErr == "" {
