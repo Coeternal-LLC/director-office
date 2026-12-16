@@ -27,6 +27,10 @@ type Spec struct {
 	// verb from the log's vocabulary (entry.Vocab), such as "transfer" or "publish". Build
 	// refuses any other.
 	Operation string
+	// Limits documents the keys this tool reads from its entry in the operating parameters: key ->
+	// what the code does with it. It travels with the tool, so whoever sets the parameters (the
+	// Director) reads what the code enforces, not someone's account of it.
+	Limits map[string]string
 }
 
 // Call is one tool call as the model made it.
@@ -36,6 +40,9 @@ type Call struct {
 	// IdempotencyKey is the hash of the call's intent entry. A toolset that changes anything passes
 	// it to the outside service, so a retried call cannot happen twice.
 	IdempotencyKey string
+	// Limits are this tool's limits from the operating parameters in force, as the
+	// Director set them; the office passes them only for a tool the parameters permit.
+	Limits map[string]any
 }
 
 // Result is what a tool returns. Output goes to the model in full; in the log, any Private value
@@ -47,14 +54,34 @@ type Result struct {
 
 // Toolset is one feature's tools.
 type Toolset interface {
-	Name() string   // short id: "bank", "printify"
-	System() string // what it talks to, for the log: "Increase sandbox"
+	Name() string   // short id: "printify", "limits"
+	System() string // what it talks to, for the log: "Printify"
 	Host() string   // the host it talks to, for the log's via field
 	// Notes is added to the manager's brief under the toolset's name: rules for using these tools.
 	Notes() string
 	Specs() []Spec
 	Run(Call) (Result, error)
 }
+
+// LogReader is read access to the company log.
+type LogReader interface{ All() []entry.Entry }
+
+// UsesLog is implemented by a toolset that must read the company log, for example to check a
+// Director decision before acting on it. The office calls UseLog once, before the first call.
+type UsesLog interface{ UseLog(LogReader) }
+
+// KeyFunc derives a key inside the TEE for a domain and algorithm (dstack GetKey): the same key on
+// every boot of the same app, and never outside it.
+type KeyFunc func(domain, algorithm string) ([]byte, error)
+
+// UsesKeys is implemented by a toolset that holds a key of its own, such as a wallet it signs in
+// with. The office calls UseKeys once, before the first call; a toolset whose UseKeys fails, or
+// that runs where there is no TEE, is turned off.
+type UsesKeys interface{ UseKeys(KeyFunc) error }
+
+// HasAccounts is implemented by a toolset that holds accounts, so the startup attestation can
+// name them (address, purpose, key domain).
+type HasAccounts interface{ Accounts() []map[string]any }
 
 // Private marks a value the model may see but the public log must not: a customer's name, address
 // or email. Wrap it where the toolset builds its output; the office withholds it from the log.

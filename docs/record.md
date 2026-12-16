@@ -65,6 +65,9 @@ go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <r
 - every unsigned entry is imported and covered by a later signed attestation
 - every `refers_to` points at an entry that exists
 
+`verify -certificates CHARTER` also rechecks each adoption certificate in a charter checkout at the
+commit the entry names, and reports certificates for other commits without rechecking them.
+
 ## Importing history
 ```
 go run ./cmd/record-import -out <record dir> -company <company-log clone> -operator-log <operator-log/entries.jsonl>
@@ -92,5 +95,29 @@ go run ./cmd/record-import -out <record dir> -operator-log <entries.jsonl> \
 - `add-key`: a registry entry adding your SSH key (`ssh-keygen -t ed25519 -f ~/.ssh/coeternal_operator`)
 - `cover`: an attestation vouching for your chain so far, which covers its imported entries
 - `attach`: adds the signature you made with `ssh-keygen -Y sign -n coeternal-operator`, after checking it
+- `attest-instrument`: an attestation that an instrument was executed, pointing at the entry that
+  records its signing; `-instrument` is `holding-current-agreement`, `operating-current-agreement` or
+  `administrative-agent-agreement`
+- `sign-source`: a decision adopting a document for an entity, in a capacity the charter recognizes
+  (`-as holding`, `operating` or `administrative-agent`). It names the committed source and the SHA-256
+  of each listed file, and refuses a checkout with uncommitted changes. It writes nothing unless the Lean
+  kernel, run in that checkout, accepts a certificate that the operator may sign in that capacity now:
+  the charter's designation schedule names the operator as the Founding Member, the key is registered to
+  the operator, and the signed attestations show the agreements that power rests on (charter 11.3, 1.1,
+  9.1). The certificate's Lean text and hash go in the entry's `evidence.adoption.certificate`
+
+Every command takes `-entity` (word, creator, spirit, trust; comma separated) and `-capacity` (the
+role the act was done in, such as "sole member" or "manager"), written to the entry's `entity` and
+`capacity` fields.
 
 Each command prints the exact signing command to run.
+
+## Entity and capacity
+Operator entries may carry two optional fields, absent from entries sealed before they existed:
+- `entity`: the companies or the trust an act was done for, a list of `word`, `creator`, `spirit`,
+  `trust`; null when the act was for none of them
+- `capacity`: the role the act was done in, as the person acting would state it ("sole member",
+  "manager", "authorized person", "trustee"); null when not recorded
+
+The Sheet's Log tab carries them as its last two columns, Entity and Capacity; an Entity cell may
+name several ("Word; Creator") and accepts full names ("Coeternal Spirit LLC").

@@ -239,3 +239,38 @@ func rlpItem(b []byte, list bool) (content, rest []byte, err error) {
 	}
 	return b[off : off+n], b[off+n:], nil
 }
+
+// DecodeTx reads a raw type 2 transaction back into its fields and its sender (used by tests
+// that stand in for a chain).
+func DecodeTx(raw []byte) (*Tx, [20]byte, error) {
+	var from [20]byte
+	if len(raw) < 2 || raw[0] != 0x02 {
+		return nil, from, fmt.Errorf("not a type 2 transaction")
+	}
+	items, err := decodeList(raw[1:])
+	if err != nil || len(items) != 12 || len(items[5]) != 20 {
+		return nil, from, fmt.Errorf("not a type 2 transaction")
+	}
+	n := func(b []byte) uint64 { return new(big.Int).SetBytes(b).Uint64() }
+	t := &Tx{ChainID: n(items[0]), Nonce: n(items[1]), MaxPriorityFeePerGas: new(big.Int).SetBytes(items[2]),
+		MaxFeePerGas: new(big.Int).SetBytes(items[3]), Gas: n(items[4]), Value: new(big.Int).SetBytes(items[6]), Data: items[7]}
+	copy(t.To[:], items[5])
+	from, err = Sender(raw, t)
+	return t, from, err
+}
+
+// ParseTransferAuthorization reads transferWithAuthorization calldata back (used by tests).
+func ParseTransferAuthorization(data []byte) (*TransferAuthorization, error) {
+	if len(data) != 4+9*32 || string(data[:4]) != string(transferAuthSel) {
+		return nil, fmt.Errorf("not transferWithAuthorization calldata")
+	}
+	w := func(i int) []byte { return data[4+32*i : 4+32*(i+1)] }
+	t := &TransferAuthorization{Value: new(big.Int).SetBytes(w(2)), ValidAfter: new(big.Int).SetBytes(w(3)),
+		ValidBefore: new(big.Int).SetBytes(w(4)), V: w(6)[31]}
+	copy(t.From[:], w(0)[12:])
+	copy(t.To[:], w(1)[12:])
+	copy(t.Nonce[:], w(5))
+	copy(t.R[:], w(7))
+	copy(t.S[:], w(8))
+	return t, nil
+}

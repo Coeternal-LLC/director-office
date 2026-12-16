@@ -170,3 +170,45 @@ func FormatEther(wei *big.Int) string {
 	}
 	return whole + "." + frac
 }
+
+func (c *RPC) BlockNumber() (uint64, error) {
+	n, err := c.quantity("eth_blockNumber")
+	if err != nil {
+		return 0, err
+	}
+	return n.Uint64(), nil
+}
+
+// Log is one event log, as eth_getLogs returns it.
+type Log struct {
+	Address         string   `json:"address"`
+	Topics          []string `json:"topics"`
+	Data            string   `json:"data"`
+	BlockNumber     string   `json:"blockNumber"`
+	TransactionHash string   `json:"transactionHash"`
+	LogIndex        string   `json:"logIndex"`
+	Removed         bool     `json:"removed"`
+}
+
+// TransferTopic is keccak256("Transfer(address,address,uint256)"), the ERC-20 transfer event.
+var TransferTopic = Hex(Keccak256([]byte("Transfer(address,address,uint256)")))
+
+// AddressTopic is an address as a 32-byte log topic.
+func AddressTopic(a [20]byte) string { return "0x000000000000000000000000" + hex.EncodeToString(a[:]) }
+
+// TransfersTo returns ERC-20 Transfer logs of token to any of the given addresses, in blocks
+// from..to inclusive. Public endpoints cap the range (Base's at 200 blocks), so callers keep it short.
+func (c *RPC) TransfersTo(token [20]byte, to [][20]byte, from, until uint64) ([]Log, error) {
+	topics := make([]any, len(to))
+	for i, a := range to {
+		topics[i] = AddressTopic(a)
+	}
+	var logs []Log
+	err := c.Call("eth_getLogs", []any{map[string]any{"address": Hex(token[:]),
+		"fromBlock": Quantity(new(big.Int).SetUint64(from)), "toBlock": Quantity(new(big.Int).SetUint64(until)),
+		"topics": []any{TransferTopic, nil, topics}}}, &logs)
+	return logs, err
+}
+
+// ParseQuantity reads a 0x-prefixed hex number.
+func ParseQuantity(s string) (*big.Int, error) { return parseQuantity(s) }

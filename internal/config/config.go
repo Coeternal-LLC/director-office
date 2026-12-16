@@ -51,10 +51,27 @@ type Config struct {
 	// (see internal/tools), so they are not listed here.
 	ManagerBaseURL   string
 	ManagerAPIKey    string
-	ManagerModel     string
 	ManagerParams    map[string]any
-	ManagerMaxSteps  int
 	ManagerBriefPath string
+
+	// The auditor: an outside model, from a different family than the manager, that reads the
+	// office's reconciliation checks and writes findings (internal/office/audit.go). Without
+	// AUDITOR_API_KEY, POST /audit logs the checks alone. Which model audits is
+	// not configuration: the Director chooses it in the operating parameters (audit.model).
+	AuditorBaseURL string
+	AuditorAPIKey  string
+	AuditorParams  map[string]any
+
+	// GitHub tokens (see internal/office/github.go). The office creates its own GitHub App at
+	// /github/app/setup and keeps the key sealed; there is no setting for the key. OfficeURL is
+	// the office's public base URL, for GitHub's callback. GitHubOIDC lists the Actions jobs that
+	// may ask for tokens with their OIDC identity instead of a caller token; it is public, like
+	// Callers.
+	OfficeURL     string
+	GitHubAppName string
+	GitHubAppOrg  string
+	GitHubOIDCAud string
+	GitHubOIDC    []GitHubOIDCRule
 
 	// Provenance, set at build time
 	ServiceVersion string
@@ -115,16 +132,34 @@ func Load() (Config, error) {
 			c.AnchorHeads = append(c.AnchorHeads, r)
 		}
 	}
+	c.OfficeURL = strings.TrimRight(os.Getenv("OFFICE_URL"), "/")
+	c.GitHubAppName = env("GITHUB_APP_NAME", "coeternal-office")
+	c.GitHubAppOrg = env("GITHUB_APP_ORG", "Coeternal-LLC")
+	c.GitHubOIDCAud = env("GITHUB_OIDC_AUDIENCE", "coeternal-office")
+	if raw := os.Getenv("GITHUB_OIDC_REQUESTERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.GitHubOIDC); err != nil {
+			return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: %w", err)
+		}
+		for _, r := range c.GitHubOIDC {
+			if !callerName.MatchString(r.Name) {
+				return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: name %q: use lowercase letters, digits and dashes", r.Name)
+			}
+			if _, clash := c.Callers[r.Name]; clash {
+				return c, fmt.Errorf("GITHUB_OIDC_REQUESTERS: %q is also a caller name", r.Name)
+			}
+		}
+	}
 	c.ManagerBaseURL = env("MANAGER_BASE_URL", "https://openrouter.ai/api/v1")
 	c.ManagerAPIKey = os.Getenv("MANAGER_API_KEY")
-	c.ManagerModel = env("MANAGER_MODEL", "google/gemini-4-carbon")
 	c.ManagerBriefPath = env("MANAGER_BRIEF_PATH", "/app/charter/MANAGER_BRIEF.md")
-	if c.ManagerMaxSteps, err = strconv.Atoi(env("MANAGER_MAX_STEPS", "12")); err != nil || c.ManagerMaxSteps < 1 {
-		return c, fmt.Errorf("MANAGER_MAX_STEPS: want a positive whole number")
-	}
 	// OpenRouter: do not let providers keep or train on the company's data.
 	if err := json.Unmarshal([]byte(env("MANAGER_PARAMS", `{"temperature":0.2,"max_tokens":4000,"provider":{"data_collection":"deny"}}`)), &c.ManagerParams); err != nil {
 		return c, fmt.Errorf("MANAGER_PARAMS: %w", err)
+	}
+	c.AuditorBaseURL = env("AUDITOR_BASE_URL", "https://openrouter.ai/api/v1")
+	c.AuditorAPIKey = os.Getenv("AUDITOR_API_KEY")
+	if err := json.Unmarshal([]byte(env("AUDITOR_PARAMS", `{"max_tokens":8000,"reasoning":{"effort":"high"},"usage":{"include":true},"provider":{"data_collection":"deny"}}`)), &c.AuditorParams); err != nil {
+		return c, fmt.Errorf("AUDITOR_PARAMS: %w", err)
 	}
 	if p := env("MODEL_PROVIDER", `{"aci_verified":true}`); p != "none" {
 		if err := json.Unmarshal([]byte(p), &c.ModelProvider); err != nil {
@@ -132,6 +167,15 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// GitHubOIDCRule identifies an Actions job by its OIDC claims (see internal/ghapp.Rule).
+type GitHubOIDCRule struct {
+	Name        string `json:"name"`
+	Repository  string `json:"repository"`
+	WorkflowRef string `json:"workflow_ref"`
+	Ref         string `json:"ref"`
+	Environment string `json:"environment"`
 }
 
 var callerName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)

@@ -98,7 +98,7 @@ func TLSEvidence(cs *tls.ConnectionState) any {
 // no one, and the cursor to start from next time.
 type Record struct {
 	Source    string
-	System    string // e.g. "Increase sandbox"
+	System    string // e.g. "OpenRouter"
 	Responses []*Response
 	Summary   map[string]any
 	Cursor    any // where the next run starts; recorded in the entry so the office can resume

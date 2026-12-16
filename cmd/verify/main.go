@@ -26,6 +26,7 @@ import (
 func main() {
 	sigs := flag.Bool("signatures", false, "require valid signatures by attested keys")
 	quiet := flag.Bool("q", false, "print only problems or ok")
+	certs := flag.String("certificates", "", "recheck adoption certificates in this charter checkout")
 	leakCheck := flag.Bool("leaks", false, "check a public log repo for personal data (internal/leaks) instead")
 	obs := flag.Bool("observations", false, "check the repo's observations (observations/<name>) against GitHub's saved keys instead")
 	obsName := flag.String("observer-name", "mirror", "with -observations: which observer's lines to check (mirror, chain)")
@@ -61,7 +62,25 @@ func main() {
 		os.Exit(verifyObservations(src, *obsName, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
 	}
 	if record.IsRecord(src) {
-		os.Exit(verifyRecord(src, *sigs, *quiet))
+		code := verifyRecord(src, *sigs, *quiet)
+		if *certs != "" {
+			es, err := record.Load(src)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			problems, notes := recheckCertificates(es, *certs)
+			for _, n := range notes {
+				fmt.Println(n)
+			}
+			for _, p := range problems {
+				fmt.Println(p)
+			}
+			if len(problems) > 0 && code == 0 {
+				code = 1
+			}
+		}
+		os.Exit(code)
 	}
 	var log []entry.Entry
 	var err error

@@ -1,0 +1,31 @@
+# Run an audit as the caller "claude": the office reconciles the period since the last audit and,
+# with an auditor model configured, the auditor writes findings. The outside scheduler can run this
+# daily. Same token and office choice as decide.yml.
+name: audit
+on:
+  workflow_dispatch:
+    inputs:
+      office:
+        description: Which office
+        required: false
+        default: staging
+        type: choice
+        options: [staging, production]
+concurrency: audit
+permissions: {}
+env:
+  OFFICE_URL: ${{ inputs.office == 'production' && 'https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network' || 'https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network' }}
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CLAUDE_TRIGGER_TOKEN }}
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o out.json -w '%{http_code}' --max-time 800 -X POST "$OFFICE_URL/audit" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}')
+          jq . out.json || cat out.json
+          { echo "### ${{ inputs.office }} audit: HTTP $code"; echo '```json'; jq . out.json 2>/dev/null || cat out.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 200 ] && jq -e '.outcome == "success"' out.json >/dev/null
