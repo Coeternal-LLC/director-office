@@ -32,7 +32,8 @@ func (l *Limits) Host() string             { return "" }
 func (l *Limits) Notes() string {
 	return "The shops' limits are yours to set, each within the ceiling the Director's operating parameters give " +
 		"set_shop_limit for that limit's name (" + approval.CardMaxPrice + ": the most a card checkout charges for one item; " +
-		approval.CertificateMaxPrice + ": the most a certificate product may cost). A shop with no value set refuses to sell. " +
+		approval.CertificateMaxPrice + ": the most a certificate product may cost; " +
+		approval.WalletMaxCost + ": the most one printed order in the wallet store may cost the company). A shop with no value set refuses to sell. " +
 		"Read the current values and ceilings with read_shop_limits."
 }
 
@@ -44,6 +45,7 @@ func (l *Limits) Specs() []tools.Spec {
 				"<limit name>":               "the ceiling, in whole cents, for that shop limit. The tool refuses any value above it, and refuses to set any limit whose name has no ceiling here.",
 				approval.CardMaxPrice:        "ceiling for the most a card checkout may charge for one item; checkout refuses while no value is set.",
 				approval.CertificateMaxPrice: "ceiling for the most a certificate product may cost; no certificate product can be created while no value is set.",
+				approval.WalletMaxCost:       "ceiling for the most one printed order in the wallet store may cost the company (item, shipping and a tax allowance); printed products cannot be ordered while no value is set.",
 			},
 			Params: map[string]any{"name": tools.String("the limit's name, e.g. " + approval.CardMaxPrice),
 				"cents": tools.Integer("the new value, in cents")},
