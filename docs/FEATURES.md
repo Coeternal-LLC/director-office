@@ -53,6 +53,9 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
 - `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
   - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
+- `feature/wallet-store`: printed products for testnet USDC from a buyer's wallet (docs/wallet-store.md)
+  - extends the certificate shop: same orders, addresses, payment watcher and sweep; adds buyer-facing routes (cmd/director-office/wallet.go) and the toolset `storefront`
+  - takes the place of `thin-store-demo`, `printify-confirm-staging` and `staging-wallet-printed-product`, which are not to be merged
 - `feature/approvals`: how the office reads the Director's say over the manager (internal/approval)
   - per-action approvals: a Director decision of exactly "authorize" on a proposal, matched to the call's terms, used once
   - operating parameters: the Director's standing limits; the manager loop offers and runs only the tools they permit, and passes each its limits

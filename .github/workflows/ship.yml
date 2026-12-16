@@ -39,6 +39,7 @@ jobs:
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
           go vet ./... && go test -race -count=1 ./...
+      - run: node --test tools/test/checkout.test.mjs
       # Check a signed sample log with independent implementations: Python rfc8785 for
       # canonical JSON, PQClean for SLH-DSA, OpenSSH for the Ed25519 SSH signatures.
       - run: CROSSCHECK_OUT=$PWD/sample.jsonl go test -count=1 -run TestWriteSampleLog ./internal/office/
