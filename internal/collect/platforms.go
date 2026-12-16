@@ -311,7 +311,7 @@ func (cf *Cloudflare) Collect(cursor any) (*Record, error) {
 		if t := entry.Str(act["type"]); t != "view" {
 			changes = append(changes, map[string]any{"time": act["time"], "type": t, "result": act["result"],
 				"product": res["product"], "resource_type": res["type"], "resource_id": res["id"],
-				"actor_type": actor["type"]})
+				"actor_type": actor["type"], "actor_context": actor["context"], "actor_token_id": actor["token_id"]})
 		}
 	}
 	if changes == nil {

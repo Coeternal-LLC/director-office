@@ -182,3 +182,20 @@ func (r *registry) check(w string, e entry.Entry) []string {
 	}
 	return checkSigs(label(w, e), e, r.active(strings.TrimPrefix(w, OperatorPrefix), recordedAt(e)))
 }
+
+// ActiveKeys lists an operator's registered keys valid at t, from a record whose registry
+// entries check out with their signatures.
+func ActiveKeys(es []entry.Entry, operator string, t time.Time) ([]signing.Key, []string) {
+	r, problems := buildRegistry(es, true)
+	return r.active(operator, t), problems
+}
+
+// SignedByOperator reports whether an operator entry carries valid signatures from keys
+// registered to its operator at its recorded_at, and none from any other key.
+func SignedByOperator(es []entry.Entry, e entry.Entry) bool {
+	if e["schema"] != OperatorSchema || len(Sigs(e)) == 0 {
+		return false
+	}
+	r, _ := buildRegistry(es, true)
+	return len(checkSigs("", e, r.active(entry.Str(e["operator"]), recordedAt(e)))) == 0
+}
