@@ -14,11 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
-	"path/filepath"
-	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/mirror"
@@ -47,7 +43,7 @@ func main() {
 		} else {
 			fmt.Printf("observed: office reachable=%v\n", probe["reachable"])
 		}
-		saveJWKS(*repo)
+		observe.SaveJWKS(*repo)
 	}
 	os.Exit(code)
 }
@@ -89,30 +85,4 @@ func run(source, repo string, sigs bool) (int, string) {
 		msg += fmt.Sprintf("; copied %d private files", len(added))
 	}
 	return 0, msg
-}
-
-// saveJWKS keeps a copy of GitHub's current token keys beside the observations when it changed,
-// so tokens stay checkable after GitHub rotates its keys.
-func saveJWKS(repo string) {
-	r, err := (&http.Client{Timeout: 30 * time.Second}).Get(observe.GitHubJWKS)
-	if err != nil {
-		return
-	}
-	defer r.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil || r.StatusCode != 200 {
-		return
-	}
-	if _, err := observe.ParseJWKS(b); err != nil {
-		return
-	}
-	dir := filepath.Join(repo, "observations", "github-jwks")
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	for _, f := range files {
-		if old, err := os.ReadFile(f); err == nil && string(old) == string(b) {
-			return
-		}
-	}
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, time.Now().UTC().Format("2006-01-02T150405Z")+".json"), b, 0o644)
 }
