@@ -116,19 +116,15 @@ func published(t *testing.T, o *Office) {
 	}
 }
 
-// A line break before "@example.com" is no email address, but the same text inside a JSON string
-// is ("\n@example.com" holds "n@example.com"), and the log keeps requests as JSON strings.
+// The log keeps requests as JSON text, where a line break before "@example.com" once read as the
+// address "n@example.com" and stopped the mirror (see leaks.unescape).
 func TestChatCannotStopTheMirror(t *testing.T) {
 	const split = "hello\n@example.com thanks"
 	for name, ask := range map[string]func(*Office) error{
-		"question": func(o *Office) error { _, _, err := o.Chat(split, nil); return err },
-		"tab":      func(o *Office) error { _, _, err := o.Chat("hello\t@example.com", nil); return err },
-		"earlier turn": func(o *Office) error {
-			_, _, err := o.Chat("hi", []ChatTurn{{Question: "a", Answer: split}})
-			return err
-		},
-		"plain address":   func(o *Office) error { _, _, err := o.Chat("write to me@example.com", nil); return err },
-		"earlier address": func(o *Office) error { _, _, err := o.Chat("hi", []ChatTurn{{Question: "me@example.com"}}); return err },
+		"address":         func(o *Office) error { _, _, err := o.Chat("write to me@example.com", nil); return err },
+		"after a break":   func(o *Office) error { _, _, err := o.Chat("write to\nme@example.com", nil); return err },
+		"escaped address": func(o *Office) error { _, _, err := o.Chat(`me\u0040example.com`, nil); return err },
+		"earlier turn":    func(o *Office) error { _, _, err := o.Chat("hi", []ChatTurn{{Question: "me@example.com"}}); return err },
 	} {
 		o, _ := newOffice(t, signer(t))
 		if err := ask(o); !errors.Is(err, ErrChatPrivate) {
@@ -139,34 +135,24 @@ func TestChatCannotStopTheMirror(t *testing.T) {
 		}
 	}
 
-	// Ordinary line breaks still work, and everything written can be published.
+	// Text with line breaks is ordinary text, from the asker, the Director, or a tool name the
+	// office repeats in its error; all of it can be published.
 	o, _ := newOffice(t, signer(t))
-	if _, res, err := o.Chat("hello\nthanks", []ChatTurn{{Question: "a\nb", Answer: "c\td"}}); err != nil || res["outcome"] != "success" {
+	mc, _ := scriptedModel(t, []map[string]any{
+		{"role": "assistant", "tool_calls": []any{toolCall("t1", "x\n@example.com", "{}")}},
+		{"role": "assistant", "content": split}})
+	o.Model = mc
+	if _, res, err := o.Chat(split, []ChatTurn{{Question: "a\tb", Answer: split}}); err != nil || res["outcome"] != "success" {
 		t.Fatal("an ordinary message was refused", err)
 	}
 	published(t, o)
-
-	// The Director's own text: an answer, and a call to a tool that does not exist, whose name
-	// the office repeats in its error.
-	for _, msg := range []map[string]any{
-		{"role": "assistant", "content": split},
-		{"role": "assistant", "tool_calls": []any{toolCall("t1", "x\n@example.com", "{}")}},
-	} {
-		o, _ := newOffice(t, signer(t))
-		mc, _ := scriptedModel(t, []map[string]any{msg, {"role": "assistant", "content": "Done."}})
-		o.Model = mc
-		if _, res, err := o.Chat("Hello", nil); err != nil || res["outcome"] != "failure" {
-			t.Fatal(err, res["outcome"])
-		}
-		published(t, o)
-	}
 }
 
 // A tool result the mirror would refuse becomes an error the Director can work around.
 func TestChatWithholdsPrivateToolResults(t *testing.T) {
 	o, _ := newOffice(t, signer(t))
 	allow := chatAllow(nil, "")
-	for _, out := range []any{"me@example.com", map[string]any{"note": "a\n@example.com"}} {
+	for _, out := range []any{"me@example.com", map[string]any{"note": `{"to":"me@example.com"}`}} {
 		tool := screenTool(directorTool{run: func(map[string]any) (any, error) { return out, nil }}, allow)
 		if got, err := tool.run(nil); err == nil || got != nil {
 			t.Fatalf("returned %v", got)

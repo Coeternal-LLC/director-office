@@ -7,7 +7,6 @@ package office
 // proposal can reach the Director this way. The Director gets read tools over the log only.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,24 +54,10 @@ var errChatEntry = errors.New("chat entry withheld: it may contain private infor
 
 var ErrChatPrivate = errors.New("this message or its history may contain private information; remove it or start a new chat")
 
-// chatPrivate says whether the mirror would refuse to publish v. The log stores some values twice: as
-// themselves, and inside the model request as JSON text. The two can read differently ("\n@x.org"
-// becomes the email address "n@x.org"), so both forms are checked.
+// chatPrivate says whether the mirror would refuse to publish v.
 func chatPrivate(v any, allow leaks.Allow) bool {
 	plain, err := jcs.Plain(v)
-	if err != nil {
-		return true
-	}
-	text, err := jcs.Marshal(plain)
-	if err != nil {
-		return true
-	}
-	// json.Marshal also escapes <, > and &; directorLoop uses it for tool results.
-	html, err := json.Marshal(plain)
-	if err != nil {
-		return true
-	}
-	return len(leaks.Scan("chat", []any{plain, string(text), string(html)}, allow)) != 0
+	return err != nil || len(leaks.Scan("chat", plain, allow)) != 0
 }
 
 // chatAllow is what chat entries may name: the accounts the office attests to, and whatever the
