@@ -35,6 +35,14 @@ var (
 		"recorded_at", "kind", "operation", "action", "operator", "agent", "system", "via", "amount", "outcome",
 		"basis", "refers_to", "reference", "source", "source_id", "evidence", "imported", "entry_sha256",
 		"signatures"}
+	// OptionalOperatorFields may be present or absent: entries sealed before they existed have
+	// neither. entity names the companies (or the trust) an act was done for, as a list; capacity
+	// is the role it was done in ("sole member", "manager", "authorized person", "trustee"), as
+	// the person acting would state it. Either may be null: the act was for no entity, or the
+	// capacity was not recorded.
+	OptionalOperatorFields = []string{"entity", "capacity"}
+	// Entities are the names entity may hold.
+	Entities      = []string{"word", "creator", "spirit", "trust"}
 	OperatorVocab = map[string][]string{
 		"type":         {TypeOperatorAct, TypeOperatorReport},
 		"kind":         {"action", "decision", "attestation"},
@@ -223,6 +231,9 @@ func checkOperatorFields(w string, e entry.Entry) []string {
 			missing = append(missing, f)
 		}
 	}
+	for _, f := range OptionalOperatorFields {
+		known[f] = true
+	}
 	for f := range e {
 		if !known[f] {
 			extra = append(extra, f)
@@ -237,6 +248,7 @@ func checkOperatorFields(w string, e entry.Entry) []string {
 			p = append(p, fmt.Sprintf("%s: %s=%v not in %v", l, f, e[f], allowed))
 		}
 	}
+	p = append(p, checkEntityCapacity(l, e)...)
 	if OperatorPrefix+entry.Str(e["operator"]) != w {
 		p = append(p, fmt.Sprintf("%s: operator %v does not match writer", l, e["operator"]))
 	}
@@ -339,6 +351,67 @@ func checkRefs(chains map[string][]entry.Entry) []string {
 		}
 	}
 	return p
+}
+
+// checkEntityCapacity checks the optional entity and capacity fields: entity is null or a
+// non-empty list of distinct names from Entities; capacity is null or a non-empty string.
+func checkEntityCapacity(l string, e entry.Entry) []string {
+	var p []string
+	if v, ok := e["entity"]; ok && v != nil {
+		list, isList := v.([]any)
+		if !isList || len(list) == 0 {
+			p = append(p, l+": entity is not a non-empty list")
+		} else {
+			seen := map[string]bool{}
+			for _, x := range list {
+				if !inList(Entities, x) {
+					p = append(p, fmt.Sprintf("%s: entity %v not in %v", l, x, Entities))
+				} else if seen[x.(string)] {
+					p = append(p, fmt.Sprintf("%s: entity %v listed twice", l, x))
+				} else {
+					seen[x.(string)] = true
+				}
+			}
+		}
+	}
+	if v, ok := e["capacity"]; ok && v != nil {
+		if s, isStr := v.(string); !isStr || strings.TrimSpace(s) == "" {
+			p = append(p, l+": capacity is not a non-empty string")
+		}
+	}
+	return p
+}
+
+// ParseEntities reads an entity cell or flag ("Word; Creator", "Coeternal Spirit LLC, trust")
+// into the record's form: a list of names from Entities, or nil for an empty cell.
+func ParseEntities(cell string) ([]any, error) {
+	cell = strings.TrimSpace(cell)
+	if cell == "" {
+		return nil, nil
+	}
+	var out []any
+	seen := map[string]bool{}
+	for _, part := range strings.FieldsFunc(cell, func(r rune) bool { return r == ';' || r == ',' }) {
+		n := strings.ToLower(strings.TrimSpace(part))
+		n = strings.TrimPrefix(n, "the ")
+		n = strings.TrimPrefix(n, "coeternal ")
+		n = strings.TrimSuffix(n, " llc")
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if !inList(Entities, n) {
+			return nil, fmt.Errorf("entity %q is not one of %v", strings.TrimSpace(part), Entities)
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func inList(list []string, v any) bool {

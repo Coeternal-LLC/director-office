@@ -304,3 +304,35 @@ func TestWriteLoadRoundTrip(t *testing.T) {
 		t.Fatal("a file with different bytes at an entry's path must be refused")
 	}
 }
+
+func TestEntityCapacityChecked(t *testing.T) {
+	at := entry.Entry{"time": "2026-12-11T06:00:00Z", "recorded_at": "2026-12-11T06:00:00Z"}
+	with := func(f entry.Entry) entry.Entry {
+		for k, v := range at {
+			f[k] = v
+		}
+		return f
+	}
+	good := opEntry("rachel", 0, nil, with(entry.Entry{"entity": []any{"word"}, "capacity": "manager"}))
+	if p := checkOperatorFields(OperatorPrefix+"rachel", good); len(p) != 0 {
+		t.Fatal(p)
+	}
+	old := opEntry("rachel", 0, nil, with(entry.Entry{}))
+	delete(old, "entity")
+	delete(old, "capacity")
+	if p := checkOperatorFields(OperatorPrefix+"rachel", old); len(p) != 0 {
+		t.Fatal("entries sealed before the fields existed must still pass:", p)
+	}
+	for _, f := range []entry.Entry{
+		{"entity": "word"},
+		{"entity": []any{}},
+		{"entity": []any{"acme"}},
+		{"entity": []any{"word", "word"}},
+		{"capacity": ""},
+		{"capacity": 3.0},
+	} {
+		if p := checkOperatorFields(OperatorPrefix+"rachel", opEntry("rachel", 0, nil, with(f))); len(p) == 0 {
+			t.Errorf("%v should fail", f)
+		}
+	}
+}

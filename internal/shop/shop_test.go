@@ -79,7 +79,14 @@ func TestAuthorized(t *testing.T) {
 			t.Fatalf("accepted %v at %d", c.log[1]["output"], c.seq)
 		}
 	}
-	if p := CheckProposal(map[string]any{"title": "", "price_cents": 0.0, "max_supply": 1000.0}); len(p) != 3 {
+	if p := CheckProposal(map[string]any{"title": "", "price_cents": 0.0, "max_supply": 1000.0}, 10000); len(p) != 3 {
 		t.Fatalf("problems %v", p)
+	}
+	ok := map[string]any{"title": "T", "price_cents": 500.0, "max_supply": 1.0}
+	if p := CheckProposal(ok, 500); p != nil {
+		t.Fatal(p)
+	}
+	if len(CheckProposal(ok, 499)) != 1 || len(CheckProposal(ok, -1)) != 1 {
+		t.Fatal("a price above the limit, or with no limit set, must be unsellable")
 	}
 }

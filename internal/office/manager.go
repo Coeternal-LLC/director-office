@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
@@ -26,10 +27,52 @@ import (
 // of them; a toolset only says what its tools are, what system it talks to, and how to run a call.
 
 type Manager struct {
+	// NewModel makes the manager model for an id at the manager endpoint. The id, and the step
+	// limit, come from the operating parameters in force (approval.ManagerKeys), not code or
+	// configuration: see current. When NewModel is nil, Model and MaxSteps are used as given.
+	NewModel  func(id string) *model.Client
 	Model     *model.Client
 	Toolsets  []tools.Toolset
 	BriefPath string
 	MaxSteps  int
+}
+
+// DefaultManagerSteps is the step limit when the operating parameters set none.
+const DefaultManagerSteps = 12
+
+// current is the manager as the operating parameters in force make it: their model and step limit.
+// With no manager model in force the manager cannot run.
+func (m *Manager) current(all []entry.Entry) (*Manager, error) {
+	c := *m
+	p, ok, err := approval.InForce(all)
+	settings := map[string]any{}
+	if ok && err == nil {
+		settings = p.Manager
+	}
+	if m.NewModel != nil {
+		id, _ := settings["model"].(string)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("the manager's model is set in the operating parameters, which cannot be applied: %w", err)
+		case strings.TrimSpace(id) == "":
+			return nil, fmt.Errorf("no manager model is set in the operating parameters in force (manager.model)")
+		}
+		c.Model = m.NewModel(id)
+	}
+	if n, has := settings["max_steps"].(float64); has && n >= 1 {
+		c.MaxSteps = int(n)
+	} else if m.NewModel != nil || c.MaxSteps < 1 {
+		c.MaxSteps = DefaultManagerSteps
+	}
+	return &c, nil
+}
+
+// CurrentManager is the manager as the operating parameters in force make it (see current).
+func (o *Office) CurrentManager() (*Manager, error) {
+	if o.Manager == nil {
+		return nil, fmt.Errorf("manager is not configured")
+	}
+	return o.Manager.current(o.Store.All())
 }
 
 const (
@@ -59,6 +102,22 @@ func (m *Manager) schemas() []any {
 	return out
 }
 
+// permittedSchemas are the schemas of the tools the operating parameters permit.
+func (m *Manager) permittedSchemas(p approval.Parameters, ok bool) []any {
+	out := []any{}
+	if !ok {
+		return out
+	}
+	for _, ts := range m.Toolsets {
+		for _, s := range ts.Specs() {
+			if _, yes := p.Permits(s.Name); yes {
+				out = append(out, s.Schema())
+			}
+		}
+	}
+	return out
+}
+
 // brief is the base brief plus each toolset's notes.
 func (m *Manager) brief() (string, error) {
 	text, err := os.ReadFile(m.BriefPath)
@@ -76,7 +135,10 @@ func (m *Manager) brief() (string, error) {
 
 // Describe is the manager's setup, for /identity.
 func (m *Manager) Describe() map[string]any {
-	d := m.Model.Describe()
+	d := map[string]any{}
+	if m.Model != nil {
+		d = m.Model.Describe()
+	}
 	var sets []any
 	for _, ts := range m.Toolsets {
 		var names []string
@@ -101,9 +163,9 @@ func (o *Office) appendP(fields map[string]any, part *priv.Part) (entry.Entry, e
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
 // intent and result entries.
 func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
-	m := o.Manager
-	if m == nil {
-		return nil, nil, fmt.Errorf("manager is not configured")
+	m, err := o.CurrentManager()
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(m.Toolsets) == 0 {
 		return nil, nil, fmt.Errorf("manager has no tools")
@@ -117,9 +179,19 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	if err != nil {
 		return nil, nil, err
 	}
+	// The operating parameters in force when the task starts decide which tools are offered; each
+	// call is checked again against those in force when it is made.
+	params, paramsOK, paramsErr := approval.InForce(o.Store.All())
+	offered := m.permittedSchemas(params, paramsOK && paramsErr == nil)
+	paramsNote := map[string]any{"in_force": paramsOK && paramsErr == nil}
+	if paramsOK && paramsErr == nil {
+		paramsNote["seq"] = params.Seq
+	} else if paramsErr != nil {
+		paramsNote["problem"] = paramsErr.Error()
+	}
 	input := map[string]any{"brief": map[string]any{"path": filepath.Base(m.BriefPath), "sha256": hex.EncodeToString(sum[:]),
 		"text": text}, "task": task, "context": context, "caller": caller, "manager_id": id,
-		"tools": m.schemas(), "toolsets": m.Describe()["toolsets"]}
+		"tools": offered, "toolsets": m.Describe()["toolsets"], "operating_parameters": paramsNote}
 	plain, err := jcs.Plain(input)
 	if err != nil {
 		return nil, nil, err
@@ -144,32 +216,18 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	}
 	req, _ := jcs.Marshal(map[string]any{"task": task, "context": context})
 	messages := []map[string]any{{"role": "system", "content": text}, {"role": "user", "content": string(req)}}
-	// public mirrors messages with private tool output withheld; once anything private has been
-	// sent, logged model calls carry the public copy instead of the real request body.
-	public := append([]map[string]any{}, messages...)
-	private := false
-	// logCall returns the call as logged, and the full request body for the entry's private file
-	// when the logged copy withholds it.
-	logCall := func(c model.Call) (model.Call, *priv.Part) {
-		if !private || c == nil {
-			return c, nil
-		}
-		return withholdRequest(c, public), &priv.Part{RequestBody: c["request_body"]}
-	}
-
 	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
-		var mc any
-		var part *priv.Part
-		if call != nil {
-			mc, part = logCall(call)
-		}
-		return o.appendP(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+		return o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
 			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": outcome,
-			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc}, part)
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": call})
 	}
 	var done []string
 	for step := 0; step < m.MaxSteps; step++ {
-		call, cerr := m.Model.CompleteWith(messages, map[string]any{"tools": m.schemas(), "tool_choice": "auto"})
+		opts := map[string]any{"tools": offered, "tool_choice": "auto"}
+		if len(offered) == 0 {
+			opts = nil // nothing permitted: the model can only report
+		}
+		call, cerr := m.Model.CompleteWith(messages, opts)
 		if cerr != nil {
 			if ce, ok := cerr.(*model.CallError); ok {
 				call = ce.Call
@@ -198,10 +256,15 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			argErr := json.Unmarshal([]byte(entry.Str(fn["arguments"])), &args)
 			in := map[string]any{"task_seq": taskSeq, "tool": name, "arguments_text": entry.Str(fn["arguments"]),
 				"tool_call_id": tcm["id"]}
+			cp, cpOK, cpErr := approval.InForce(o.Store.All())
+			limits, _ := cp.Permits(name)
+			paramErr := approval.Refusal(cp, cpOK, cpErr, name)
+			if paramErr == nil {
+				in["parameters_seq"] = cp.Seq
+			}
 			var mc any
-			var callPart *priv.Part
 			if i == 0 {
-				mc, callPart = logCall(call) // the model call that asked for these tool calls
+				mc = call // the model call that asked for these tool calls
 			}
 			tref, _ := jcs.Hash(in)
 			ts, spec, known := m.tool(name)
@@ -209,9 +272,9 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			if known {
 				system, via, op = ts.System(), ts.Host(), spec.Operation
 			}
-			ti, err := o.appendP(map[string]any{"kind": "intent", "operation": op,
+			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
 				"action": managerToolPrefix + name, "role": "manager", "system": system,
-				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc}, callPart)
+				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
 			if err != nil {
 				return intent, nil, err
 			}
@@ -222,14 +285,18 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				runErr = fmt.Errorf("arguments are not a JSON object: %v", argErr)
 			case !known:
 				runErr = fmt.Errorf("no such tool %q", name)
+			case paramErr != nil:
+				runErr = paramErr
 			default:
-				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"])})
+				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"]),
+					Limits: limits})
 			}
-			pubOut, fullOut, openings := tools.WithholdOpen(res.Output)
-			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
+			// Only send the public result. Anything the model receives can reappear in
+			// reasoning, reports, or later tool calls, all of which are public.
+			pubOut, _, openings := tools.WithholdOpen(res.Output)
+			outcome, output := "success", map[string]any{"result": pubOut}
 			if runErr != nil {
 				outcome, output = "failure", map[string]any{"error": runErr.Error()}
-				toModel = output
 			}
 			tseq, _ := entry.Int(ti["seq"])
 			var amount any
@@ -248,41 +315,13 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				return intent, nil, err
 			}
 			done = append(done, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
-			content, _ := json.Marshal(toModel)
+			content, _ := json.Marshal(tr["output"])
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(content)})
-			pub, _ := json.Marshal(output)
-			public = append(public, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(pub)})
-			private = private || string(pub) != string(content)
 		}
 	}
 	result, err = finish("failure", map[string]any{"error": fmt.Sprintf("stopped after %d steps", m.MaxSteps),
 		"tool_calls": done}, nil)
 	return intent, result, err
-}
-
-// withholdRequest is a model call record for the public log after private tool output was sent:
-// request_sha256 still commits to the real body, request_body is removed (so verifiers skip the
-// hash check), and request_body_public is the same body with private values withheld.
-func withholdRequest(c model.Call, public []map[string]any) model.Call {
-	out := model.Call{}
-	for k, v := range c {
-		out[k] = v
-	}
-	body, _ := c["request_body"].(map[string]any)
-	pb := map[string]any{}
-	for k, v := range body {
-		pb[k] = v
-	}
-	msgs := make([]any, len(public))
-	for i, m := range public {
-		msgs[i] = m
-	}
-	pb["messages"] = msgs
-	if plain, err := jcs.Plain(pb); err == nil {
-		out["request_body_public"] = plain
-	}
-	out["request_body"] = nil
-	return out
 }
 
 func firstMessage(resp any) map[string]any {

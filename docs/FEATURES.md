@@ -37,7 +37,7 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - Test or sandbox hosts only, refused in code otherwise, until switching to the real service is its own reviewed change
 - Limits in code, not only in the notes: per-call caps on money, items created, messages sent
 - Anything that changes something outside passes `Call.IdempotencyKey` along, so a retried call cannot happen twice
-- Customer details are wrapped in `tools.Private`: the model sees them, the public log does not
+- Customer details are wrapped in `tools.Private`: both the model and the public log see only commitments
 - Tool names are unique across toolsets; `tools.Build` refuses duplicates at startup
 - A call's `Operation` is `read` unless it changes something; then a verb from the log's vocabulary (`entry.Vocab`: `create`, `update`, `publish`, `transfer`, `share` and so on). `tools.Build` refuses any other at startup, since the office would refuse to log it
 
@@ -51,3 +51,12 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/certificate`: a digital certificate product, sold by the office for testnet USDC and issued as a signed log entry
   - adds the shop (internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
+  - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
+- `feature/approvals`: how the office reads the Director's say over the manager (internal/approval)
+  - per-action approvals: a Director decision of exactly "authorize" on a proposal, matched to the call's terms, used once
+  - operating parameters: the Director's standing limits; the manager loop offers and runs only the tools they permit, and passes each its limits
+  - shop limits: the manager sets the shops' price caps (toolset `limits`) within ceilings in the parameters; a shop with none set refuses to sell
+  - adds `tools.LogReader` and `UsesLog`, identical to `feature/certificate`'s
+  - with no parameters in force the manager can use no tool, so production needs a parameters decision right after this merges
+  - `feature/printify-orders` carries an identical copy, since its product approvals use it; once this is in `main`, merging `main` into that branch is clean

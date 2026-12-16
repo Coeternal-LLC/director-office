@@ -18,4 +18,4 @@ The manager can browse Printful's catalog, render mockups, quote shipping and co
 - recipients in Printful's answers are withheld from the log; the address's own words are removed from errors
 
 ## Settings
-- `PRINTFUL_API_KEY` (staging secret `STAGING_PRINTFUL_API_KEY`), `PRINTFUL_STORE_ID` (optional when the token sees one store), `PRINTFUL_DESIGN_BASE_URL`, `TEST_SHIP_TO` (staging secret `STAGING_TEST_SHIP_TO`, shared with the merch toolset)
+- `PRINTFUL_API_KEY` (staging secret `STAGING_PRINTFUL_API_KEY`), `PRINTFUL_STORE_ID` (optional when the token sees one store), `PRINTFUL_DESIGN_BASE_URL`, `TEST_SHIP_TO` (staging secret `STAGING_TEST_SHIP_TO`, shared with the printify toolset)

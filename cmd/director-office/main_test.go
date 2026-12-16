@@ -288,20 +288,20 @@ func TestManagerSetUpFromToolsets(t *testing.T) {
 	envOf := func(m map[string]string) tools.Env { return func(k string) string { return m[k] } }
 
 	s.office.Manager, s.managerErr = nil, ""
-	s.setUpManager(cfg, envOf(map[string]string{"INCREASE_API_KEY": "k"}))
+	s.setUpManager(cfg, envOf(map[string]string{"LIMITS": "on"}))
 	if s.office.Manager != nil || !strings.Contains(s.managerErr, "MANAGER_API_KEY") {
 		t.Fatalf("no manager key: %v %q", s.office.Manager, s.managerErr)
 	}
 	cfg.ManagerAPIKey = "m"
 	s.office.Manager, s.managerErr = nil, ""
 	s.setUpManager(cfg, envOf(nil))
-	if s.office.Manager != nil || !strings.Contains(s.managerErr, "no toolset") || s.toolsetsOff["bank"] == "" {
+	if s.office.Manager != nil || !strings.Contains(s.managerErr, "no toolset") || s.toolsetsOff["limits"] == "" {
 		t.Fatalf("no toolsets: %q %v", s.managerErr, s.toolsetsOff)
 	}
 	s.office.Manager, s.managerErr = nil, ""
-	s.setUpManager(cfg, envOf(map[string]string{"INCREASE_API_KEY": "k"}))
+	s.setUpManager(cfg, envOf(map[string]string{"LIMITS": "on"}))
 	if s.office.Manager == nil || s.managerErr != "" {
-		t.Fatalf("bank on: %q", s.managerErr)
+		t.Fatalf("limits on: %q", s.managerErr)
 	}
 	info := s.managerInfo().(map[string]any)
 	if info["enabled"] != true || len(info["toolsets"].([]any)) != 1 {
@@ -313,12 +313,12 @@ func TestToolsetKeys(t *testing.T) {
 	cfg := testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t))
 	cfg.ManagerAPIKey = "m"
 	s, _ := start(t, cfg)
-	env := func(k string) string { return map[string]string{"MERCH_STABLEMERCH": "on"}[k] }
+	env := func(k string) string { return map[string]string{"KEYTEST": "on"}[k] }
 
 	// No TEE here: a toolset that needs its own key is off, and says why.
 	s.office.Manager, s.managerErr, s.tsKeys, s.tsAccounts = nil, "", nil, nil
 	s.setUpManager(cfg, env)
-	if !strings.Contains(s.toolsetsOff["merch"], "TEE") || s.office.Manager != nil {
+	if !strings.Contains(s.toolsetsOff["keytest"], "TEE") || s.office.Manager != nil {
 		t.Fatalf("%v %q", s.toolsetsOff, s.managerErr)
 	}
 	// With a key function, it is on and its account is listed for the attestation.
@@ -342,4 +342,73 @@ func TestServeDesign(t *testing.T) {
 			t.Fatalf("%s: %d", p, r.StatusCode)
 		}
 	}
+}
+
+// keyTest is a test toolset that holds a key of its own, like a wallet.
+type keyTest struct{ addr string }
+
+func init() {
+	tools.Register("keytest", func(env tools.Env) (tools.Toolset, string, error) {
+		if env("KEYTEST") != "on" {
+			return nil, "KEYTEST is not on", nil
+		}
+		return &keyTest{}, "", nil
+	})
+}
+
+func (k *keyTest) Name() string   { return "keytest" }
+func (k *keyTest) System() string { return "test" }
+func (k *keyTest) Host() string   { return "" }
+func (k *keyTest) Notes() string  { return "" }
+func (k *keyTest) Specs() []tools.Spec {
+	return []tools.Spec{{Name: "keytest_read", Operation: "read"}}
+}
+func (k *keyTest) Run(tools.Call) (tools.Result, error) {
+	return tools.Result{Output: k.addr}, nil
+}
+func (k *keyTest) UseKeys(f tools.KeyFunc) error {
+	if f == nil {
+		return fmt.Errorf("needs a key from the TEE")
+	}
+	b, err := f("keytest", "secp256k1")
+	if err != nil {
+		return err
+	}
+	k.addr = fmt.Sprintf("%x", b[:4])
+	return nil
+}
+func (k *keyTest) Accounts() []map[string]any {
+	return []map[string]any{{"address": k.addr, "purpose": "test", "key_domain": "keytest"}}
+}
+
+func TestChatPrivacy(t *testing.T) {
+	t.Setenv("PUBLIC_CHAT", "on")
+	s, h := start(t, testConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "none.sock"), fakeModel(t)))
+	post := func(body string, status int) {
+		t.Helper()
+		r, err := http.Post(h.URL+"/chat", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != status || strings.Contains(fmt.Sprint(out), "synthetic") {
+			t.Fatalf("status %d body %v", r.StatusCode, out)
+		}
+		if status == 200 && out["outcome"] != "success" {
+			t.Fatal(out)
+		}
+	}
+	before := s.office.Store.Len()
+	post(`{"question":"synthetic@example.invalid"}`, 422)
+	post(`{"question":"hi","earlier":[{"answer":"synthetic@example.invalid"}]}`, 422)
+	if s.office.Store.Len() != before {
+		t.Fatal("blocked input was logged")
+	}
+	post(`{"question":"hello"}`, 200)
+	s.startupErr = "synthetic internal error"
+	post(`{"question":"hello"}`, 503)
 }

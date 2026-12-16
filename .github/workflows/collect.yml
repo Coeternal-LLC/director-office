@@ -1,4 +1,4 @@
-# Have the office collect its vendors' records (Increase, OpenRouter) as the caller "claude". The
+# Have the office collect its vendors' records (OpenRouter and the others it holds keys for) as the caller "claude". The
 # collectors run inside the office; this only triggers them. Same token and office choice as
 # decide.yml. The outside scheduler (ops/coeternal-cron) can start it on a clock.
 name: collect
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: One source (increase, openrouter), or empty for all
+        description: One source (e.g. openrouter), or empty for all
         required: false
         type: string
       office:
