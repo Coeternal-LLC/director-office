@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,14 +18,13 @@ import (
 type RPC struct {
 	URL  string
 	HTTP *http.Client
-	id   int
+	id   atomic.Int64 // calls come from more than one goroutine
 }
 
 func NewRPC(url string) *RPC { return &RPC{URL: url, HTTP: &http.Client{Timeout: 30 * time.Second}} }
 
 func (c *RPC) Call(method string, params []any, out any) error {
-	c.id++
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params})
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.id.Add(1), "method": method, "params": params})
 	r, err := c.HTTP.Post(c.URL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
