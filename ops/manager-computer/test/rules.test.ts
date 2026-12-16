@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cut, decide, matches, parseAllow, shellQuote, validStepKey, workspacePath } from "../src/rules.ts";
+import { changes, cut, decide, matches, parseAllow, shellQuote, validStepKey, workspacePath } from "../src/rules.ts";
 
 const allow = ["registry.npmjs.org", "*.npmjs.org", "github.com"];
 
@@ -19,6 +19,13 @@ test("the Cloudflare API gets credentials, except token and member APIs", () => 
     assert.equal(decide([], new URL("https://api.cloudflare.com" + p), "GET").action, "deny", p);
   }
   assert.equal(decide([], new URL("http://api.cloudflare.com/client/v4/zones"), "GET").action, "deny");
+});
+
+test("Cloudflare calls that change something are listed", () => {
+  assert.equal(changes("POST", "/client/v4/accounts/a/registrar/registrations"), true);
+  assert.equal(changes("DELETE", "/client/v4/zones/z/dns_records/r"), true);
+  assert.equal(changes("GET", "/client/v4/accounts/a/billing/profile"), false);
+  assert.equal(changes("POST", "/client/v4/graphql"), false);
 });
 
 test("patterns escape regex characters", () => {

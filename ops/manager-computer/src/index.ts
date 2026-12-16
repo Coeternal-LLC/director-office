@@ -86,6 +86,16 @@ export class Computer extends DurableObject<Env> {
 
   currentStep(): string | null { return this.#get<string>("step") ?? null; }
 
+  /** Lists a step's Cloudflare API calls that can change something, so the office logs them. */
+  noteChange(step: string | null, call: string): void {
+    if (step === null) return;
+    const k = `changes:${step}`;
+    const c = this.#get<{ calls: string[]; count: number }>(k) ?? { calls: [], count: 0 };
+    c.count++;
+    if (c.calls.length < 100) c.calls.push(call);
+    this.#put(k, c);
+  }
+
   countEgress(step: string | null, denied: boolean): void {
     if (step === null) return;
     const k = `egress:${step}`;
@@ -169,7 +179,9 @@ export class Computer extends DurableObject<Env> {
         ...summary, stdout, stderr, cold_start: cold,
         backup: backup && { id: backup.id, sha256: backup.sha256, size: backup.size },
         egress: this.#get(`egress:${stepKey}`) ?? { requests: 0, denied: 0 },
-        cloudflare_token: token && { id: token.id, name: token.name, expires_on: token.expires_on },
+        cloudflare_changes: this.#get(`changes:${stepKey}`) ?? { calls: [], count: 0 },
+        cloudflare_token: token && { id: token.id, name: token.name, expires_on: token.expires_on,
+          permissions: token.permissions },
       };
       this.#put(`result:${stepKey}`, result);
       return result;

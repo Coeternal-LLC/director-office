@@ -20,6 +20,8 @@ export interface IssuedToken {
   name: string;
   issued_at: string;
   expires_on: string;
+  /** What this token may do: the template's permission groups, by name, denials marked "not ". */
+  permissions: string[];
 }
 
 /** What may be shown about a token: everything but its value. */
@@ -50,6 +52,12 @@ export function policies(groups: Map<string, string>, account: string): unknown[
   }
   if (unknown.length) throw new Error(`token-template.json names unknown permission groups: ${unknown.join(", ")}`);
   return out;
+}
+
+/** The permissions the template grants, by name. */
+export function permissions(): string[] {
+  return (template as { policies: TemplatePolicy[] }).policies
+    .flatMap((p) => p.permission_groups.map((g) => (p.effect === "deny" ? `not ${g}` : g)));
 }
 
 async function api(env: BrokerEnv, method: string, path: string, body?: unknown): Promise<any> {
@@ -87,7 +95,8 @@ export async function issue(env: BrokerEnv, groups: Map<string, string>, now = n
     policies: policies(groups, env.SITES_ACCOUNT_ID!),
     expires_on: iso(expires),
   });
-  return { id: result.id, value: result.value, name, issued_at: iso(now), expires_on: result.expires_on ?? iso(expires) };
+  return { id: result.id, value: result.value, name, issued_at: iso(now), expires_on: result.expires_on ?? iso(expires),
+    permissions: permissions() };
 }
 
 export async function revoke(env: BrokerEnv, id: string): Promise<void> {

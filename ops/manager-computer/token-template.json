@@ -1,13 +1,16 @@
 {
-  "about": "Every Manager token is minted from this template, for Coeternal Sites only. Permission groups are listed by name and resolved to ids by the broker; an unknown name stops issuance. Changing this file is a reviewed change to what the Manager may do.",
+  "about": "What the Manager may do on Cloudflare. Every Manager token is minted from this template, for Coeternal Sites only, and every step the Manager runs logs the list it had. Permission groups are listed by name and resolved to ids by the broker; an unknown name stops issuance. Changing this file is a reviewed change to what the Manager may do.",
   "not_granted": [
     "Account API Tokens (read or write): the Manager cannot see, mint, roll or revoke tokens, the Director's included",
     "Account Settings, members and roles: the Manager cannot change who has access",
     "Zone Write (create or delete zones) and Registrar transfers out: pending Rachel's decision",
     "anything in Coeternal Core: this template only names the Sites account"
   ],
-  "open": [
-    "Workers Admin covers every Worker in Sites, the dispatcher and outbound Worker included. A deny on those two (Individual Workers Admin, per-script resource keys) needs testing before it is added here."
+  "decided": [
+    "The Manager publishes the company's sites itself and may spend on Cloudflare from the company account: plans, usage and domains (Rachel, December 16, 2026)."
+  ],
+  "later": [
+    "Checks on what the Manager spends. None is enforced today; every changing call is listed in the log (cloudflare_changes)."
   ],
   "policies": [
     {

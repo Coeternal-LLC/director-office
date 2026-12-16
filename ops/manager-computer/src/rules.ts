@@ -25,6 +25,11 @@ export function decide(allow: readonly string[], url: URL, method: string): Deci
   return { action: "deny", reason: `${host} is not on the egress allowlist` };
 }
 
+/** Whether a Cloudflare API call can change something. GraphQL analytics are reads sent as POST. */
+export function changes(method: string, path: string): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) && !/\/graphql\/?$/.test(path);
+}
+
 /** "*" matches any run of characters: "*.npmjs.org" matches "registry.npmjs.org", not "npmjs.org". */
 export function matches(pattern: string, host: string): boolean {
   const source = pattern

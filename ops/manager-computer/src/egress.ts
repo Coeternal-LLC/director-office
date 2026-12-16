@@ -7,7 +7,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import type { Computer } from "./index.ts";
-import { decide, parseAllow } from "./rules.ts";
+import { changes, decide, parseAllow } from "./rules.ts";
 
 export interface EgressEnv {
   COMPUTER: DurableObjectNamespace<Computer>;
@@ -77,6 +77,9 @@ export class Egress extends WorkerEntrypoint<EgressEnv, EgressProps> {
         headers.delete("X-Auth-Key");
         headers.delete("X-Auth-Email");
         headers.set("Authorization", `Bearer ${token}`);
+        if (changes(request.method, url.pathname)) {
+          await computer.noteChange(step, `${request.method} ${url.pathname.replace(/^\/client\/v4/, "")}`);
+        }
       }
       let body: ReadableStream | null = null;
       if (request.body !== null) {
