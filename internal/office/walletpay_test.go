@@ -1,0 +1,238 @@
+package office
+
+import (
+	"bytes"
+	"crypto/rand"
+	"errors"
+	"math/big"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Coeternal-LLC/director-office/internal/eth"
+	"github.com/Coeternal-LLC/director-office/internal/shop"
+)
+
+// buyer is a wallet holding some test USDC.
+func (w *walletStore) buyer(usdc int64) *eth.Account {
+	w.t.Helper()
+	seed := make([]byte, 32)
+	rand.Read(seed)
+	a, err := eth.NewAccount(seed)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if usdc > 0 {
+		w.chain.pay(a.Hex(), usdc, 1)
+	}
+	return a
+}
+
+// signed is a's payment for an order, changed by edit before it is signed.
+func (w *walletStore) signed(a *eth.Account, id, payTo string, edit func(*eth.TransferAuthorization)) *eth.TransferAuthorization {
+	w.t.Helper()
+	ta := &eth.TransferAuthorization{From: a.Address, To: mustAddr(w.t, payTo), Value: big.NewInt(1000000), ValidAfter: new(big.Int),
+		ValidBefore: big.NewInt(w.now().Unix() + 200), Nonce: OrderNonce(id)}
+	if edit != nil {
+		edit(ta)
+	}
+	if err := a.SignTransferAuthorization(ta, w.DomainSeparator); err != nil {
+		w.t.Fatal(err)
+	}
+	return ta
+}
+
+func (w *walletStore) sent() []*sentPayment { return readSent(w.Office.Store.All()) }
+
+func TestBuyerPaysWithASignature(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	ta := w.signed(w.buyer(2000000), id, to, nil)
+	st, err := w.SettleOrder(id, ta)
+	if err != nil || st.State != "submitted" || !strings.HasPrefix(st.TxHash, "0x") {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if again, err := w.SettleOrder(id, ta); err != nil || again.State != "settled" || again.TxHash != st.TxHash {
+		t.Fatalf("%+v %v", again, err)
+	}
+	if v, _ := w.Order(id, ""); v["status"] != shop.SaleUnpaid || v["payment"].(map[string]any)["state"] != "settled" {
+		t.Fatalf("only the payment watcher marks an order paid: %v", v)
+	}
+	w.chain.setHead(1100)
+	if err := w.Watch(30); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Fulfill(); err != nil || w.status(id) != shop.SaleHeld {
+		t.Fatal(err, w.status(id))
+	}
+	// After the order is closed, the same signature still reports its payment; a new payer is refused.
+	if again, err := w.SettleOrder(id, ta); err != nil || again.State != "settled" || len(w.sent()) != 1 {
+		t.Fatalf("%+v %v", again, err)
+	}
+	if _, err := w.SettleOrder(id, w.signed(w.buyer(2000000), id, to, nil)); err == nil {
+		t.Fatal("a second wallet paid for a paid order")
+	}
+	w.noLeaks(w.Describe())
+}
+
+func TestPaymentRefusals(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	other, otherTo := w.order()
+	a := w.buyer(5000000)
+	n := w.Office.Store.Len()
+	refuse := func(why, order string, ta *eth.TransferAuthorization) {
+		t.Helper()
+		var ue *UserError
+		if _, err := w.SettleOrder(order, ta); !errors.As(err, &ue) || !strings.Contains(err.Error(), why) {
+			t.Fatalf("want %q, got %v", why, err)
+		}
+	}
+	refuse("does not match", other, w.signed(a, id, to, nil))
+	refuse("does not match", id, w.signed(a, id, otherTo, nil))
+	refuse("does not match", id, w.signed(a, id, to, func(x *eth.TransferAuthorization) { x.Value = big.NewInt(999999) }))
+	refuse("does not match", id, w.signed(a, id, to, func(x *eth.TransferAuthorization) { x.ValidAfter = big.NewInt(1) }))
+	refuse("must end within", id, w.signed(a, id, to, func(x *eth.TransferAuthorization) { x.ValidBefore = big.NewInt(w.now().Unix() - 1) }))
+	refuse("must end within", id, w.signed(a, id, to, func(x *eth.TransferAuthorization) { x.ValidBefore = big.NewInt(w.now().Unix() + 900) }))
+	forged := w.signed(a, id, to, nil)
+	forged.From = w.buyer(5000000).Address
+	refuse("signature is not valid", id, forged)
+	refuse("does not hold enough", id, w.signed(w.buyer(0), id, to, nil))
+	refuse("no such order", "0123456789abcdef", w.signed(a, id, to, nil))
+	w.chain.mu.Lock()
+	w.chain.eth[w.Wallet.Checkout.Address] = 5
+	w.chain.mu.Unlock()
+	var be *BusyError
+	if _, err := w.SettleOrder(id, w.signed(a, id, to, nil)); !errors.As(err, &be) {
+		t.Fatal(err)
+	}
+	if w.Office.Store.Len() != n || w.chain.txNonce[w.Wallet.Checkout.Address] != 0 {
+		t.Fatal("a refused payment reached the log or the chain")
+	}
+	acct := w.Describe()["wallet"].(map[string]any)["checkout_account"].(map[string]any)
+	if !strings.Contains(acct["note"].(string), w.Wallet.Checkout.Hex()) {
+		t.Fatalf("/identity must say where to send gas: %v", acct)
+	}
+	w.clock = w.TTL + time.Second
+	refuse("closed", id, w.signed(a, id, to, nil))
+}
+
+// A broadcast that is lost, then a restart: the same transaction is sent again, and pays once.
+func TestLostBroadcastIsSentAgain(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	w.drop = 1
+	st, err := w.SettleOrder(id, w.signed(w.buyer(2000000), id, to, nil))
+	if err != nil || st.State != "submitted" || len(w.chain.mined) != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	fresh := *w.Wallet.Checkout
+	w.Shop.Wallet = &Wallet{Printer: w.printer, QuotesPerMinute: 100, Checkout: &fresh} // a restarted office
+	for i := 0; i < 3; i++ {
+		if err := w.SettlePending(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := w.sent(); len(p) != 1 || p[0].hash != st.TxHash || p[0].outcome != "success" || len(w.chain.mined) != 1 {
+		t.Fatalf("%+v", p[0])
+	}
+}
+
+func TestBuyersAtOnceGetTheirOwnTransactionNumbers(t *testing.T) {
+	w := newWalletStore(t)
+	w.Treasury, _ = eth.NewAccount(bytes.Repeat([]byte{9}, 32))
+	var wg sync.WaitGroup
+	w.drop = 2 // two are still unknown to the node while the others are numbered
+	for i := 0; i < 4; i++ {
+		id, to := w.order()
+		ta := w.signed(w.buyer(1000000), id, to, nil)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := w.SettleOrder(id, ta); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for i, p := range w.sent() {
+		tx, from, err := eth.DecodeTx(hexBytes(p.raw))
+		if err != nil || tx.Nonce != uint64(i) || p.nonce != uint64(i) || from != w.Wallet.Checkout.Address {
+			t.Fatalf("payment %d: number %d from %x, %v", i, tx.Nonce, from, err)
+		}
+	}
+	if err := w.SettlePending(); err != nil {
+		t.Fatal(err)
+	}
+	w.chain.setHead(1200)
+	if err := errors.Join(w.SettlePending(), w.Watch(30), w.Sweep()); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.chain.txNonce[w.Treasury.Address]; got != 0 { // it holds no ETH, so it cannot have sent any
+		t.Fatalf("the treasury sent %d transactions", got)
+	}
+	for _, s := range shop.Sales(w.Office.Store.All()) {
+		if s.State != shop.SalePaid {
+			t.Fatalf("%+v", s)
+		}
+	}
+}
+
+func TestRevertedPaymentCanBeSignedAgain(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	a := w.buyer(3000000)
+	fail := func() {
+		t.Helper()
+		w.drop = 1
+		st, err := w.SettleOrder(id, w.signed(a, id, to, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.chain.mu.Lock()
+		w.chain.mined[st.TxHash] = "0x0"
+		w.chain.mu.Unlock()
+		if err := w.SettlePending(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail()
+	if v, _ := w.Order(id, ""); v["payment"].(map[string]any)["state"] != "failed" || v["status"] != shop.SaleUnpaid {
+		t.Fatalf("%v", v)
+	}
+	// Another wallet may pay now: the first one's payment is over.
+	if st, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil || st.State != "submitted" {
+		t.Fatal(st, err)
+	}
+	id, to = w.order()
+	for i := 0; i < maxPaymentAttempts; i++ {
+		fail()
+	}
+	if _, err := w.SettleOrder(id, w.signed(a, id, to, nil)); err == nil || !strings.Contains(err.Error(), "too often") {
+		t.Fatal(err)
+	}
+}
+
+// A certificate can be paid the same way, and its order also waits for a payment the scan missed.
+func TestCertificatePaidWithASignature(t *testing.T) {
+	w := newWalletStore(t)
+	view, _, err := w.PlaceOrder("cert-1", "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, to := view["order_id"].(string), view["pay"].(map[string]any)["to"].(string)
+	if _, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil {
+		t.Fatal(err)
+	}
+	w.hiding("eth_getLogs", true)
+	w.chain.setHead(1100)
+	w.clock = w.TTL + shop.ExpiryGrace + time.Minute
+	if err := w.Watch(30); err != nil || w.status(id) != shop.SaleUnpaid {
+		t.Fatal(err, w.status(id))
+	}
+	w.hiding("eth_getLogs", false)
+	if err := w.Watch(30); err != nil || w.status(id) != "issued" {
+		t.Fatal(err, w.status(id))
+	}
+}

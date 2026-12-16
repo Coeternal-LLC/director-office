@@ -30,6 +30,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
+	"github.com/Coeternal-LLC/director-office/internal/eth"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/printorder"
 	priv "github.com/Coeternal-LLC/director-office/internal/private"
@@ -48,10 +49,15 @@ type Wallet struct {
 	Printer         StorePrinter
 	TaxPercent      int64 // set aside for tax: Printify's quotes leave it out
 	QuotesPerMinute int   // over all buyers: behind the gateway their addresses cannot be told apart
+	// Checkout submits buyers' payments and pays their gas (walletpay.go).
+	Checkout *eth.Account
 
-	printMu sync.Mutex // one pass of Fulfill at a time
-	quoteMu sync.Mutex // guards quotes
-	quotes  []time.Time
+	mu       sync.Mutex // one payment at a time: they share Checkout's transaction numbers
+	printMu  sync.Mutex // one pass of Fulfill at a time
+	quoteMu  sync.Mutex // guards quotes
+	quotes   []time.Time
+	statusMu sync.Mutex // guards status
+	status   map[string]any
 }
 
 // Recipient is who a printed order ships to, as the buyer gives it.
@@ -175,33 +181,34 @@ func (s *Shop) sellable(id string) (l shop.Listing, limit int64, limitSeq int, e
 }
 
 // PlacePrintOrder opens an order for a printed product, once Printify has said what it would cost.
-// The shop is not locked while Printify answers, so a slow answer holds nobody else up.
-func (s *Shop) PlacePrintOrder(listingID string, to Recipient) (map[string]any, string, error) {
+// The shop is not locked while Printify answers, so a slow answer holds nobody else up. There is no
+// status token: what the buyer typed in is never sent back out.
+func (s *Shop) PlacePrintOrder(listingID string, to Recipient) (map[string]any, error) {
 	w := s.Wallet
 	if w == nil {
-		return nil, "", &UserError{"printed products are not on sale"}
+		return nil, &UserError{"printed products are not on sale"}
 	}
 	if why := to.tidy(); why != "" {
-		return nil, "", &UserError{why}
+		return nil, &UserError{why}
 	}
 	s.mu.Lock()
 	l, _, _, err := s.sellable(listingID)
 	s.mu.Unlock()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if !w.takeQuote(s.now()) {
-		return nil, "", &BusyError{"many people are ordering; try again in a minute", true}
+		return nil, &BusyError{"many people are ordering; try again in a minute", true}
 	}
 	cost, err := w.Printer.Quote(to.address(), l.VendorID, l.Variant)
 	var pe *printorder.Error
 	switch {
 	case errors.Is(err, printorder.ErrUnavailable):
-		return nil, "", &UserError{"our printer cannot make or ship this product now"}
+		return nil, &UserError{"our printer cannot make or ship this product now"}
 	case errors.As(err, &pe) && !pe.Retryable() && pe.Status != http.StatusUnauthorized && pe.Status != http.StatusForbidden:
-		return nil, "", &UserError{"our printer cannot ship to that address; check it and try again"}
+		return nil, &UserError{"our printer cannot ship to that address; check it and try again"}
 	case err != nil:
-		return nil, "", &BusyError{"our printer cannot price this order now; try again in a minute", false}
+		return nil, &BusyError{"our printer cannot price this order now; try again in a minute", false}
 	}
 	// Printify's quote has no tax: set some aside, rounded up, so that a paid order fits the limit.
 	cost.Tax = ((cost.Item+cost.Shipping)*w.TaxPercent + 99) / 100
@@ -210,17 +217,17 @@ func (s *Shop) PlacePrintOrder(listingID string, to Recipient) (map[string]any, 
 	defer s.mu.Unlock()
 	l, limit, limitSeq, err := s.sellable(listingID) // it may have changed while Printify answered
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if cost.Total() > limit {
-		return nil, "", &UserError{"making and shipping this order would cost more than the store allows, so it cannot be sold"}
+		return nil, &UserError{"making and shipping this order would cost more than the store allows, so it cannot be sold"}
 	}
 	ship := to.fields()
 	text, err := jcs.Marshal(ship)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return s.openOrder(map[string]any{"kind": shop.PrintKind, "id": l.ID, "title": l.Title, "price_cents": l.PriceCents,
+	view, _, err := s.openOrder(map[string]any{"kind": shop.PrintKind, "id": l.ID, "title": l.Title, "price_cents": l.PriceCents,
 		"product_seq": l.ProductSeq, "authorization_seq": l.AuthorizationSeq, "listed_seq": l.ListedSeq,
 		"printify_product_id": l.VendorID, "variant_id": l.Variant}, l.PriceCents, map[string]any{"ship_to": ship},
 		func(id string) map[string]any {
@@ -228,6 +235,7 @@ func (s *Shop) PlacePrintOrder(listingID string, to Recipient) (map[string]any, 
 				"quote": map[string]any{"item_cents": cost.Item, "shipping_cents": cost.Shipping,
 					"tax_allowance_cents": cost.Tax, "total_cents": cost.Total(), "limit_cents": limit, "limit_seq": limitSeq}}
 		})
+	return view, err
 }
 
 // recipient reads an order's recipient back, with a withheld marker of it and what opens it, for
@@ -376,18 +384,36 @@ func (s *Shop) confirmPrint(o *shop.Sale, printifyID string) map[string]any {
 	return out
 }
 
+// NeedsAttention lists the printed orders a person must look at, for /identity, also while the
+// wallet store is off.
+func (s *Shop) NeedsAttention() []any {
+	out := []any{}
+	for _, x := range shop.NeedAttention(s.Office.Store.All()) {
+		out = append(out, map[string]any{"order_id": x.OrderID, "seq": x.Seq, "needs": x.Needs})
+	}
+	return out
+}
+
 // walletView is the wallet store's setup and state, for /identity.
 func (s *Shop) walletView() map[string]any {
 	all := s.Office.Store.All()
 	open, seq := shop.StoreOpen(all)
-	need := []any{}
-	for _, x := range shop.NeedAttention(all) {
-		need = append(need, map[string]any{"order_id": x.OrderID, "seq": x.Seq, "needs": x.Needs})
-	}
 	v := map[string]any{"enabled": true, "open": open, "printer": s.Wallet.Printer.Host(), "tax_percent": s.Wallet.TaxPercent,
-		"quotes_per_minute": s.Wallet.QuotesPerMinute, "needs_attention": need}
+		"quotes_per_minute": s.Wallet.QuotesPerMinute, "needs_attention": s.NeedsAttention()}
 	if seq >= 0 {
 		v["decision_seq"] = seq
 	}
+	if limit, at, ok := approval.ShopLimit(all, approval.WalletMaxCost); ok {
+		v["cost_limit"] = map[string]any{"cents": limit, "seq": at}
+	}
+	checkout := map[string]any{"address": s.Wallet.Checkout.Hex()}
+	s.Wallet.statusMu.Lock()
+	for k, x := range s.Wallet.status {
+		if x != nil {
+			checkout[k] = x
+		}
+	}
+	s.Wallet.statusMu.Unlock()
+	v["checkout_account"] = checkout
 	return v
 }

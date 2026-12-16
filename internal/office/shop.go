@@ -56,7 +56,8 @@ type Shop struct {
 	// Treasury receives swept payments (sweep.go); nil leaves payments at the order addresses.
 	Treasury *eth.Account
 	// DomainSeparator is the token's EIP-712 domain, checked against the chain at startup.
-	DomainSeparator []byte
+	DomainSeparator           []byte
+	DomainName, DomainVersion string // what DomainSeparator was made from
 	// Wallet sells printed products too; nil when that is off.
 	Wallet *Wallet
 
@@ -359,6 +360,7 @@ func (s *Shop) Order(id, token string) (map[string]any, error) {
 	case o.resultSeq >= 0:
 		view["status"] = "expired"
 	}
+	paymentStatus(all, id, view)
 	if token != "" {
 		rec, err := s.Vault.Load(id)
 		if err != nil {
@@ -369,9 +371,7 @@ func (s *Shop) Order(id, token string) (map[string]any, error) {
 		if subtle.ConstantTimeCompare(h[:], want) != 1 {
 			return nil, &UserError{"wrong status token"}
 		}
-		if o.kind != shop.PrintKind { // the buyer's address is never sent back out
-			view["inscription"] = rec["inscription"]
-		}
+		view["inscription"] = rec["inscription"]
 	}
 	return view, nil
 }
@@ -472,10 +472,11 @@ func (s *Shop) Watch(maxChunks int) error {
 	return errors.Join(errs...)
 }
 
-// missedPayment says whether a printed order's address holds more than the scan has credited to
-// it, so the order must not expire yet: the node's event logs can trail its balances.
+// missedPayment says whether an order's address holds more than the scan has credited to it, so the
+// order must not expire yet: the node's event logs can trail its balances. Asked for printed
+// orders and for any order whose payment the office submitted.
 func (s *Shop) missedPayment(o *order, p *payment) (bool, error) {
-	if o.kind != shop.PrintKind {
+	if o.kind != shop.PrintKind && !submitted(s.Office.Store.All(), o.id) {
 		return false, nil
 	}
 	bal, err := s.RPC.TokenBalance(s.Token, o.payTo)

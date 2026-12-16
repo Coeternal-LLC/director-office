@@ -320,6 +320,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /shop/products", s.shopProducts)
 	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
 	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
+	s.walletRoutes(mux)
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	s.cardRoutes(mux)
 	return mux

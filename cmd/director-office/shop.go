@@ -18,6 +18,8 @@ package main
 //	GET  /shop/products              products for sale
 //	POST /shop/orders                {"product_id": "...", "inscription": "..."}; public
 //	GET  /shop/orders/{id}           status; with ?token=<status token>, the inscription too
+//
+// It can also sell printed products: see wallet.go.
 
 import (
 	"bytes"
@@ -28,6 +30,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/internal/dstack"
@@ -110,20 +113,27 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 		log.Printf("shop: sweeping off: %v", err)
 		return sh, ""
 	}
-	want := eth.DomainSeparator(envOr(env, "SHOP_TOKEN_NAME", "USDC"), envOr(env, "SHOP_TOKEN_VERSION", "2"), baseSepolia, token)
+	name, version := envOr(env, "SHOP_TOKEN_NAME", "USDC"), envOr(env, "SHOP_TOKEN_VERSION", "2")
+	want := eth.DomainSeparator(name, version, baseSepolia, token)
 	got, err := rpc.TokenDomainSeparator(token)
 	if err != nil || !bytes.Equal(got, want) {
 		log.Printf("shop: sweeping off: the token's domain separator does not match (%v)", err)
 		return sh, ""
 	}
-	sh.Treasury, sh.DomainSeparator = treasury, want
+	sh.Treasury, sh.DomainSeparator, sh.DomainName, sh.DomainVersion = treasury, want, name, version
 	return sh, ""
 }
 
 func (s *server) shopLoop() {
 	for {
+		if err := s.shop.SettlePending(); err != nil {
+			log.Printf("shop payments: %v", err)
+		}
 		if err := s.shop.Watch(30); err != nil {
 			log.Printf("shop: %v", err)
+		}
+		if err := s.shop.Fulfill(); err != nil {
+			log.Printf("shop printing: %v", err)
 		}
 		if err := s.shop.Sweep(); err != nil {
 			log.Printf("shop sweep: %v", err)
@@ -138,6 +148,9 @@ func (s *server) shopInfo() any {
 	}
 	d := s.shop.Describe()
 	d["enabled"] = true
+	if s.shop.Wallet == nil {
+		d["wallet"] = s.walletInfo()
+	}
 	return d
 }
 
@@ -156,7 +169,18 @@ func shopError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": ue.Msg})
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+	var be *office.BusyError
+	if errors.As(err, &be) {
+		code := http.StatusServiceUnavailable
+		if be.Limited {
+			code = http.StatusTooManyRequests
+		}
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, code, map[string]any{"detail": be.Msg})
+		return
+	}
+	log.Printf("shop: %v", err) // it can name the RPC endpoint, so buyers are not shown it
+	writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "something went wrong in the shop; try again"})
 }
 
 func (s *server) shopProducts(w http.ResponseWriter, _ *http.Request) {
@@ -174,6 +198,10 @@ func (s *server) shopPlaceOrder(w http.ResponseWriter, r *http.Request) {
 	v, derr := jcs.Decode(raw)
 	body, _ := v.(map[string]any)
 	pid, pok := body["product_id"].(string)
+	if err == nil && derr == nil && strings.HasPrefix(pid, shop.PrintIDPrefix) {
+		s.placePrintOrder(w, pid, body["ship_to"])
+		return
+	}
 	text, tok := body["inscription"].(string)
 	if err != nil || derr != nil || !pok || !tok {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": `body must be {"product_id": string, "inscription": string}`})
