@@ -1,5 +1,5 @@
-// Package printorder places one print-on-demand order with Printify for a paid card sale. It
-// only creates orders; in a shop set to manual order approval they wait on hold, uncharged, until
+// Package printorder places one print-on-demand order with Printify for a paid sale, by card or
+// from a wallet, and says beforehand what one would cost. It only creates orders; in a shop set to manual order approval they wait on hold, uncharged, until
 // a person or a later reviewed step sends them to production. It cannot send to production.
 //
 // It is deliberately small and separate from the Printify toolset (feature/printify-orders), which
@@ -45,6 +45,13 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("printify %d: %s", e.Status, e.Message) }
+
+// ErrAnswer means Printify accepted the call but its answer made no sense; after CreateOrder, it
+// may hold the order.
+var ErrAnswer = errors.New("printorder: Printify's answer could not be read")
+
+// ErrUnavailable means Printify does not offer that product or variant now.
+var ErrUnavailable = errors.New("printorder: that product or variant is not available")
 
 // Retryable says whether the same order may still go through later.
 func (e *Error) Retryable() bool { return e.Status == 429 || e.Status >= 500 }
@@ -132,7 +139,10 @@ func (c *Client) do(method, path string, body, out any) error {
 	if out == nil {
 		return nil
 	}
-	return json.Unmarshal(raw, out)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return ErrAnswer
+	}
+	return nil
 }
 
 // CreateOrder places one item for one address, with no shipping emails from Printify. externalID
@@ -154,9 +164,82 @@ func (c *Client) CreateOrder(externalID, label string, a Address, productID stri
 		return "", err
 	}
 	if !validID(out.ID) {
-		return "", errors.New("printorder: Printify answered without an order id")
+		return "", ErrAnswer
 	}
 	return out.ID, nil
+}
+
+// Cost is what one print order costs, in cents. A quote has no tax: Printify only says it once the
+// order exists.
+type Cost struct{ Item, Shipping, Tax int64 }
+
+// Total is the whole cost.
+func (c Cost) Total() int64 { return c.Item + c.Shipping + c.Tax }
+
+// Quote is what one item costs to make and to ship to a by the standard method.
+func (c *Client) Quote(a Address, productID string, variantID int64) (Cost, error) {
+	if !validID(productID) || variantID <= 0 {
+		return Cost{}, ErrUnavailable
+	}
+	var p struct {
+		Variants []struct {
+			ID        int64 `json:"id"`
+			Cost      int64 `json:"cost"`
+			Enabled   bool  `json:"is_enabled"`
+			Available *bool `json:"is_available"`
+		} `json:"variants"`
+	}
+	if err := c.do("GET", "/v1/shops/"+c.shop+"/products/"+productID+".json", nil, &p); err != nil {
+		var pe *Error
+		if errors.As(err, &pe) && pe.Status == http.StatusNotFound {
+			return Cost{}, ErrUnavailable
+		}
+		return Cost{}, err
+	}
+	var q Cost
+	for _, v := range p.Variants {
+		if v.ID == variantID && v.Enabled && (v.Available == nil || *v.Available) {
+			q.Item = v.Cost
+		}
+	}
+	if q.Item <= 0 {
+		return Cost{}, ErrUnavailable
+	}
+	var ship struct {
+		Standard *int64 `json:"standard"`
+	}
+	if err := c.do("POST", "/v1/shops/"+c.shop+"/orders/shipping.json", map[string]any{"address_to": a,
+		"line_items": []any{map[string]any{"product_id": productID, "variant_id": variantID, "quantity": 1}}}, &ship); err != nil {
+		return Cost{}, err
+	}
+	if ship.Standard == nil || *ship.Standard < 0 {
+		return Cost{}, ErrUnavailable
+	}
+	q.Shipping = *ship.Standard
+	return q, nil
+}
+
+// Order reads an order back: its status and what it really costs.
+func (c *Client) Order(id string) (status string, cost Cost, err error) {
+	if !validID(id) {
+		return "", Cost{}, fmt.Errorf("printorder: order id %q is not valid", id)
+	}
+	var o struct {
+		Status   string `json:"status"`
+		Shipping int64  `json:"total_shipping"`
+		Tax      int64  `json:"total_tax"`
+		Lines    []struct {
+			Cost int64 `json:"cost"`
+		} `json:"line_items"`
+	}
+	if err := c.do("GET", "/v1/shops/"+c.shop+"/orders/"+id+".json", nil, &o); err != nil {
+		return "", Cost{}, err
+	}
+	cost = Cost{Shipping: o.Shipping, Tax: o.Tax}
+	for _, l := range o.Lines {
+		cost.Item += l.Cost
+	}
+	return o.Status, cost, nil
 }
 
 func validID(id string) bool {

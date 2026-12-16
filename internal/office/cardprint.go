@@ -144,7 +144,7 @@ func (o *Office) placePrint(p CardPrinter, j printJob) error {
 	case perr == nil:
 		done["reference"] = pid
 		out["printify_order_id"], out["status"] = pid, "on hold"
-	case errors.As(perr, &ne) || errors.As(perr, &pe) && pe.Retryable():
+	case errors.As(perr, &ne) || errors.Is(perr, printorder.ErrAnswer) || errors.As(perr, &pe) && pe.Retryable():
 		outcome = "unknown" // Printify may have taken it; a person checks by external id
 		out["error"] = j.say(perr)
 	default:
