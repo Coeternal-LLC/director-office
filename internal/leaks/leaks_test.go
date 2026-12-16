@@ -78,7 +78,7 @@ func TestShopAddressesArePublicByDecision(t *testing.T) {
 func TestJSONTextReadsAsWhatItSays(t *testing.T) {
 	allow := Allow{Addresses: map[string]bool{}}
 	for _, s := range []string{
-		`{"content":"hello\n@example.com"}`,            // a line break, then a handle
+		`{"content":"hello\n@example.com"}`,           // a line break, then a handle
 		`{"a":"{\"b\":\"import x\\n@app.route()\"}"}`, // Python, JSON twice over
 		`a\qb`, `\`,
 	} {
