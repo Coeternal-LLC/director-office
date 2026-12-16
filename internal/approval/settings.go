@@ -19,6 +19,9 @@ const (
 	CertificateMaxPrice = "certificate_max_price_cents"
 )
 
+// ShopLimitNames are all of them, in name order.
+var ShopLimitNames = []string{CardMaxPrice, CertificateMaxPrice}
+
 // ShopLimit returns the latest value the manager set for a shop limit, in cents, and the seq of
 // the tool result that set it.
 func ShopLimit(all []entry.Entry, name string) (cents int64, seq int, ok bool) {

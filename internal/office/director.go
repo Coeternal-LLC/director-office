@@ -62,7 +62,7 @@ func (o *Office) officeContext(request map[string]any) map[string]any {
 		c["operating_parameters"] = map[string]any{"in_force": false, "effect": "the manager can use no tool"}
 	}
 	limits := map[string]any{}
-	for _, n := range []string{approval.CardMaxPrice, approval.CertificateMaxPrice} {
+	for _, n := range approval.ShopLimitNames {
 		if v, seq, ok := approval.ShopLimit(all, n); ok {
 			limits[n] = map[string]any{"cents": v, "set_at_seq": seq}
 		} else {

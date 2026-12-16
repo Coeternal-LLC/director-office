@@ -8,7 +8,6 @@ package limits
 
 import (
 	"fmt"
-	"sort"
 
 	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
@@ -82,9 +81,7 @@ func (l *Limits) Run(c tools.Call) (tools.Result, error) {
 	case "read_shop_limits":
 		all := l.log.All()
 		out := map[string]any{}
-		names := []string{approval.CardMaxPrice, approval.CertificateMaxPrice}
-		sort.Strings(names)
-		for _, n := range names {
+		for _, n := range approval.ShopLimitNames {
 			if v, seq, ok := approval.ShopLimit(all, n); ok {
 				out[n] = map[string]any{"cents": v, "set_at_seq": seq}
 			} else {
