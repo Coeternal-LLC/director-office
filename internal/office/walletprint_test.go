@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -237,12 +238,19 @@ func (w *walletStore) noLeaks(extra ...any) {
 	for _, l := range w.Office.Store.Lines(0, w.Office.Store.Len()) {
 		text += string(l)
 	}
-	for _, s := range []string{"Lovelace", "ada@example.com", "Analytical", "19801", "Wilmington"} {
+	for _, s := range []string{"Lovelace", "ada@example.com", "Analytical", "Wilmington"} {
 		if strings.Contains(text, s) {
 			w.t.Errorf("%q is public", s)
 		}
 	}
+	if publicZip.MatchString(text) {
+		w.t.Error("the zip code is public")
+	}
 }
+
+// publicZip finds the buyer's zip code standing alone: the same five digits turn up by chance
+// inside hashes and signatures.
+var publicZip = regexp.MustCompile(`\b19801\b`)
 
 func TestPrintedOrderFromPaymentToHold(t *testing.T) {
 	w := newWalletStore(t)
