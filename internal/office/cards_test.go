@@ -209,7 +209,7 @@ func TestCardTimeoutThenPaid(t *testing.T) {
 		t.Fatalf("completion %v", all[1])
 	}
 	// the session did exist; the buyer paid on it: the payment is still recorded once
-	id := entry.Str(all[0]["reference"])
+	id := entry.Str(all[0]["input"].(map[string]any)["order_id"])
 	sid := "cs_test_" + id
 	fs.pay(sid)
 	if err := c.HandleEvent(event("checkout.session.completed", sid)); err != nil {

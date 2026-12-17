@@ -264,7 +264,7 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 		input["print"] = printTo
 	}
 	intent, err := c.Office.append(map[string]any{"kind": "intent", "operation": "create", "action": CardOrderAction,
-		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "reference": id, "input": input})
+		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "input": input})
 	if err != nil {
 		return "", "", err
 	}

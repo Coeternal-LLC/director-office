@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/internal/private"
 )
@@ -212,6 +213,10 @@ func TestAdoptGitHubApp(t *testing.T) {
 	}
 	if _, _, refused, _ := o.AdoptGitHubApp("code3"); refused == "" {
 		t.Fatal("a second App must be refused")
+	}
+
+	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
+		t.Fatal(p)
 	}
 
 	// a restart reopens the sealed key; a different seal key cannot
