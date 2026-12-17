@@ -217,6 +217,19 @@ func TestResolve(t *testing.T) {
 	if st := s.read(); len(st["needs_a_person"].([]any)) != 0 || fmt.Sprint(st["orders"]) != "map[resolved:1]" {
 		t.Fatalf("%v", st)
 	}
+	// Refunded, then printed: possible, but only by saying so twice.
+	if err := resolve("retry"); err == nil || !strings.Contains(err.Error(), "reopen it first") {
+		t.Fatal("a settled order was sent to print again", err)
+	}
+	if err := resolve("reopen"); err != nil || len(s.read()["needs_a_person"].([]any)) != 1 {
+		t.Fatal(err, s.read())
+	}
+	if resolve("reopen") == nil {
+		t.Fatal("an open order has nothing to reopen")
+	}
+	if err := resolve("retry"); err != nil || fmt.Sprint(s.read()["orders"]) != "map[paid:1]" {
+		t.Fatal(err, s.read()["orders"])
+	}
 }
 
 // The two examples in AWS's "Authenticating Requests: Using the Authorization Header" for S3.
