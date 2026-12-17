@@ -13,6 +13,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
+	"github.com/Coeternal-LLC/director-office/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
@@ -315,13 +316,80 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				return intent, nil, err
 			}
 			done = append(done, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
-			content, _ := json.Marshal(tr["output"])
+			// The manager sees what its tool returned; the log redacts personal data in it (redactManager).
+			seen, _ := o.Guard.Clean(output)
+			content, _ := json.Marshal(seen)
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(content)})
 		}
 	}
 	result, err = finish("failure", map[string]any{"error": fmt.Sprintf("stopped after %d steps", m.MaxSteps),
 		"tool_calls": done}, nil)
 	return intent, result, err
+}
+
+// redactManager takes personal data (internal/leaks) out of a manager entry before it is signed.
+// A shell prints whatever it prints, such as the addresses in a git log, and a signed entry
+// holding one would stop the public log. Each changed part keeps a withheld marker for its
+// original, which goes in the entry's private file. Task intents are left alone: they hold the
+// office's brief and the caller's own words.
+func (o *Office) redactManager(fields map[string]any, part *priv.Part) (map[string]any, *priv.Part, error) {
+	allow := leaks.Allow{Addresses: map[string]bool{}, Emails: map[string]bool{}}
+	allow.AllowAttested(o.Store.All())
+	if o.Manager != nil {
+		if b, err := o.Manager.brief(); err == nil {
+			allow.AllowText(b)
+		}
+	}
+	plain, err := jcs.Plain(fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(leaks.Scan("", plain, allow)) == 0 {
+		return fields, part, nil
+	}
+	f := plain.(map[string]any)
+	p := priv.Part{}
+	if part != nil {
+		p = *part
+	}
+	redact := func(in map[string]any, key, original string) error {
+		if in[key] == nil || len(leaks.Scan("", in[key], allow)) == 0 {
+			return nil
+		}
+		marker, opening, err := priv.Commit(in[key])
+		if err != nil {
+			return err
+		}
+		in[key] = leaks.Redact(in[key], allow)
+		if m, ok := in[key].(map[string]any); ok && original == "" {
+			m["original"] = marker
+		} else {
+			in[original] = marker
+		}
+		p.Openings = append(p.Openings, opening)
+		return nil
+	}
+	if err := redact(f, "input", ""); err != nil {
+		return nil, nil, err
+	}
+	if f["kind"] == "intent" && f["input"] != nil { // an intent's reference is its input's hash
+		if f["reference"], err = jcs.Hash(f["input"]); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := redact(f, "output", ""); err != nil {
+		return nil, nil, err
+	}
+	if mc, ok := f["model_call"].(map[string]any); ok {
+		if err := redact(mc, "response", "response_original"); err != nil {
+			return nil, nil, err
+		}
+		if body := mc["request_body"]; body != nil && len(leaks.Scan("", body, allow)) != 0 {
+			p.RequestBody = body // request_sha256 still commits to it
+			mc["request_body"], mc["request_body_public"] = nil, leaks.Redact(body, allow)
+		}
+	}
+	return f, &p, nil
 }
 
 func firstMessage(resp any) map[string]any {

@@ -82,6 +82,12 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 	if cleaned, n := o.Guard.Clean(map[string]any(fields)); n > 0 {
 		fields = cleaned.(map[string]any)
 	}
+	if fields["role"] == "manager" && (fields["action"] != ManagerTaskAction || fields["kind"] != "intent") {
+		var err error
+		if fields, part, err = o.redactManager(fields, part); err != nil {
+			return nil, err
+		}
+	}
 	e := map[string]any{}
 	for _, f := range entry.Fields {
 		e[f] = nil

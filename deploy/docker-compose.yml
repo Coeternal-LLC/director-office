@@ -29,6 +29,11 @@ services:
       GITHUB_OIDC_REQUESTERS: '[{"name":"ship","repository":"Coeternal-LLC/director-office","workflow_ref":"Coeternal-LLC/director-office/.github/workflows/ship.yml@refs/heads/main","ref":"refs/heads/main","environment":"production"}]'
       # Toolset secrets, one block per toolset in name order (docs/FEATURES.md)
       # toolset: browser
+      # toolset: computer
+      # Set once manager-computer is deployed in Coeternal Core (no workers.dev subdomain there yet);
+      # empty keeps the toolset off.
+      COMPUTER_URL: ""
+      COMPUTER_TOKEN: ${COMPUTER_TOKEN}
       # cards (cmd/director-office/cards.go): off unless CARDS=sandbox
       CARDS: ${CARDS:-}
       CARDS_CANCEL_URL: ${CARDS_CANCEL_URL:-}

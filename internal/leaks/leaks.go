@@ -40,6 +40,8 @@ var patterns = []struct {
 
 var address = regexp.MustCompile(`(?i)(?:^|[^0-9a-f])(0x[0-9a-f]{40})(?:[^0-9a-f]|$)`)
 
+var bareAddress = regexp.MustCompile(`(?i)0x[0-9a-f]{40}\b`)
+
 // Allow is what may appear.
 type Allow struct {
 	Addresses map[string]bool // lowercased
@@ -189,6 +191,65 @@ func Scan(where string, v any, allow Allow) []Finding {
 		}
 	}
 	walk("", v)
+	return out
+}
+
+// Redact returns v with everything Scan would flag replaced by a note of what it was. JSON text
+// inside a string is redacted as JSON, so it still parses.
+func Redact(v any, allow Allow) any {
+	switch t := v.(type) {
+	case string:
+		return redactText(t, allow)
+	case map[string]any:
+		if t["withheld"] != nil && t["commitment"] != nil {
+			return t
+		}
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[redactText(k, allow)] = Redact(x, allow)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = Redact(x, allow)
+		}
+		return out
+	}
+	return v
+}
+
+func redactText(s string, allow Allow) string {
+	if len(Scan("", s, allow)) == 0 {
+		return s
+	}
+	if c := strings.TrimSpace(s); strings.HasPrefix(c, "{") || strings.HasPrefix(c, "[") {
+		if inner, err := jcs.Decode([]byte(c)); err == nil {
+			if b, err := jcs.Encode(Redact(inner, allow)); err == nil && len(Scan("", string(b), allow)) == 0 {
+				return string(b)
+			}
+		}
+	}
+	out := s
+	for _, p := range patterns {
+		out = p.re.ReplaceAllStringFunc(out, func(m string) string {
+			if p.what == "email address" && allow.Emails[strings.ToLower(m)] {
+				return m
+			}
+			return " [withheld: " + p.what + "] "
+		})
+	}
+	if allow.Addresses != nil {
+		out = bareAddress.ReplaceAllStringFunc(out, func(m string) string {
+			if allow.Addresses[strings.ToLower(m)] {
+				return m
+			}
+			return "[withheld: address that is not the company's]"
+		})
+	}
+	if len(Scan("", out, allow)) != 0 { // hidden by escapes: give up the whole text
+		return "[withheld: text that may hold personal data]"
+	}
 	return out
 }
 
