@@ -47,7 +47,8 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
   - the manager's `read_store`
   - every audit, as the check "paid store orders settled", until resolved
 - An order paid more than its price is printed like any other, and the rest is listed as a refund owed. Amounts under a cent are only shown in the payment
-- `resolve_store_order` records how it was settled: `retry` (the office places the print order once more), `refunded`, `fulfilled` or `other`
+- `resolve_store_order` records how it was settled: `retry` (the office places the print order once more), `refunded`, `fulfilled`, `other` or `reopen`
+  - an order already settled must be reopened before a retry, so that nobody gets a refund and the goods by mistake
   - before a retry, look in Printify for the order's external id, `coeternal-shop-<order id>`
 - The office cannot send a refund yet: paid USDC goes to the treasury, whose key is only in the TEE
 

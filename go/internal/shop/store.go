@@ -294,6 +294,8 @@ func Sales(all []entry.Entry) []*Sale {
 			case s == nil || s.Resolvable(entry.Str(r["resolution"])) != nil:
 			case r["resolution"] == "retry":
 				s.State, s.Needs = SalePaid, ""
+			case r["resolution"] == "reopen":
+				s.State, s.Needs = SaleNeeds, "a person: it was settled before and has been reopened; a retry would print it on top of that"
 			case s.State == SaleHeld && s.owes != "": // the print order was never in question
 				s.owes = ""
 			default:
@@ -315,7 +317,7 @@ func joinNeeds(a, b string) string {
 }
 
 // Resolutions are what resolve_store_order may record.
-var Resolutions = []string{"retry", "refunded", "fulfilled", "other"}
+var Resolutions = []string{"retry", "refunded", "fulfilled", "other", "reopen"}
 
 // Resolvable says why an order cannot be resolved this way now; nil means it can.
 func (s *Sale) Resolvable(resolution string) error {
@@ -328,6 +330,10 @@ func (s *Sale) Resolvable(resolution string) error {
 		return fmt.Errorf("resolution must be one of: %s", strings.Join(Resolutions, ", "))
 	case s.State != SaleNeeds && s.State != SaleHeld && s.State != SaleResolved:
 		return fmt.Errorf("order %s is %q: there is nothing to resolve", s.OrderID, s.State)
+	case resolution == "reopen" && s.State != SaleResolved:
+		return fmt.Errorf("order %s is %q, not settled: there is nothing to reopen", s.OrderID, s.State)
+	case resolution == "retry" && s.State == SaleResolved:
+		return fmt.Errorf("order %s is already settled (refunded, fulfilled or other): a retry would print it as well. If that is what you want, reopen it first", s.OrderID)
 	case resolution == "retry" && s.PaidSeq == 0:
 		return fmt.Errorf("order %s was not paid in full, so it cannot be printed", s.OrderID)
 	case resolution == "retry" && s.PrintifyID != "":

@@ -92,7 +92,8 @@ func (s *Storefront) Specs() []tools.Spec {
 			Params:      map[string]any{}},
 		{Name: "resolve_store_order", Operation: "update",
 			Description: "Record how an order that needed a person was settled. It moves no money and sends nothing. retry makes the office place " +
-				"the print order again: only after checking that Printify has no order with that external id. Public: no names, emails or wallet addresses.",
+				"the print order again: only after checking that Printify has no order with that external id. reopen undoes a settlement; " +
+				"an order already settled needs it before a retry, since the buyer could get both a refund and the goods. Public: no names, emails or wallet addresses.",
 			Params: map[string]any{"order_id": tools.String("the order's id"),
 				"resolution": map[string]any{"type": "string", "enum": shop.Resolutions, "description": "what was done"},
 				"note":       tools.String("what happened, for the public log"),
