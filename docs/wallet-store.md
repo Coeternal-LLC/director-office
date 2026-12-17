@@ -38,12 +38,12 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 
 ## Printing
 - Each paid order gets one Printify order, created on hold. The office never sends it to production, since printing costs real money and the payment was test USDC; buyers are told so before they pay. A person can send one from Printify. Doing it here is a later reviewed change
-- The office then reads the order back, and flags one that costs more than the limit it was sold under or is not on hold
+- The office then reads the order back, and flags one that costs more than the limit it was sold under, has no cost yet, or is not on hold
 
 ## When something goes wrong
 - A paid order is never dropped and never holds up the next one; a slow Printify or a busy checkout does not hold up the payment watcher
 - One that cannot be printed, one Printify did not answer about, and one that expired with a part payment are logged with `needs`, and are listed in
-  - `/identity` (`shop.wallet.needs_attention`)
+  - `/identity` (`shop.wallet.needs_attention`); while the store is off, with every paid order that has no print order yet
   - the manager's `read_store`
   - every audit, as the check "paid store orders settled", until resolved
 - `resolve_store_order` records how it was settled: `retry` (the office places the print order once more), `refunded`, `fulfilled` or `other`

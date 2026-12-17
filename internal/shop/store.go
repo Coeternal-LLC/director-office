@@ -319,17 +319,6 @@ func (s *Sale) Resolvable(resolution string) error {
 	return nil
 }
 
-// NeedAttention are the printed orders a person must look at.
-func NeedAttention(all []entry.Entry) []*Sale {
-	var out []*Sale
-	for _, s := range Sales(all) {
-		if s.State == SaleNeeds {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // StoreSettings are the wallet store's own settings, read the same way by the office and the
 // storefront toolset.
 type StoreSettings struct {

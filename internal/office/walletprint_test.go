@@ -456,8 +456,9 @@ func TestPrintInterruptedByAStop(t *testing.T) {
 
 func TestPrintThatLooksWrongIsFlaggedNotRefused(t *testing.T) {
 	for want, set := range map[string]func(*storePrinter){
-		"above the limit": func(p *storePrinter) { p.real = printorder.Cost{Item: 1200, Shipping: 500, Tax: 400} },
-		"not on hold":     func(p *storePrinter) { p.status = "sending-to-production" },
+		"above the limit":  func(p *storePrinter) { p.real = printorder.Cost{Item: 1200, Shipping: 500, Tax: 400} },
+		"did not say what": func(p *storePrinter) { p.real = printorder.Cost{} },
+		"not on hold":      func(p *storePrinter) { p.status = "sending-to-production" },
 	} {
 		w := newWalletStore(t)
 		set(w.printer)
@@ -645,5 +646,26 @@ func TestSlowPrintingHoldsUpNeitherPaymentsNorCertificates(t *testing.T) {
 	close(w.printer.hang)
 	if err := <-printed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A paid order is listed for a person while the wallet store is off, and printed once it is on again.
+func TestPaidOrderIsListedWhileTheStoreIsOff(t *testing.T) {
+	w := newWalletStore(t)
+	id := w.paid()
+	if need := w.NeedsAttention(); len(need) != 0 {
+		t.Fatal(need)
+	}
+	wallet := w.Wallet
+	w.Shop.Wallet = nil
+	if err := w.Fulfill(); err != nil {
+		t.Fatal(err)
+	}
+	if need := w.NeedsAttention(); len(need) != 1 || need[0].(map[string]any)["order_id"] != id {
+		t.Fatal(need)
+	}
+	w.Shop.Wallet = wallet
+	if err := w.Fulfill(); err != nil || w.status(id) != shop.SaleHeld || len(w.NeedsAttention()) != 0 {
+		t.Fatal(err, w.status(id), w.NeedsAttention())
 	}
 }

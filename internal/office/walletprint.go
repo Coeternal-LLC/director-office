@@ -11,7 +11,7 @@ package office
 //     production here, as for card sales (cardprint.go).
 //
 // Nothing stops a paid order on cost. What cannot be printed, or looks wrong once it is ordered, is
-// logged as needing a refund or a person, and stays listed (shop.NeedAttention) until the manager
+// logged as needing a refund or a person, and stays listed (NeedsAttention) until the manager
 // records how it was settled.
 
 import (
@@ -385,6 +385,8 @@ func (s *Shop) confirmPrint(o *shop.Sale, printifyID string) map[string]any {
 	switch {
 	case status != "on-hold" && status != "pending":
 		out["needs"] = fmt.Sprintf("a person: Printify shows the order as %q, not on hold", status)
+	case cost.Item <= 0:
+		out["needs"] = "a person: Printify did not say what the order costs; look there before sending it to production"
 	case cost.Total() > o.LimitCents:
 		out["needs"] = fmt.Sprintf("a person: it costs %d cents, above the limit of %d it was sold under; it is on hold and not charged",
 			cost.Total(), o.LimitCents)
@@ -392,12 +394,18 @@ func (s *Shop) confirmPrint(o *shop.Sale, printifyID string) map[string]any {
 	return out
 }
 
-// NeedsAttention lists the printed orders a person must look at, for /identity, also while the
-// wallet store is off.
+// NeedsAttention lists the printed orders a person must look at, for /identity. While the wallet
+// store is off nobody prints, so the paid orders that wait for it are listed too.
 func (s *Shop) NeedsAttention() []any {
 	out := []any{}
-	for _, x := range shop.NeedAttention(s.Office.Store.All()) {
-		out = append(out, map[string]any{"order_id": x.OrderID, "seq": x.Seq, "needs": x.Needs})
+	for _, x := range shop.Sales(s.Office.Store.All()) {
+		needs := x.Needs
+		if needs == "" && x.State == shop.SalePaid && s.Wallet == nil {
+			needs = shop.NeedsRefund + ", and the wallet store is off; turned on again, it places the order"
+		}
+		if needs != "" {
+			out = append(out, map[string]any{"order_id": x.OrderID, "seq": x.Seq, "needs": needs})
+		}
 	}
 	return out
 }
