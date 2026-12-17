@@ -326,3 +326,22 @@ func TestEmptyWalletsHoldNobodyUp(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A little USDC at an order's address, from anyone, does not stop the buyer's signed payment.
+func TestDustDoesNotBlockASignedPayment(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	w.pay(to, 1)
+	if _, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil {
+		t.Fatal(err)
+	}
+	w.settle()
+	if err := w.Watch(30); err != nil || w.status(id) != shop.SalePaid {
+		t.Fatal(err, w.status(id))
+	}
+	full, fullTo := w.order() // the whole price is there, whether or not the watcher has seen it
+	w.chain.pay(fullTo, 1000000, 5000)
+	if _, err := w.SettleOrder(full, w.signed(w.buyer(1000000), full, fullTo, nil)); err == nil || !strings.Contains(err.Error(), "already received") {
+		t.Fatal(err)
+	}
+}
