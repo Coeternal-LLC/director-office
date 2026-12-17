@@ -37,6 +37,15 @@ type tokenChain struct {
 	domain    []byte
 	token     [20]byte
 	txNonce   map[[20]byte]uint64
+	baseFee   int64 // 0: 1000 wei
+	strict    bool  // mine only what offers the base fee and has the sender's next number
+}
+
+func (c *tokenChain) base() int64 {
+	if c.baseFee == 0 {
+		return 1000
+	}
+	return c.baseFee
 }
 
 func (c *tokenChain) tokenBalance(a [20]byte) int64 {
@@ -155,7 +164,7 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "eth_maxPriorityFeePerGas":
 		reply("0x3e8")
 	case "eth_getBlockByNumber":
-		reply(map[string]any{"baseFeePerGas": "0x3e8"})
+		reply(map[string]any{"baseFeePerGas": eth.Quantity(big.NewInt(c.base()))})
 	case "eth_estimateGas":
 		reply("0x15f90")
 	case "eth_getTransactionCount":
@@ -190,6 +199,9 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case c.eth[sender] < 1:
 			fail("insufficient funds for gas")
+			return
+		case c.strict && (tx.Nonce != c.txNonce[sender] || tx.MaxFeePerGas.Int64() < c.base()):
+			reply(eth.Hex(eth.Keccak256(raw))) // taken, but in no block
 			return
 		}
 		c.usedNonce[key] = true

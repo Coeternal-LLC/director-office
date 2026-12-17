@@ -422,3 +422,83 @@ func TestAStrangersUsedPaymentLeavesTheBuyerFree(t *testing.T) {
 		t.Fatal(st, err)
 	}
 }
+
+func (w *walletStore) setBaseFee(wei int64) {
+	w.chain.mu.Lock()
+	w.chain.strict, w.chain.baseFee = true, wei
+	w.chain.mu.Unlock()
+}
+
+// signedPayment places an order and hands in a new buyer's payment for it.
+func (w *walletStore) signedPayment() (id string) {
+	w.t.Helper()
+	id, to := w.order()
+	if _, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil {
+		w.t.Fatal(err)
+	}
+	return id
+}
+
+// A payment whose fee the chain no longer takes is sent again at a higher one, with the same number,
+// so it does not hold up those numbered after it.
+func TestFeeIsRaisedWhenTheBaseFeeOutgrowsIt(t *testing.T) {
+	w := newWalletStore(t)
+	w.setBaseFee(1000)
+	w.drop = 3
+	ids := []string{w.signedPayment(), w.signedPayment()}
+	w.setBaseFee(1900) // still covered: the same transactions are sent again, the first is lost once more
+	if err := w.SettlePending(); err != nil || len(w.sent()[0].txs) != 1 {
+		t.Fatal(err, w.sent()[0])
+	}
+	w.setBaseFee(5000)
+	ids = append(ids, w.signedPayment())
+	w.settle()
+	sent := w.sent()
+	for i, want := range []int{2, 2, 1} {
+		p := sent[i]
+		tx, _, err := eth.DecodeTx(hexBytes(p.raw))
+		if err != nil || p.outcome != "success" || len(p.txs) != want || tx.Nonce != uint64(i) || p.hash != p.txs[want-1].hash {
+			t.Fatalf("payment %d: %v %+v", i, err, p)
+		}
+	}
+	if err := w.Watch(30); err != nil || len(sent) != 3 {
+		t.Fatal(err, len(sent))
+	}
+	for _, id := range ids {
+		if w.status(id) != shop.SalePaid {
+			t.Error(id, w.status(id))
+		}
+	}
+	if c := openIntents(w.Office.Store.All(), w.now().Add(2*time.Hour), time.Hour); !c.Passed {
+		t.Fatalf("%+v", c)
+	}
+	mirrors(t, w.Office, false)
+	w.noLeaks()
+}
+
+// The chain can still take the first transaction after its fee was raised. The payment then counts
+// once, under the hash that was mined.
+func TestFirstTransactionMinedAfterItsFeeWasRaised(t *testing.T) {
+	w := newWalletStore(t)
+	w.setBaseFee(1000)
+	w.drop = 2
+	id := w.signedPayment()
+	first := *w.sent()[0]
+	w.setBaseFee(5000)
+	if err := w.SettlePending(); err != nil || len(w.sent()) != 1 || w.sent()[0].hash == first.hash {
+		t.Fatal(err, w.sent()[0])
+	}
+	w.setBaseFee(1000)
+	if _, err := w.RPC.SendRaw(hexBytes(first.raw)); err != nil {
+		t.Fatal(err)
+	}
+	w.settle()
+	if p := w.sent()[0]; p.outcome != "success" || p.hash != first.hash || !p.txs[0].closed || !p.txs[1].closed {
+		t.Fatalf("%+v", p)
+	}
+	n := w.Office.Store.Len()
+	w.settle()
+	if err := w.Watch(30); err != nil || w.status(id) != shop.SalePaid || w.Office.Store.Len() != n+1 {
+		t.Fatal(err, w.status(id))
+	}
+}

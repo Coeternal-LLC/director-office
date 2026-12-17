@@ -34,6 +34,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 - Sending the exact amount to the order's address works as well
 - The checkout account submits signed payments and pays their gas. It is derived in the TEE and attested at startup, apart from the treasury. `/identity` shows its address, balance, and how much test ETH it needs
   - the signed transaction is logged before it is sent; after a lost answer, a restart or a dropped block, the same one is sent again, so nobody pays twice
+  - when the network's base fee has risen past what that transaction offers, the same payment is signed, logged and sent again at a higher fee, so that it does not hold up the ones after it. Both have the same transaction number, so the chain takes only one
 - Only the payment watcher marks an order paid. A printed order, or one with a submitted payment, does not expire while its address holds USDC the watcher has not counted yet; if that is less than the price, it waits ten more minutes at most, and then expires with the amount in its entry, as a refund owed
 
 ## Printing
@@ -56,7 +57,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 
 ## In the log
 - `shop order`: the product, its approval and listing, the cost worked out and the limit, the payment address; then paid, or expired
-- `shop payment`: a payment the office submitted, with the signed transaction, then its result
+- `shop payment`: a payment the office submitted, with the signed transaction, then its result. One sent again at a higher fee has an entry of its own with `replaces_seq`, and the one the chain did not take gets a result with `mined_instead`
 - `shop print order`: the Printify order, then its id, status and real cost, or what went wrong
 - Buyers' names, emails and addresses are withheld: the log has a commitment, the office keeps the private record (encrypted), and the print order's encrypted private file has a copy. Printify gets the name and address, not the email
 - Printify's error texts are never logged or shown, since they can repeat the address
