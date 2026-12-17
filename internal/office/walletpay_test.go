@@ -397,3 +397,28 @@ func TestAuthorizationHandedInBySomeoneElse(t *testing.T) {
 		t.Fatal(err, w.status(id))
 	}
 }
+
+// A stranger's authorization that was used up says nothing about the buyer's: the order's view names
+// its payer, so the checkout page can tell, and the buyer's own payment is taken.
+func TestAStrangersUsedPaymentLeavesTheBuyerFree(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	stranger := w.buyer(1000000)
+	w.drop = 1
+	st, err := w.SettleOrder(id, w.signed(stranger, id, to, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := OrderNonce(id)
+	w.chain.mu.Lock() // cancelled on the token before the result is written
+	w.chain.mined[st.TxHash] = "0x0"
+	w.chain.usedNonce[eth.Hex(word32(stranger.Address))+eth.Hex(nonce[:])] = true
+	w.chain.mu.Unlock()
+	w.settle()
+	if v, _ := w.Order(id, ""); v["payment"].(map[string]any)["state"] != "already used" || v["payment"].(map[string]any)["payer"] != stranger.Hex() {
+		t.Fatalf("%v", v)
+	}
+	if st, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil || st.State != "submitted" {
+		t.Fatal(st, err)
+	}
+}
