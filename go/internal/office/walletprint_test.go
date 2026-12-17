@@ -568,3 +568,34 @@ func TestCertificatesAreTheSameWithTheWalletStore(t *testing.T) {
 		t.Fatalf("without:\n%s\n\nwith:\n%s", a, b)
 	}
 }
+
+// Everything a wallet order can write is taken by the real mirror, and so passes the log's check.
+func TestMirrorTakesAWholeWalletOrder(t *testing.T) {
+	w := newWalletStore(t)
+	w.Treasury, _ = eth.NewAccount(bytes.Repeat([]byte{9}, 32))
+	w.chain.eth[w.Treasury.Address] = 1e18
+	id, to := w.order()
+	if _, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); err != nil {
+		t.Fatal(err)
+	}
+	w.chain.setHead(1100)
+	if err := errors.Join(w.SettlePending(), w.Watch(30), w.Fulfill()); err != nil || w.status(id) != shop.SaleHeld {
+		t.Fatal(err, w.status(id))
+	}
+	bad, lost := w.paid(), w.paid()
+	w.printer.fail[printExternalID(bad)] = &printorder.Error{Status: 422, Message: "12 Analytical Way"}
+	w.printer.fail[printExternalID(lost)] = printorder.ErrAnswer
+	if err := w.Fulfill(); err == nil || w.status(bad) != shop.SaleNeeds || w.status(lost) != shop.SaleNeeds {
+		t.Fatal(err)
+	}
+	_, part := w.order()
+	w.pay(part, 400000)
+	w.clock = w.TTL + shop.ExpiryGrace + time.Minute
+	if err := errors.Join(w.Watch(30), w.Sweep()); err != nil {
+		t.Fatal(err)
+	}
+	w.tool("resolve_store_order", map[string]any{"order_id": bad, "resolution": "refunded"})
+	w.decide(map[string]any{"kind": shop.StoreKind, "open": false}, "DECISION: authorize")
+	mirrors(t, w.Office, false)
+	w.noLeaks()
+}

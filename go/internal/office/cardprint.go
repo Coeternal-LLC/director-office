@@ -133,7 +133,7 @@ func (o *Office) placePrint(p CardPrinter, j printJob) error {
 		input[k] = v
 	}
 	intent, err := o.appendP(map[string]any{"kind": "intent", "operation": "create", "action": j.action,
-		"role": "service", "system": printSystem, "via": p.Host(), "outcome": "pending", "reference": j.orderID,
+		"role": "service", "system": printSystem, "via": p.Host(), "outcome": "pending",
 		"refers_to": map[string]any{"seq": j.follows, "relation": "follows"}, "input": input}, j.part)
 	if err != nil {
 		return err
