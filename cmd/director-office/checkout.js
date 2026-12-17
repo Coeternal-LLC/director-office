@@ -34,6 +34,7 @@ async function check() {
   const v = await answer(await fetch("/shop/orders/" + order.order_id));
   const unpaid = v.status === "awaiting payment", sent = unpaid && v.payment && v.payment.state;
   status(sent === "submitted" || sent === "settled" ? "Payment sent. Waiting for the chain to confirm it."
+    : sent === "already used" ? "Your signed payment was already used on the chain. If the money moved, this order shows as paid in a moment. If not, it expires and you can place a new one."
     : sent === "failed" ? "The payment failed on chain and no money moved. You can sign again."
     : TEXT[v.status] || v.status);
   if (v.status === "expired") { sessionStorage.removeItem(key); order = null; show(); }
