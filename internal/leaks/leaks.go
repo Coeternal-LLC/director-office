@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -85,6 +86,20 @@ func (a Allow) AllowAttested(es []entry.Entry) {
 	}
 }
 
+// AllowText adds every address and email in text, for text the company itself publishes.
+func (a Allow) AllowText(text string) {
+	for _, m := range address.FindAllStringSubmatch(text, -1) {
+		a.Addresses[strings.ToLower(m[1])] = true
+	}
+	for _, p := range patterns {
+		if p.what == "email address" {
+			for _, m := range p.re.FindAllString(text, -1) {
+				a.Emails[strings.ToLower(m)] = true
+			}
+		}
+	}
+}
+
 // ShopActionPrefix starts the action of the shop's own entries ("shop order", "shop sweep").
 //
 // Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a
@@ -103,6 +118,29 @@ type Finding struct {
 
 func (f Finding) String() string { return fmt.Sprintf("%s: %s (%s)", f.Where, f.What, f.Text) }
 
+// escape is one JSON string escape.
+var escape = regexp.MustCompile(`\\(?:[nrtbf"\\/]|u[0-9A-Fa-f]{4})`)
+
+// unescape undoes JSON string escapes, however deeply nested. The log keeps model requests and
+// tool results as JSON text inside strings, where the escape runs into what follows it: a line
+// break and then "@app.route" looked like the address "n@app.route", and a card number on a new
+// line was missed because an "n" came right before it.
+func unescape(s string) string {
+	for i := 0; i < 8 && strings.Contains(s, `\`); i++ {
+		next := escape.ReplaceAllStringFunc(s, func(m string) string {
+			if u, err := strconv.Unquote(`"` + strings.ReplaceAll(m, `\/`, `/`) + `"`); err == nil {
+				return u
+			}
+			return m
+		})
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
+}
+
 // Scan checks every string in v (keys too), labelling findings with where. Addresses in the
 // shop's own entries are allowed (see ShopActionPrefix).
 func Scan(where string, v any, allow Allow) []Finding {
@@ -112,6 +150,7 @@ func Scan(where string, v any, allow Allow) []Finding {
 	var out []Finding
 	var walk func(path string, x any)
 	check := func(path, s string) {
+		s = unescape(s)
 		for _, p := range patterns {
 			for _, m := range p.re.FindAllString(s, -1) {
 				if p.what == "email address" && allow.Emails[strings.ToLower(m)] {

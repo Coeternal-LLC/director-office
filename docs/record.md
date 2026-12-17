@@ -4,7 +4,9 @@ One public record of everything done on or by the company, in one git repo (`Coe
 
 It holds two kinds of file:
 - entries: signed, public-safe from the start. Anything private is withheld in the entry itself (`{"withheld": "private", "commitment": ...}`, or `request_body_public` beside `request_sha256`), so redaction never changes a signed entry
-- private files: what entries withhold (full model inputs and outputs, customer details, the originals of imported rows), each encrypted to the people who may read the private record: Rachel and the kill switch key holders. Encrypted with post-quantum hybrid keys; each file names its own recipients, so a change of readers applies to files written after it
+- private files: what entries withhold (customer details, previously withheld model requests, the originals of imported rows), each encrypted to the people who may read the private record: Rachel and the kill switch key holders. Encrypted with post-quantum hybrid keys; each file names its own recipients, so a change of readers applies to files written after it
+
+Model requests, answers and reasoning are public by default. The Manager receives the same withheld markers as the public record for private tool values. Only the encrypted tool record contains their originals. Public chat screens questions, browser-supplied history and model responses for common personal data patterns. These checks cannot recognize all private information.
 
 Anyone can copy and check the whole record; only the recipients can read the private files. The TEE's own secret keys never enter either kind of file.
 
