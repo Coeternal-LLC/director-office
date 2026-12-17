@@ -120,11 +120,11 @@ func storeOrders(all []entry.Entry, now time.Time, openAge time.Duration) Check 
 		needs := s.Needs
 		if s.State == shop.SalePaid {
 			t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(all[s.PaidSeq]["time"]))
-			if err != nil || now.Sub(t) < openAge {
-				continue
+			if err == nil && now.Sub(t) >= openAge {
+				needs = strings.TrimSuffix("paid, and no print order has been tried yet; "+needs, "; ")
 			}
-			needs = "paid, and no print order has been tried yet"
-		} else if s.State != shop.SaleNeeds {
+		}
+		if needs == "" {
 			continue
 		}
 		c.Passed = false

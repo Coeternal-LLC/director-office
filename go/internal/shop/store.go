@@ -212,6 +212,10 @@ const (
 // NeedsRefund is what a paid order that could not be printed needs, as the log and the order say it.
 const NeedsRefund = "a refund or a person: the buyer has paid and has no print order"
 
+// OwedFrom is the least money, in base units, that is owed back: one cent. Less can be sent to an
+// order's public address by anyone, at no cost, just to make work; it only shows in the payment.
+var OwedFrom = BaseUnits(1)
+
 // Sale is one printed order as the log tells it.
 type Sale struct {
 	OrderID    string
@@ -221,7 +225,8 @@ type Sale struct {
 	Variant    int64
 	LimitCents int64 // the cost limit it was sold under
 	State      string
-	Needs      string // in state SaleNeeds: what for
+	Needs      string // what a person must do: always set in SaleNeeds, and in any state when an overpayment is owed back
+	owes       string // the overpayment, until it is resolved
 	PaidSeq    int    // the result that recorded the payment; 0 when there is none
 	PrintSeq   int    // the latest print order's intent; 0 when there is none
 	PrintOpen  bool   // that intent has no result yet
@@ -261,7 +266,7 @@ func Sales(all []entry.Entry) []*Sale {
 			s := byOrder[rseq]
 			switch {
 			case e["outcome"] == "success":
-				s.State, s.PaidSeq = SalePaid, seq
+				s.State, s.PaidSeq, s.owes = SalePaid, seq, entry.Str(res["owes"])
 			case res["needs"] != nil:
 				needs(s, "")
 			default:
@@ -289,12 +294,24 @@ func Sales(all []entry.Entry) []*Sale {
 			case s == nil || s.Resolvable(entry.Str(r["resolution"])) != nil:
 			case r["resolution"] == "retry":
 				s.State, s.Needs = SalePaid, ""
+			case s.State == SaleHeld && s.owes != "": // the print order was never in question
+				s.owes = ""
 			default:
-				s.State, s.Needs = SaleResolved, ""
+				s.State, s.Needs, s.owes = SaleResolved, "", ""
 			}
 		}
 	}
+	for _, s := range out {
+		s.Needs = joinNeeds(s.Needs, s.owes)
+	}
 	return out
+}
+
+func joinNeeds(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "; and " + b
 }
 
 // Resolutions are what resolve_store_order may record.

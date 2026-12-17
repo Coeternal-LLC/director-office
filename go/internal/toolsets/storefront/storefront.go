@@ -192,7 +192,7 @@ func (s *Storefront) read() map[string]any {
 		if o.PaidSeq > 0 {
 			sold[o.ListingID]++
 		}
-		if o.State == shop.SaleNeeds {
+		if o.Needs != "" {
 			m := map[string]any{"order_id": o.OrderID, "seq": o.Seq, "listing_id": o.ListingID, "needs": o.Needs}
 			for k, v := range map[string]int{"paid_seq": o.PaidSeq, "print_seq": o.PrintSeq} {
 				if v > 0 {
