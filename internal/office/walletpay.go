@@ -173,7 +173,8 @@ func (s *Shop) payable(id string, a *eth.TransferAuthorization) (o *order, sent 
 			}
 		case p.used && p.payer == from:
 			return nil, nil, nil, &UserError{"this wallet's signed payment was already used on chain; check the order's status"}
-		case p.used: // if it moved the money, that shows in the order's balance
+		case p.used: // if it moved the money, that shows in the order's balance; it cost gas all the same
+			failed++
 		case p.payer != from && p.outcome == "": // for seconds only; two at once could both go through
 			return nil, nil, nil, &BusyError{"another wallet is paying for this order right now; nothing was charged, try again in a minute", false}
 		case p.payer != from:

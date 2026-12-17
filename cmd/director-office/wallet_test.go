@@ -69,13 +69,21 @@ func fakeChain(t *testing.T, chainID string) (*httptest.Server, map[string]bool)
 	return srv, empty
 }
 
-type testPrinter struct{ err error }
+type testPrinter struct {
+	err   error
+	asked chan struct{} // when set, told of an order, which then waits for hang
+	hang  chan struct{}
+}
 
 func (p *testPrinter) Host() string { return "api.printify.com" }
 func (p *testPrinter) Quote(printorder.Address, string, int64) (printorder.Cost, error) {
 	return printorder.Cost{Item: 1000, Shipping: 500}, p.err
 }
 func (p *testPrinter) CreateOrder(string, string, printorder.Address, string, int64) (string, error) {
+	if p.asked != nil {
+		p.asked <- struct{}{}
+		<-p.hang
+	}
 	return "o1", nil
 }
 func (p *testPrinter) Order(string) (string, printorder.Cost, error) {
@@ -181,6 +189,46 @@ func writeTool(t *testing.T, s *server, name string, result map[string]any) int 
 	return writePair(t, s, "manager", "update", "manager tool: "+name, map[string]any{}, map[string]any{"result": result})
 }
 
+// stock puts one printed product on sale and returns its listing id.
+func stock(t *testing.T, s *server) string {
+	t.Helper()
+	as := writePair(t, s, "director", "decide", "decision",
+		map[string]any{"request": map[string]any{"context": map[string]any{approval.ProposalKey: map[string]any{
+			"kind": shop.PrintProposalKind, "title": "Tee", "price_cents": 2500}}}}, map[string]any{"content": "DECISION: authorize"})
+	ps := writeTool(t, s, "printify_create_product", map[string]any{"authorization_seq": as, "product": map[string]any{"id": "prod1",
+		"variants": []any{map[string]any{"id": 42, "title": "M"}}}})
+	writeTool(t, s, "set_shop_limit", map[string]any{"name": approval.WalletMaxCost, "cents": 2000})
+	listing := fmt.Sprintf("print-%d-42", ps)
+	writeTool(t, s, "list_print_product", map[string]any{"listing_id": listing, "max_supply": 5})
+	return listing
+}
+
+// Printify answering slowly, or never, stops neither the payment watcher nor the sweep.
+func TestShopLoopDoesNotWaitForPrintify(t *testing.T) {
+	s, _, _ := startStore(t, "0x14a34", nil)
+	hang := make(chan struct{})
+	defer close(hang)
+	printer := &testPrinter{asked: make(chan struct{}, 1), hang: hang}
+	s.shop.Wallet.Printer = printer
+	view, err := s.shop.PlacePrintOrder(stock(t, s), office.Recipient{Name: "Ada Buyer", Email: "ada@example.com",
+		Address1: "12 Analytical Way", City: "Wilmington", State: "DE", Zip: "19801"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, s, map[string]any{"kind": "result", "role": "service", "operation": "create", "action": shop.OrderAction, "outcome": "success",
+		"refers_to": map[string]any{"seq": view["order_seq"], "relation": "completes"}, "output": map[string]any{"paid": true}})
+	go s.shopLoop()
+	<-printer.asked
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if s.shop.Describe()["treasury"].(map[string]any)["balance_usdc"] != nil { // the last thing a pass does
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the loop is waiting for Printify")
+		}
+	}
+}
+
 func TestWalletStoreRoutes(t *testing.T) {
 	s, url, empty := startStore(t, "0x14a34", nil)
 	if s.shop == nil || s.shop.Wallet == nil {
@@ -192,14 +240,7 @@ func TestWalletStoreRoutes(t *testing.T) {
 		!strings.Contains(got, s.shop.Wallet.Checkout.Hex()) {
 		t.Fatalf("the checkout account is not attested: %s", got)
 	}
-	as := writePair(t, s, "director", "decide", "decision",
-		map[string]any{"request": map[string]any{"context": map[string]any{approval.ProposalKey: map[string]any{
-			"kind": shop.PrintProposalKind, "title": "Tee", "price_cents": 2500}}}}, map[string]any{"content": "DECISION: authorize"})
-	ps := writeTool(t, s, "printify_create_product", map[string]any{"authorization_seq": as, "product": map[string]any{"id": "prod1",
-		"variants": []any{map[string]any{"id": 42, "title": "M"}}}})
-	writeTool(t, s, "set_shop_limit", map[string]any{"name": approval.WalletMaxCost, "cents": 2000})
-	listing := fmt.Sprintf("print-%d-42", ps)
-	writeTool(t, s, "list_print_product", map[string]any{"listing_id": listing, "max_supply": 5})
+	listing := stock(t, s)
 
 	post := func(path, body, sig string) (*http.Response, map[string]any) {
 		t.Helper()
