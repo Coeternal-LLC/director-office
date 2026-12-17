@@ -210,7 +210,7 @@ func (s *Shop) SettleOrder(id string, a *eth.TransferAuthorization) (*PaymentSta
 	if err != nil {
 		return nil, err
 	}
-	if bal.Sign() > 0 {
+	if bal.Cmp(o.amount) >= 0 { // less is no reason to refuse: anyone can send a little to a public address
 		return nil, &UserError{"this order has already received a payment; check the order's status"}
 	}
 	tip, maxFee, funded, err := s.gas()
