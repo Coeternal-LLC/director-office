@@ -43,6 +43,22 @@ func (w *walletStore) signed(a *eth.Account, id, payTo string, edit func(*eth.Tr
 	return ta
 }
 
+// settle moves the chain on until what was sent is deep enough, and writes the results.
+func (w *walletStore) settle() {
+	w.t.Helper()
+	for i := 0; i < 2; i++ { // a payment that was lost is sent on the first pass
+		if err := w.SettlePending(); err != nil {
+			w.t.Fatal(err)
+		}
+		w.chain.mu.Lock()
+		w.chain.head += w.Confirmations
+		w.chain.mu.Unlock()
+	}
+	if err := w.SettlePending(); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 func (w *walletStore) sent() []*sentPayment { return readSent(w.Office.Store.All()) }
 
 func TestBuyerPaysWithASignature(t *testing.T) {
@@ -53,6 +69,10 @@ func TestBuyerPaysWithASignature(t *testing.T) {
 	if err != nil || st.State != "submitted" || !strings.HasPrefix(st.TxHash, "0x") {
 		t.Fatalf("%+v %v", st, err)
 	}
+	if again, err := w.SettleOrder(id, ta); err != nil || again.State != "submitted" || again.TxHash != st.TxHash {
+		t.Fatalf("%+v %v", again, err)
+	}
+	w.settle()
 	if again, err := w.SettleOrder(id, ta); err != nil || again.State != "settled" || again.TxHash != st.TxHash {
 		t.Fatalf("%+v %v", again, err)
 	}
@@ -129,13 +149,31 @@ func TestLostBroadcastIsSentAgain(t *testing.T) {
 	}
 	fresh := *w.Wallet.Checkout
 	w.Shop.Wallet = &Wallet{Printer: w.printer, QuotesPerMinute: 100, Checkout: &fresh} // a restarted office
-	for i := 0; i < 3; i++ {
-		if err := w.SettlePending(); err != nil {
-			t.Fatal(err)
-		}
-	}
+	w.settle()
 	if p := w.sent(); len(p) != 1 || p[0].hash != st.TxHash || p[0].outcome != "success" || len(w.chain.mined) != 1 {
 		t.Fatalf("%+v", p[0])
+	}
+}
+
+// A block can be dropped. Its payment is sent again until it is deep enough, so the order is paid and
+// the payments numbered after it are not stuck behind a missing number.
+func TestDroppedPaymentIsSentAgain(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	st, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SettlePending(); err != nil || w.sent()[0].outcome != "" {
+		t.Fatal("a receipt in the newest block was taken as final", err)
+	}
+	w.chain.drop(st.TxHash)
+	w.settle()
+	if p := w.sent()[0]; p.outcome != "success" || w.chain.txNonce[w.Wallet.Checkout.Address] != 1 {
+		t.Fatalf("%+v", p)
+	}
+	if err := w.Watch(30); err != nil || w.status(id) != shop.SalePaid {
+		t.Fatal(err, w.status(id))
 	}
 }
 
@@ -162,11 +200,8 @@ func TestBuyersAtOnceGetTheirOwnTransactionNumbers(t *testing.T) {
 			t.Fatalf("payment %d: number %d from %x, %v", i, tx.Nonce, from, err)
 		}
 	}
-	if err := w.SettlePending(); err != nil {
-		t.Fatal(err)
-	}
-	w.chain.setHead(1200)
-	if err := errors.Join(w.SettlePending(), w.Watch(30), w.Sweep()); err != nil {
+	w.settle()
+	if err := errors.Join(w.Watch(30), w.Sweep()); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.chain.txNonce[w.Treasury.Address]; got != 0 { // it holds no ETH, so it cannot have sent any
@@ -193,9 +228,7 @@ func TestRevertedPaymentCanBeSignedAgain(t *testing.T) {
 		w.chain.mu.Lock()
 		w.chain.mined[st.TxHash] = "0x0"
 		w.chain.mu.Unlock()
-		if err := w.SettlePending(); err != nil {
-			t.Fatal(err)
-		}
+		w.settle()
 	}
 	fail()
 	if v, _ := w.Order(id, ""); v["payment"].(map[string]any)["state"] != "failed" || v["status"] != shop.SaleUnpaid {

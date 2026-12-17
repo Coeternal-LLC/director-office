@@ -274,10 +274,23 @@ func (s *Shop) send(p *sentPayment) {
 	s.RPC.SendRaw(hexBytes(p.raw))
 }
 
-// settlePayment writes a submitted payment's result once its transaction is in a block.
+// settlePayment writes a submitted payment's result once its transaction is as deep in the chain as
+// Watch asks of a transfer. Until then the chain can still drop it, so one that shows in no block is
+// sent again: later payments are numbered after it and wait for it.
 func (s *Shop) settlePayment(p *sentPayment) error {
 	r, err := s.RPC.Receipt(p.hash)
-	if err != nil || r == nil {
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		s.send(p)
+		return nil
+	}
+	head, err := s.RPC.BlockNumber()
+	if err != nil {
+		return err
+	}
+	if at, err := eth.ParseQuantity(r.BlockNumber); err != nil || at.Uint64()+s.Confirmations > head {
 		return err
 	}
 	out := map[string]any{"order_id": p.orderID, "tx_hash": p.hash, "explorer": explorer(s.ChainID) + p.hash,
@@ -308,9 +321,6 @@ func (s *Shop) SettlePending() error {
 			continue
 		}
 		errs = append(errs, s.settlePayment(p))
-		if p.outcome == "" {
-			s.send(p)
-		}
 	}
 	return errors.Join(errs...)
 }

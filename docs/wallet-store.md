@@ -28,11 +28,11 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 - `GET /shop/checkout?product=<id>` is a page that does all of this in a browser with a wallet
 - `POST /shop/orders/{id}/payment` follows x402 version 2 and works for certificate orders too
   - with no signature: 402, with what to sign in `PAYMENT-REQUIRED`
-  - with `PAYMENT-SIGNATURE`: 202 once submitted, 200 once it is in a block, 402 again with the reason if it cannot be used, 410 if the order is closed
+  - with `PAYMENT-SIGNATURE`: 202 once submitted, 200 once its block is `SHOP_CONFIRMATIONS` deep, 402 again with the reason if it cannot be used, 410 if the order is closed
   - the buyer signs one transfer (EIP-3009) and needs no ETH; smart contract wallets, whose signatures differ, must send the USDC themselves
 - Sending the exact amount to the order's address works as well
 - The checkout account submits signed payments and pays their gas. It is derived in the TEE and attested at startup, apart from the treasury. `/identity` shows its address, balance, and how much test ETH it needs
-  - the signed transaction is logged before it is sent; after a lost answer or a restart, the same one is sent again, so nobody pays twice
+  - the signed transaction is logged before it is sent; after a lost answer, a restart or a dropped block, the same one is sent again, so nobody pays twice
 - Only the payment watcher marks an order paid. A printed order, or one with a submitted payment, does not expire while its address holds USDC the watcher has not counted yet
 
 ## Printing
