@@ -99,11 +99,11 @@ func TestReadStoreSettings(t *testing.T) {
 			return base[x]
 		})
 	}
-	if s, why := read("", ""); why != "" || s != (StoreSettings{"https://office.example", 15, 10}) {
+	if s, why := read("", ""); why != "" || s != (StoreSettings{"https://office.example", 15, 10, 60}) {
 		t.Fatalf("%+v %q", s, why)
 	}
 	for k, v := range map[string]string{"SHOP_WALLET": "live", "SHOP": "", "OFFICE_URL": "http://office.example",
-		"SHOP_PRINT_TAX_PERCENT": "31", "SHOP_QUOTES_PER_MINUTE": "0"} {
+		"SHOP_PRINT_TAX_PERCENT": "31", "SHOP_QUOTES_PER_MINUTE": "0", "SHOP_PAYMENTS_PER_MINUTE": "x"} {
 		if _, why := read(k, v); !strings.Contains(why, k) {
 			t.Errorf("%s=%q: %q", k, v, why)
 		}

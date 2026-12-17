@@ -137,70 +137,74 @@ func (s *Shop) gas() (tip, maxFee *big.Int, funded bool, err error) {
 	return tip, maxFee, true, nil
 }
 
+// payable says from the log alone whether an order takes this authorization. When the same payer
+// has a payment for it that is on its way or done, that is the answer instead.
+func (s *Shop) payable(id string, a *eth.TransferAuthorization) (o *order, sent []*sentPayment, done *PaymentState, err error) {
+	all := s.Office.Store.All()
+	for _, x := range readOrders(all) {
+		if x.id == id {
+			o = x
+		}
+	}
+	if o == nil {
+		return nil, nil, nil, &UserError{"no such order"}
+	}
+	if a.To != o.payTo || a.Value.Cmp(o.amount) != 0 || a.Nonce != OrderNonce(id) || a.ValidAfter.Sign() != 0 || !a.ValidBefore.IsInt64() {
+		return nil, nil, nil, &UserError{"the authorization does not match this order"}
+	}
+	from := eth.ChecksumAddress(a.From)
+	sent = readSent(all)
+	failed := 0
+	for _, p := range sent {
+		switch {
+		case p.orderID != id:
+		case p.state() == "failed":
+			failed++
+		case p.payer != from:
+			return nil, nil, nil, &UserError{"another wallet is already paying for this order"}
+		default:
+			return o, sent, &PaymentState{p.state(), p.hash, from}, nil
+		}
+	}
+	now, before := s.now().Unix(), a.ValidBefore.Int64()
+	switch {
+	case o.resultSeq >= 0, now >= o.expiresAt.Unix():
+		err = ErrOrderClosed
+	case before <= now || before > now+PaymentWindow+5 || before > o.expiresAt.Unix():
+		err = &UserError{fmt.Sprintf("the authorization must end within %d seconds and before the order expires", PaymentWindow)}
+	case failed >= maxPaymentAttempts:
+		err = &UserError{"payments for this order have failed too often; place a new order"}
+	}
+	return o, sent, nil, err
+}
+
 // SettleOrder submits a buyer's signed payment for an order. Handing in the same order again, by
 // the same payer, reports how that payment is doing and never pays twice.
+//
+// Anyone can call it with a key made up on the spot, so what the log and the signature can settle
+// comes first, then a limit on the rest, then the payer's balance. No lock is held while the chain
+// answers about a payment that may come to nothing.
 func (s *Shop) SettleOrder(id string, a *eth.TransferAuthorization) (*PaymentState, error) {
 	w := s.Wallet
 	if w == nil {
 		return nil, &UserError{"the office does not submit payments"}
 	}
-	find := func() *order {
-		for _, o := range readOrders(s.Office.Store.All()) {
-			if o.id == id {
-				return o
-			}
-		}
-		return nil
-	}
-	// Everything that can be checked without the chain or a lock comes first.
-	o := find()
-	if o == nil {
-		return nil, &UserError{"no such order"}
-	}
-	if a.To != o.payTo || a.Value.Cmp(o.amount) != 0 || a.Nonce != OrderNonce(id) || a.ValidAfter.Sign() != 0 || !a.ValidBefore.IsInt64() {
-		return nil, &UserError{"the authorization does not match this order"}
-	}
 	if signer, err := a.Signer(s.DomainSeparator); err != nil || signer != a.From {
 		return nil, &UserError{"the authorization's signature is not valid"}
 	}
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	from := eth.ChecksumAddress(a.From)
-	sent := readSent(s.Office.Store.All())
-	failed := 0
-	for _, p := range sent {
-		if p.orderID != id {
-			continue
-		}
-		if p.outcome != "" && p.outcome != "success" {
-			failed++
-			continue
-		}
-		if p.payer != from {
-			return nil, &UserError{"another wallet is already paying for this order"}
-		}
-		if p.outcome == "" {
-			if err := s.settlePayment(p); err != nil {
-				return nil, err
-			}
-		}
-		if p.state() != "failed" {
-			return &PaymentState{p.state(), p.hash, from}, nil
-		}
-		return nil, &UserError{"the payment failed on chain and no money moved; check the wallet's balance and sign again"}
+	o, _, done, err := s.payable(id, a)
+	if err != nil || done != nil {
+		return done, err
 	}
-	if o = find(); o.resultSeq >= 0 {
-		return nil, ErrOrderClosed
+	if !w.payments.take(s.now(), w.PaymentsPerMinute) {
+		return nil, &BusyError{"many people are paying; nothing was charged, try again in a minute", true}
 	}
-	now, before := s.now().Unix(), a.ValidBefore.Int64()
-	switch {
-	case now >= o.expiresAt.Unix():
-		return nil, ErrOrderClosed
-	case before <= now || before > now+PaymentWindow+5 || before > o.expiresAt.Unix():
-		return nil, &UserError{fmt.Sprintf("the authorization must end within %d seconds and before the order expires", PaymentWindow)}
-	case failed >= maxPaymentAttempts:
-		return nil, &UserError{"payments for this order have failed too often; place a new order"}
+	holds, err := s.RPC.TokenBalance(s.Token, a.From)
+	if err != nil {
+		return nil, err
+	}
+	if holds.Cmp(a.Value) < 0 {
+		return nil, &UserError{"the wallet does not hold enough " + s.TokenName + " on " + ChainName(s.ChainID)}
 	}
 	bal, err := s.RPC.TokenBalance(s.Token, o.payTo)
 	if err != nil {
@@ -216,56 +220,65 @@ func (s *Shop) SettleOrder(id string, a *eth.TransferAuthorization) (*PaymentSta
 	if !funded {
 		return nil, &BusyError{"the office cannot submit payments now; nothing was charged", false}
 	}
-	holds, err := s.RPC.TokenBalance(s.Token, a.From)
-	if err != nil {
-		return nil, err
-	}
-	if holds.Cmp(a.Value) < 0 {
-		return nil, &UserError{"the wallet does not hold enough " + s.TokenName + " on " + ChainName(s.ChainID)}
-	}
-	data := a.Calldata()
-	gas, err := s.RPC.EstimateGas(w.Checkout.Address, s.Token, data) // runs the transfer without sending it
+	tx := &eth.Tx{ChainID: s.ChainID, MaxPriorityFeePerGas: tip, MaxFeePerGas: maxFee, To: s.Token, Value: new(big.Int), Data: a.Calldata()}
+	gas, err := s.RPC.EstimateGas(w.Checkout.Address, s.Token, tx.Data) // runs the transfer without sending it
 	if err != nil {
 		if strings.Contains(err.Error(), "revert") {
 			return nil, &UserError{"the token refused this payment; sign again"}
 		}
 		return nil, err
 	}
-	n, err := s.RPC.PendingNonce(w.Checkout.Address)
-	if err != nil {
-		return nil, err
+	tx.Gas = gas * 12 / 10
+	p, done, err := s.logPayment(id, a, tx)
+	if err != nil || done != nil {
+		return done, err
+	}
+	s.send(p)
+	return &PaymentState{p.state(), p.hash, p.payer}, nil
+}
+
+// logPayment numbers and signs a payment's transaction and writes its intent, one at a time. The
+// order may have been paid since it was last looked at, so it is checked once more.
+func (s *Shop) logPayment(id string, a *eth.TransferAuthorization, tx *eth.Tx) (*sentPayment, *PaymentState, error) {
+	w := s.Wallet
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	o, sent, done, err := s.payable(id, a)
+	if err != nil || done != nil {
+		return nil, done, err
+	}
+	if tx.Nonce, err = s.RPC.PendingNonce(w.Checkout.Address); err != nil {
+		return nil, nil, err
 	}
 	for _, p := range sent { // the node may not have seen the last ones yet
-		n = max(n, p.nonce+1)
+		tx.Nonce = max(tx.Nonce, p.nonce+1)
 	}
-	raw, hash, err := w.Checkout.Sign(&eth.Tx{ChainID: s.ChainID, Nonce: n, MaxPriorityFeePerGas: tip, MaxFeePerGas: maxFee,
-		Gas: gas * 12 / 10, To: s.Token, Value: new(big.Int), Data: data})
+	raw, hash, err := w.Checkout.Sign(tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	p := &sentPayment{orderID: id, payer: from, nonce: n, hash: eth.Hex(hash), raw: eth.Hex(raw)}
-	plain, err := jcs.Plain(map[string]any{"order_id": id, "order_seq": o.seq, "from": from, "to": eth.ChecksumAddress(o.payTo),
+	p := &sentPayment{orderID: id, payer: eth.ChecksumAddress(a.From), nonce: tx.Nonce, hash: eth.Hex(hash), raw: eth.Hex(raw)}
+	plain, err := jcs.Plain(map[string]any{"order_id": id, "order_seq": o.seq, "from": p.payer, "to": eth.ChecksumAddress(o.payTo),
 		"token": eth.ChecksumAddress(s.Token), "amount_base_units": o.amount.String(),
 		"method": "transferWithAuthorization (EIP-3009), signed by the buyer and submitted by the checkout account",
-		"nonce":  eth.Hex(a.Nonce[:]), "valid_before": before, "submitted_by": w.Checkout.Hex(), "tx_nonce": n,
+		"nonce":  eth.Hex(a.Nonce[:]), "valid_before": a.ValidBefore.Int64(), "submitted_by": w.Checkout.Hex(), "tx_nonce": p.nonce,
 		"tx_hash": p.hash, "signed_tx": p.raw})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ref, err := jcs.Hash(plain)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	in, err := s.Office.append(map[string]any{"kind": "intent", "operation": "transfer", "action": shop.PaymentAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": "pending", "reference": ref, "input": plain,
 		"amount":    shop.FormatUSDC(o.amount) + " " + s.TokenName + " (testnet)",
 		"refers_to": map[string]any{"seq": o.seq, "relation": "follows"}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p.seq, _ = entry.Int(in["seq"])
-	s.send(p)
-	return &PaymentState{p.state(), p.hash, from}, nil
+	return p, nil, nil
 }
 
 // send broadcasts a logged payment. An error decides nothing: the node may have it already, and
@@ -312,8 +325,8 @@ func (s *Shop) SettlePending() error {
 	if s.Wallet == nil {
 		return nil
 	}
-	s.Wallet.mu.Lock()
-	defer s.Wallet.mu.Unlock()
+	s.Wallet.settleMu.Lock()
+	defer s.Wallet.settleMu.Unlock()
 	_, _, _, err := s.gas() // keeps the balance in /identity current
 	errs := []error{err}
 	for _, p := range readSent(s.Office.Store.All()) {

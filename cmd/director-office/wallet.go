@@ -12,6 +12,7 @@ package main
 //                                 order approval
 //   SHOP_PRINT_TAX_PERCENT        default 15: set aside for tax when an order's cost is checked
 //   SHOP_QUOTES_PER_MINUTE        default 10, over all buyers
+//   SHOP_PAYMENTS_PER_MINUTE      default 60, over all buyers
 //
 //	POST /shop/orders                {"product_id": "print-...", "ship_to": {...}}
 //	POST /shop/orders/{id}/payment   x402 (version 2): pay any open order with one signature
@@ -72,7 +73,8 @@ func newWallet(sh *office.Shop, dc *dstack.Client, env tools.Env) (*office.Walle
 	if err != nil {
 		return nil, "deriving the checkout account: " + err.Error()
 	}
-	return &office.Wallet{Printer: p, TaxPercent: set.TaxPercent, QuotesPerMinute: set.QuotesPerMinute, Checkout: acct}, ""
+	return &office.Wallet{Printer: p, TaxPercent: set.TaxPercent, QuotesPerMinute: set.QuotesPerMinute,
+		PaymentsPerMinute: set.PaymentsPerMinute, Checkout: acct}, ""
 }
 
 func (s *server) walletRoutes(mux *http.ServeMux) {

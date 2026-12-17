@@ -336,6 +336,8 @@ type StoreSettings struct {
 	OfficeURL       string // where buyers reach this office
 	TaxPercent      int64  // set aside for tax when an order's cost is worked out
 	QuotesPerMinute int    // printed orders priced with Printify per minute, over all buyers
+	// PaymentsPerMinute is how many signed payments are looked up on the chain, over all buyers.
+	PaymentsPerMinute int
 }
 
 // ReadStoreSettings reads them. why says why the store is off, when it is.
@@ -354,15 +356,17 @@ func ReadStoreSettings(env func(string) string) (set StoreSettings, why string) 
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
 		return set, "OFFICE_URL must be this office's https address"
 	}
-	set = StoreSettings{OfficeURL: "https://" + u.Host, TaxPercent: 15, QuotesPerMinute: 10}
+	set = StoreSettings{OfficeURL: "https://" + u.Host, TaxPercent: 15, QuotesPerMinute: 10, PaymentsPerMinute: 60}
 	if v := env("SHOP_PRINT_TAX_PERCENT"); v != "" {
 		if set.TaxPercent, err = strconv.ParseInt(v, 10, 64); err != nil || set.TaxPercent < 0 || set.TaxPercent > 30 {
 			return set, "SHOP_PRINT_TAX_PERCENT must be a whole number from 0 to 30"
 		}
 	}
-	if v := env("SHOP_QUOTES_PER_MINUTE"); v != "" {
-		if set.QuotesPerMinute, err = strconv.Atoi(v); err != nil || set.QuotesPerMinute < 1 {
-			return set, "SHOP_QUOTES_PER_MINUTE must be a whole number, 1 or more"
+	for name, n := range map[string]*int{"SHOP_QUOTES_PER_MINUTE": &set.QuotesPerMinute, "SHOP_PAYMENTS_PER_MINUTE": &set.PaymentsPerMinute} {
+		if v := env(name); v != "" {
+			if *n, err = strconv.Atoi(v); err != nil || *n < 1 {
+				return set, name + " must be a whole number, 1 or more"
+			}
 		}
 	}
 	return set, ""

@@ -30,6 +30,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
   - with no signature: 402, with what to sign in `PAYMENT-REQUIRED`
   - with `PAYMENT-SIGNATURE`: 202 once submitted, 200 once its block is `SHOP_CONFIRMATIONS` deep, 402 again with the reason if it cannot be used, 410 if the order is closed
   - the buyer signs one transfer (EIP-3009) and needs no ETH; smart contract wallets, whose signatures differ, must send the USDC themselves
+  - over all buyers, at most `SHOP_PAYMENTS_PER_MINUTE` signed payments a minute are looked up on the chain, the rest get 429. Asking how a submitted payment is doing does not count
 - Sending the exact amount to the order's address works as well
 - The checkout account submits signed payments and pays their gas. It is derived in the TEE and attested at startup, apart from the treasury. `/identity` shows its address, balance, and how much test ETH it needs
   - the signed transaction is logged before it is sent; after a lost answer, a restart or a dropped block, the same one is sent again, so nobody pays twice
@@ -40,7 +41,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 - The office then reads the order back, and flags one that costs more than the limit it was sold under or is not on hold
 
 ## When something goes wrong
-- A paid order is never dropped and never holds up the next one
+- A paid order is never dropped and never holds up the next one; a slow Printify or a busy checkout does not hold up the payment watcher
 - One that cannot be printed, one Printify did not answer about, and one that expired with a part payment are logged with `needs`, and are listed in
   - `/identity` (`shop.wallet.needs_attention`)
   - the manager's `read_store`
@@ -61,7 +62,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 - `SHOP_WALLET=testnet`, with `SHOP=testnet` and its settings (cmd/director-office/shop.go)
 - `OFFICE_URL`: this office's https address
 - `PRINTIFY_API_TOKEN`, `PRINTIFY_SHOP_ID`, and `PRINTIFY_MANUAL_APPROVAL=on`, set only once a person has set the Printify shop to manual order approval
-- `SHOP_PRINT_TAX_PERCENT` (default 15, 0 to 30), `SHOP_QUOTES_PER_MINUTE` (default 10)
+- `SHOP_PRINT_TAX_PERCENT` (default 15, 0 to 30), `SHOP_QUOTES_PER_MINUTE` (default 10), `SHOP_PAYMENTS_PER_MINUTE` (default 60)
 - Publishing, all or none: `STOREFRONT_ACCOUNT_ID`, `STOREFRONT_BUCKET`, `STOREFRONT_PUBLIC_URL`, `STOREFRONT_ACCESS_KEY_ID`, `STOREFRONT_SECRET_ACCESS_KEY` (a Cloudflare R2 token for that bucket only)
 - Staging: variables `STAGING_SHOP_WALLET`, `STAGING_STOREFRONT_ACCOUNT_ID`, `STAGING_STOREFRONT_BUCKET`, `STAGING_STOREFRONT_PUBLIC_URL`; secrets `STAGING_STOREFRONT_ACCESS_KEY_ID`, `STAGING_STOREFRONT_SECRET_ACCESS_KEY`
 - A wrong setting turns off the wallet store only, and `/identity` says why

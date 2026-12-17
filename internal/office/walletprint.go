@@ -50,12 +50,14 @@ type Wallet struct {
 	TaxPercent      int64 // set aside for tax: Printify's quotes leave it out
 	QuotesPerMinute int   // over all buyers: behind the gateway their addresses cannot be told apart
 	// Checkout submits buyers' payments and pays their gas (walletpay.go).
-	Checkout *eth.Account
+	Checkout          *eth.Account
+	PaymentsPerMinute int // signed payments looked up on the chain, over all buyers
 
-	mu       sync.Mutex // one payment at a time: they share Checkout's transaction numbers
+	mu       sync.Mutex // one new payment at a time: they share Checkout's transaction numbers
+	settleMu sync.Mutex // one pass of SettlePending at a time
 	printMu  sync.Mutex // one pass of Fulfill at a time
-	quoteMu  sync.Mutex // guards quotes
-	quotes   []time.Time
+	quotes   perMinute
+	payments perMinute
 	statusMu sync.Mutex // guards status
 	status   map[string]any
 }
@@ -122,17 +124,23 @@ type BusyError struct {
 
 func (e *BusyError) Error() string { return e.Msg }
 
-// takeQuote takes one of this minute's quotes, if any is left.
-func (w *Wallet) takeQuote(now time.Time) bool {
-	w.quoteMu.Lock()
-	defer w.quoteMu.Unlock()
-	for len(w.quotes) > 0 && now.Sub(w.quotes[0]) >= time.Minute {
-		w.quotes = w.quotes[1:]
+// perMinute limits how often something is done, over everybody.
+type perMinute struct {
+	mu   sync.Mutex
+	done []time.Time
+}
+
+// take says whether it may be done once more now, and counts it if so.
+func (p *perMinute) take(now time.Time, most int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.done) > 0 && now.Sub(p.done[0]) >= time.Minute {
+		p.done = p.done[1:]
 	}
-	if len(w.quotes) >= w.QuotesPerMinute {
+	if len(p.done) >= most {
 		return false
 	}
-	w.quotes = append(w.quotes, now)
+	p.done = append(p.done, now)
 	return true
 }
 
@@ -197,7 +205,7 @@ func (s *Shop) PlacePrintOrder(listingID string, to Recipient) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	if !w.takeQuote(s.now()) {
+	if !w.quotes.take(s.now(), w.QuotesPerMinute) {
 		return nil, &BusyError{"many people are ordering; try again in a minute", true}
 	}
 	cost, err := w.Printer.Quote(to.address(), l.VendorID, l.Variant)
@@ -399,7 +407,7 @@ func (s *Shop) walletView() map[string]any {
 	all := s.Office.Store.All()
 	open, seq := shop.StoreOpen(all)
 	v := map[string]any{"enabled": true, "open": open, "printer": s.Wallet.Printer.Host(), "tax_percent": s.Wallet.TaxPercent,
-		"quotes_per_minute": s.Wallet.QuotesPerMinute, "needs_attention": s.NeedsAttention()}
+		"quotes_per_minute": s.Wallet.QuotesPerMinute, "payments_per_minute": s.Wallet.PaymentsPerMinute, "needs_attention": s.NeedsAttention()}
 	if seq >= 0 {
 		v["decision_seq"] = seq
 	}

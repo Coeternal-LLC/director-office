@@ -148,7 +148,7 @@ func TestLostBroadcastIsSentAgain(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 	fresh := *w.Wallet.Checkout
-	w.Shop.Wallet = &Wallet{Printer: w.printer, QuotesPerMinute: 100, Checkout: &fresh} // a restarted office
+	w.Shop.Wallet = &Wallet{Printer: w.printer, Checkout: &fresh} // a restarted office
 	w.settle()
 	if p := w.sent(); len(p) != 1 || p[0].hash != st.TxHash || p[0].outcome != "success" || len(w.chain.mined) != 1 {
 		t.Fatalf("%+v", p[0])
@@ -267,5 +267,62 @@ func TestCertificatePaidWithASignature(t *testing.T) {
 	w.hiding("eth_getLogs", false)
 	if err := w.Watch(30); err != nil || w.status(id) != "issued" {
 		t.Fatal(err, w.status(id))
+	}
+}
+
+// Anyone can sign with a key that holds nothing: that costs one chain call, up to the limit, and
+// nobody else waits for it.
+func TestEmptyWalletsHoldNobodyUp(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	w.Wallet.PaymentsPerMinute = 3
+	empty, rich := w.buyer(0), w.signed(w.buyer(1000000), id, to, nil)
+	w.rpcMu.Lock()
+	w.hold = make(chan struct{})
+	w.rpcMu.Unlock()
+	done := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		ta := w.signed(empty, id, to, nil)
+		go func() {
+			_, err := w.SettleOrder(id, ta)
+			done <- err
+		}()
+	}
+	for n := 0; n < 2; time.Sleep(time.Millisecond) {
+		w.rpcMu.Lock()
+		n = w.calls["eth_call"]
+		w.rpcMu.Unlock()
+	}
+	within(t, "a pass over the payments", w.SettlePending)
+	within(t, "the payment watcher", func() error { return w.Watch(30) })
+	w.rpcMu.Lock()
+	close(w.hold)
+	w.hold = nil
+	w.rpcMu.Unlock()
+	for i := 0; i < 2; i++ {
+		if err := <-done; err == nil || !strings.Contains(err.Error(), "does not hold enough") {
+			t.Fatal(err)
+		}
+	}
+	w.rpcMu.Lock()
+	n := w.calls["eth_call"]
+	w.rpcMu.Unlock()
+	if n != 2 {
+		t.Fatalf("%d chain calls for two empty wallets", n)
+	}
+	if st, err := w.SettleOrder(id, rich); err != nil || st.State != "submitted" {
+		t.Fatal(st, err)
+	}
+	var be *BusyError
+	other, otherTo := w.order()
+	if _, err := w.SettleOrder(other, w.signed(empty, other, otherTo, nil)); !errors.As(err, &be) || !be.Limited {
+		t.Fatal(err)
+	}
+	if st, err := w.SettleOrder(id, rich); err != nil || st.State != "submitted" {
+		t.Fatal("asking after a payment must not count", st, err)
+	}
+	w.clock = time.Minute
+	if _, err := w.SettleOrder(other, w.signed(w.buyer(1000000), other, otherTo, nil)); err != nil {
+		t.Fatal(err)
 	}
 }
