@@ -670,6 +670,52 @@ func TestPaidOrderIsListedWhileTheStoreIsOff(t *testing.T) {
 	}
 }
 
+// A paid order that was settled before it was printed is not printed when the store comes back on.
+func TestSettledPaidOrderIsNotPrinted(t *testing.T) {
+	w := newWalletStore(t)
+	id := w.paid()
+	over, to := w.order()
+	w.pay(to, 1500000)
+	settle := func(id string) {
+		w.tool("resolve_store_order", map[string]any{"order_id": id, "resolution": "refunded"})
+	}
+	wallet := w.Wallet
+	w.Shop.Wallet = nil
+	settle(id)
+	settle(over) // the overpayment
+	if need := w.NeedsAttention(); w.status(id) != shop.SaleResolved || w.status(over) != shop.SalePaid || len(need) != 1 ||
+		strings.Contains(fmt.Sprint(need), "0.50") {
+		t.Fatal(w.status(id), w.status(over), need)
+	}
+	w.Shop.Wallet = wallet
+	if err := w.Fulfill(); err != nil || len(w.printer.placed) != 1 || w.status(id) != shop.SaleResolved || w.status(over) != shop.SaleHeld {
+		t.Fatal(err, w.printer.placed, w.status(id), w.status(over))
+	}
+
+	// Settled while Printify is being asked: one it took is flagged, and the next is not asked for.
+	a, b := w.paid(), w.paid()
+	w.printer.hang = make(chan struct{})
+	printed := make(chan error, 1)
+	n := w.Office.Store.Len()
+	go func() { printed <- w.Fulfill() }()
+	for w.Office.Store.Len() == n {
+		time.Sleep(time.Millisecond)
+	}
+	settle(a)
+	settle(b)
+	close(w.printer.hang)
+	if err := <-printed; err != nil || len(w.printer.placed) != 2 || w.status(b) != shop.SaleResolved {
+		t.Fatal(err, w.printer.placed, w.status(b))
+	}
+	if v, _ := w.Order(a, ""); v["status"] != shop.SaleNeeds || !strings.Contains(v["needs"].(string), "could get both") {
+		t.Fatalf("%v", v)
+	}
+	settle(a)
+	if len(w.NeedsAttention()) != 0 || w.status(a) != shop.SaleResolved {
+		t.Fatal(w.NeedsAttention())
+	}
+}
+
 // Money sent beyond the price is owed back: the order is printed, and the rest is listed until it
 // is resolved. Less than a cent is not, or anyone could make work for next to nothing.
 func TestOverpaymentIsOwedBack(t *testing.T) {

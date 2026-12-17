@@ -200,6 +200,9 @@ func TestResolve(t *testing.T) {
 	}
 	rs := l.add(map[string]any{"kind": "result", "action": shop.OrderAction, "role": "service", "outcome": "success",
 		"refers_to": map[string]any{"seq": is}, "output": map[string]any{"paid": true, "payment": map[string]any{"transfers": []any{"0xpayer"}}}})
+	if err := resolve("retry"); err == nil || !strings.Contains(err.Error(), "nothing to resolve") {
+		t.Fatal("the office places a paid order by itself", err)
+	}
 	ps := l.add(map[string]any{"kind": "intent", "action": shop.PrintAction, "role": "service",
 		"refers_to": map[string]any{"seq": rs}, "input": map[string]any{"order_id": id}})
 	l.add(map[string]any{"kind": "result", "action": shop.PrintAction, "role": "service", "outcome": "failure",

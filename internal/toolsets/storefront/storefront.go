@@ -91,7 +91,8 @@ func (s *Storefront) Specs() []tools.Spec {
 			Description: "The wallet store's state: whether it is open, its cost limit, every listing, how many orders are in each state, and the orders that need a person.",
 			Params:      map[string]any{}},
 		{Name: "resolve_store_order", Operation: "update",
-			Description: "Record how an order that needed a person was settled. It moves no money and sends nothing. retry makes the office place " +
+			Description: "Record how a paid order was settled. It moves no money and sends nothing. A paid order that has no print order yet is then not printed; " +
+				"when a refund of an overpayment is owed, the first record settles only that. retry makes the office place " +
 				"the print order again: only after checking that Printify has no order with that external id. reopen undoes a settlement; " +
 				"an order already settled needs it before a retry, since the buyer could get both a refund and the goods. Public: no names, emails or wallet addresses.",
 			Params: map[string]any{"order_id": tools.String("the order's id"),
@@ -235,6 +236,9 @@ func (s *Storefront) resolve(c tools.Call) (map[string]any, error) {
 		out := map[string]any{"order_id": id, "order_seq": o.Seq, "resolution": res, "note": note, "was": o.State}
 		if o.Needs != "" {
 			out["needed"] = o.Needs
+		}
+		if o.OnlyOverpaid() {
+			out["settles"] = "the overpayment only; the order itself goes on"
 		}
 		if ref := tools.Str(c.Args, "reference"); ref != "" {
 			out["reference"] = ref

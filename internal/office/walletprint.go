@@ -330,12 +330,15 @@ func (s *Shop) Fulfill() error {
 	s.Wallet.printMu.Lock()
 	defer s.Wallet.printMu.Unlock()
 	var errs []error
-	for _, o := range shop.Sales(s.Office.Store.All()) {
+	for i, o := range shop.Sales(s.Office.Store.All()) {
+		if o.State != shop.SalePaid && !o.PrintOpen {
+			continue
+		}
+		o = shop.Sales(s.Office.Store.All())[i] // it may have been settled while the last one was placed
 		switch {
-		case o.State != shop.SalePaid:
 		case o.PrintOpen:
 			errs = append(errs, s.closeLostPrint(o))
-		default:
+		case o.State == shop.SalePaid:
 			errs = append(errs, s.printSale(o))
 		}
 	}

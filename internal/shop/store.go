@@ -281,11 +281,18 @@ func Sales(all []entry.Entry) []*Sale {
 			if rseq == s.PrintSeq {
 				s.PrintOpen = false
 			}
+			settled := s.State == SaleResolved // while Printify was being asked
+			if settled && e["outcome"] == "failure" {
+				continue // no print order, and nothing owed
+			}
 			if e["outcome"] == "success" {
 				s.State, s.Needs, s.PrintifyID = SaleHeld, "", entry.Str(res["printify_order_id"])
 			}
 			if e["outcome"] != "success" || res["needs"] != nil {
 				needs(s, NeedsRefund)
+			}
+			if settled && e["outcome"] == "success" {
+				s.State, s.Needs = SaleNeeds, joinNeeds("a person: it was settled while its print order was being placed, so the buyer could get both", s.Needs)
 			}
 		case e["action"] == ResolveAction && e["kind"] == "result" && e["outcome"] == "success":
 			r, _ := res["result"].(map[string]any)
@@ -296,7 +303,7 @@ func Sales(all []entry.Entry) []*Sale {
 				s.State, s.Needs = SalePaid, ""
 			case r["resolution"] == "reopen":
 				s.State, s.Needs = SaleNeeds, "a person: it was settled before and has been reopened; a retry would print it on top of that"
-			case s.State == SaleHeld && s.owes != "": // the print order was never in question
+			case s.OnlyOverpaid(): // the print order was never in question
 				s.owes = ""
 			default:
 				s.State, s.Needs, s.owes = SaleResolved, "", ""
@@ -316,10 +323,17 @@ func joinNeeds(a, b string) string {
 	return a + "; and " + b
 }
 
+// OnlyOverpaid says that the order itself is in order and only an overpayment is owed back. The next
+// settlement recorded is of that, and the order goes on.
+func (s *Sale) OnlyOverpaid() bool {
+	return s.owes != "" && (s.State == SalePaid || s.State == SaleHeld)
+}
+
 // Resolutions are what resolve_store_order may record.
 var Resolutions = []string{"retry", "refunded", "fulfilled", "other", "reopen"}
 
-// Resolvable says why an order cannot be resolved this way now; nil means it can.
+// Resolvable says why an order cannot be resolved this way now; nil means it can. A paid order that
+// waits for its print order can be settled too, and is then not printed.
 func (s *Sale) Resolvable(resolution string) error {
 	known := false
 	for _, r := range Resolutions {
@@ -328,7 +342,7 @@ func (s *Sale) Resolvable(resolution string) error {
 	switch {
 	case !known:
 		return fmt.Errorf("resolution must be one of: %s", strings.Join(Resolutions, ", "))
-	case s.State != SaleNeeds && s.State != SaleHeld && s.State != SaleResolved:
+	case s.State == SaleUnpaid || s.State == SaleExpired || s.State == SalePaid && resolution == "retry":
 		return fmt.Errorf("order %s is %q: there is nothing to resolve", s.OrderID, s.State)
 	case resolution == "reopen" && s.State != SaleResolved:
 		return fmt.Errorf("order %s is %q, not settled: there is nothing to reopen", s.OrderID, s.State)
