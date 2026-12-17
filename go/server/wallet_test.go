@@ -229,6 +229,30 @@ func TestShopLoopDoesNotWaitForPrintify(t *testing.T) {
 	}
 }
 
+// When the whole shop fails to start, buyers who paid are still listed in /identity.
+func TestPaidOrdersAreListedWithTheShopOff(t *testing.T) {
+	s, url, _ := startStore(t, "0x14a34", nil)
+	s.shop.Wallet.Printer = &testPrinter{}
+	view, err := s.shop.PlacePrintOrder(stock(t, s), office.Recipient{Name: "Ada Buyer", Email: "ada@example.com",
+		Address1: "12 Analytical Way", City: "Wilmington", State: "DE", Zip: "19801"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.shop, s.shopOff = nil, "reading the chain id: timeout"
+	if _, id := getJSON(t, url+"/identity"); id["shop"].(map[string]any)["wallet"] != nil {
+		t.Fatalf("nobody has paid: %v", id["shop"])
+	}
+	write(t, s, map[string]any{"kind": "result", "role": "service", "operation": "create", "action": shop.OrderAction, "outcome": "success",
+		"refers_to": map[string]any{"seq": view["order_seq"], "relation": "completes"}, "output": map[string]any{"paid": true}})
+	_, id := getJSON(t, url+"/identity")
+	sh := id["shop"].(map[string]any)
+	w, _ := sh["wallet"].(map[string]any)
+	if need, _ := w["needs_attention"].([]any); sh["enabled"] != false || len(need) != 1 ||
+		need[0].(map[string]any)["order_id"] != view["order_id"] || !strings.Contains(fmt.Sprint(sh["why"]), "timeout") {
+		t.Fatalf("%v", sh)
+	}
+}
+
 func TestWalletStoreRoutes(t *testing.T) {
 	s, url, empty := startStore(t, "0x14a34", nil)
 	if s.shop == nil || s.shop.Wallet == nil {

@@ -153,7 +153,11 @@ func shopStep(name string, step func() error) {
 
 func (s *server) shopInfo() any {
 	if s.shop == nil {
-		return map[string]any{"enabled": false, "why": s.shopOff}
+		d := map[string]any{"enabled": false, "why": s.shopOff}
+		if w := s.walletInfo(); w["needs_attention"] != nil { // buyers are owed these whether or not the shop runs
+			d["wallet"] = w
+		}
+		return d
 	}
 	d := s.shop.Describe()
 	d["enabled"] = true
