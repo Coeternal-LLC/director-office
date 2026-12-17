@@ -1,0 +1,43 @@
+// Deployed to Coeternal Core (account 3d93b7eaf6bb5ac9039688a5540b82f3), never to Sites: the
+// Manager's own Cloudflare token reaches only Sites, so it cannot change this Worker, its
+// allowlist or its archive.
+{
+  "name": "manager-computer",
+  "account_id": "3d93b7eaf6bb5ac9039688a5540b82f3",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-15",
+  // Files and DirectoryBackup resolve Linux errno names through node:os.
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    // Coeternal Sites: where the Manager's token is minted and where its work lives.
+    "SITES_ACCOUNT_ID": "d460eb5d690f004321c84010859576de",
+    "SESSION_TTL_MINUTES": "120",
+    "INSTANCE": "standard-1",
+    // Hosts the sandbox may reach without credentials. api.cloudflare.com is handled separately
+    // (credentials added, token and member APIs refused). Changing this list is a reviewed change.
+    "EGRESS_ALLOW": "[\"registry.npmjs.org\",\"*.npmjs.org\",\"github.com\",\"codeload.github.com\",\"objects.githubusercontent.com\",\"raw.githubusercontent.com\",\"*.workers.dev\"]"
+  },
+  // Secrets, set with `wrangler secret put` (never in this file):
+  //   OFFICE_TOKEN  the bearer token the office sends (the office holds it as COMPUTER_TOKEN)
+  //   BROKER_TOKEN  account-owned token on Sites with Account API Tokens Write only; optional,
+  //                 without it the Manager gets no Cloudflare access
+  "r2_buckets": [
+    // The archive: workspace backups, full command output, egress records, broker events.
+    { "binding": "ARCHIVE", "bucket_name": "coeternal-archive" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "COMPUTER", "class_name": "Computer" }]
+  },
+  "containers": [
+    {
+      "class_name": "Computer",
+      "scheduling_policy": "durable_object",
+      "images": { "sandbox": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "exports": {
+    "Computer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "observability": { "enabled": true }
+}

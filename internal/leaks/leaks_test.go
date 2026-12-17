@@ -1,6 +1,7 @@
 package leaks
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,5 +73,53 @@ func TestShopAddressesArePublicByDecision(t *testing.T) {
 		"output": map[string]any{"to": "0x5c773c5Ec1466a2223FC11ec2C277F731839d4de"}}
 	if f := Scan("e", other, allow); len(f) != 1 {
 		t.Fatalf("outside the shop's entries, unknown addresses are still flagged: %v", f)
+	}
+}
+
+func TestJSONTextReadsAsWhatItSays(t *testing.T) {
+	allow := Allow{Addresses: map[string]bool{}}
+	for _, s := range []string{
+		`{"content":"hello\n@example.com"}`,           // a line break, then a handle
+		`{"a":"{\"b\":\"import x\\n@app.route()\"}"}`, // Python, JSON twice over
+		`a\qb`, `\`,
+	} {
+		if f := Scan("e", s, allow); len(f) != 0 {
+			t.Errorf("%s: %v", s, f)
+		}
+	}
+	for _, s := range []string{
+		`{"content":"hello\nme@example.com"}`,
+		`me\u0040example.com`,
+		`{"a":"{\"b\":\"x\\nme@example.com\"}"}`,
+		`{"content":"card\n4242424242424242"}`,
+		`C:\mail\bob@example.com`,
+	} {
+		if f := Scan("e", s, allow); len(f) != 1 {
+			t.Errorf("%s: %v", s, f)
+		}
+	}
+}
+
+func TestRedactLeavesNothingToFind(t *testing.T) {
+	allow := Allow{Addresses: map[string]bool{}, Emails: map[string]bool{"us@example.com": true}}
+	for in, want := range map[string]string{
+		"mail ada@example.com or us@example.com":            "us@example.com",
+		`{"command":"x\nada@example.com\ny"}`:               "command",
+		`{"cut":"x\nada@example.com`:                        "withheld",
+		`me\u0040example.com`:                               "withheld",
+		"to 0x5c773c5Ec1466a2223FC11ec2C277F731839d4de now": "to ",
+		"card 4242424242424242 ok":                          "ok",
+	} {
+		out := Redact(map[string]any{"v": in}, allow)
+		if f := Scan("e", out, allow); len(f) != 0 {
+			t.Errorf("%s: still found %v", in, f)
+		}
+		if got := out.(map[string]any)["v"].(string); !strings.Contains(got, want) {
+			t.Errorf("%s: %q lost %q", in, got, want)
+		}
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(Redact(`{"command":"a\nada@example.com"}`, allow).(string)), &v); err != nil {
+		t.Error("redacted JSON no longer parses", err)
 	}
 }

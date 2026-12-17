@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
@@ -38,6 +39,8 @@ var patterns = []struct {
 }
 
 var address = regexp.MustCompile(`(?i)(?:^|[^0-9a-f])(0x[0-9a-f]{40})(?:[^0-9a-f]|$)`)
+
+var bareAddress = regexp.MustCompile(`(?i)0x[0-9a-f]{40}\b`)
 
 // Allow is what may appear.
 type Allow struct {
@@ -85,6 +88,20 @@ func (a Allow) AllowAttested(es []entry.Entry) {
 	}
 }
 
+// AllowText adds every address and email in text, for text the company itself publishes.
+func (a Allow) AllowText(text string) {
+	for _, m := range address.FindAllStringSubmatch(text, -1) {
+		a.Addresses[strings.ToLower(m[1])] = true
+	}
+	for _, p := range patterns {
+		if p.what == "email address" {
+			for _, m := range p.re.FindAllString(text, -1) {
+				a.Emails[strings.ToLower(m)] = true
+			}
+		}
+	}
+}
+
 // ShopActionPrefix starts the action of the shop's own entries ("shop order", "shop sweep").
 //
 // Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a
@@ -103,6 +120,29 @@ type Finding struct {
 
 func (f Finding) String() string { return fmt.Sprintf("%s: %s (%s)", f.Where, f.What, f.Text) }
 
+// escape is one JSON string escape.
+var escape = regexp.MustCompile(`\\(?:[nrtbf"\\/]|u[0-9A-Fa-f]{4})`)
+
+// unescape undoes JSON string escapes, however deeply nested. The log keeps model requests and
+// tool results as JSON text inside strings, where the escape runs into what follows it: a line
+// break and then "@app.route" looked like the address "n@app.route", and a card number on a new
+// line was missed because an "n" came right before it.
+func unescape(s string) string {
+	for i := 0; i < 8 && strings.Contains(s, `\`); i++ {
+		next := escape.ReplaceAllStringFunc(s, func(m string) string {
+			if u, err := strconv.Unquote(`"` + strings.ReplaceAll(m, `\/`, `/`) + `"`); err == nil {
+				return u
+			}
+			return m
+		})
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
+}
+
 // Scan checks every string in v (keys too), labelling findings with where. Addresses in the
 // shop's own entries are allowed (see ShopActionPrefix).
 func Scan(where string, v any, allow Allow) []Finding {
@@ -112,6 +152,7 @@ func Scan(where string, v any, allow Allow) []Finding {
 	var out []Finding
 	var walk func(path string, x any)
 	check := func(path, s string) {
+		s = unescape(s)
 		for _, p := range patterns {
 			for _, m := range p.re.FindAllString(s, -1) {
 				if p.what == "email address" && allow.Emails[strings.ToLower(m)] {
@@ -150,6 +191,65 @@ func Scan(where string, v any, allow Allow) []Finding {
 		}
 	}
 	walk("", v)
+	return out
+}
+
+// Redact returns v with everything Scan would flag replaced by a note of what it was. JSON text
+// inside a string is redacted as JSON, so it still parses.
+func Redact(v any, allow Allow) any {
+	switch t := v.(type) {
+	case string:
+		return redactText(t, allow)
+	case map[string]any:
+		if t["withheld"] != nil && t["commitment"] != nil {
+			return t
+		}
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[redactText(k, allow)] = Redact(x, allow)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = Redact(x, allow)
+		}
+		return out
+	}
+	return v
+}
+
+func redactText(s string, allow Allow) string {
+	if len(Scan("", s, allow)) == 0 {
+		return s
+	}
+	if c := strings.TrimSpace(s); strings.HasPrefix(c, "{") || strings.HasPrefix(c, "[") {
+		if inner, err := jcs.Decode([]byte(c)); err == nil {
+			if b, err := jcs.Encode(Redact(inner, allow)); err == nil && len(Scan("", string(b), allow)) == 0 {
+				return string(b)
+			}
+		}
+	}
+	out := s
+	for _, p := range patterns {
+		out = p.re.ReplaceAllStringFunc(out, func(m string) string {
+			if p.what == "email address" && allow.Emails[strings.ToLower(m)] {
+				return m
+			}
+			return " [withheld: " + p.what + "] "
+		})
+	}
+	if allow.Addresses != nil {
+		out = bareAddress.ReplaceAllStringFunc(out, func(m string) string {
+			if allow.Addresses[strings.ToLower(m)] {
+				return m
+			}
+			return "[withheld: address that is not the company's]"
+		})
+	}
+	if len(Scan("", out, allow)) != 0 { // hidden by escapes: give up the whole text
+		return "[withheld: text that may hold personal data]"
+	}
 	return out
 }
 

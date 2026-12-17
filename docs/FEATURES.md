@@ -37,7 +37,7 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - Test or sandbox hosts only, refused in code otherwise, until switching to the real service is its own reviewed change
 - Limits in code, not only in the notes: per-call caps on money, items created, messages sent
 - Anything that changes something outside passes `Call.IdempotencyKey` along, so a retried call cannot happen twice
-- Customer details are wrapped in `tools.Private`: the model sees them, the public log does not
+- Customer details are wrapped in `tools.Private`: both the model and the public log see only commitments
 - Tool names are unique across toolsets; `tools.Build` refuses duplicates at startup
 - A call's `Operation` is `read` unless it changes something; then a verb from the log's vocabulary (`entry.Vocab`: `create`, `update`, `publish`, `transfer`, `share` and so on). `tools.Build` refuses any other at startup, since the office would refuse to log it
 
@@ -51,6 +51,10 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 - `feature/certificate`: a digital certificate product, sold by the office for testnet USDC and issued as a signed log entry
   - adds the shop (internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
+- `feature/computer`: a Linux shell for the manager (Cloudflare Sandbox in Coeternal Core, `ops/manager-computer`)
+  - every step reports workspace hashes, changed paths, leftover processes and outgoing requests
+  - the sandbox holds no credentials; its egress proxy adds the Manager's short-lived Cloudflare token
+  - adds `tools.UsesLog` exactly as `feature/certificate` does, so the two merge cleanly
 - `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
   - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
 - `feature/wallet-store`: printed products for testnet USDC from a buyer's wallet (docs/wallet-store.md)

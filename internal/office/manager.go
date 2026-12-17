@@ -13,6 +13,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
+	"github.com/Coeternal-LLC/director-office/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
@@ -216,28 +217,10 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	}
 	req, _ := jcs.Marshal(map[string]any{"task": task, "context": context})
 	messages := []map[string]any{{"role": "system", "content": text}, {"role": "user", "content": string(req)}}
-	// public mirrors messages with private tool output withheld; once anything private has been
-	// sent, logged model calls carry the public copy instead of the real request body.
-	public := append([]map[string]any{}, messages...)
-	private := false
-	// logCall returns the call as logged, and the full request body for the entry's private file
-	// when the logged copy withholds it.
-	logCall := func(c model.Call) (model.Call, *priv.Part) {
-		if !private || c == nil {
-			return c, nil
-		}
-		return withholdRequest(c, public), &priv.Part{RequestBody: c["request_body"]}
-	}
-
 	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
-		var mc any
-		var part *priv.Part
-		if call != nil {
-			mc, part = logCall(call)
-		}
-		return o.appendP(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
+		return o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
 			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": outcome,
-			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": mc}, part)
+			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"}, "output": output, "model_call": call})
 	}
 	var done []string
 	for step := 0; step < m.MaxSteps; step++ {
@@ -281,9 +264,8 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				in["parameters_seq"] = cp.Seq
 			}
 			var mc any
-			var callPart *priv.Part
 			if i == 0 {
-				mc, callPart = logCall(call) // the model call that asked for these tool calls
+				mc = call // the model call that asked for these tool calls
 			}
 			tref, _ := jcs.Hash(in)
 			ts, spec, known := m.tool(name)
@@ -291,9 +273,9 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			if known {
 				system, via, op = ts.System(), ts.Host(), spec.Operation
 			}
-			ti, err := o.appendP(map[string]any{"kind": "intent", "operation": op,
+			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
 				"action": managerToolPrefix + name, "role": "manager", "system": system,
-				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc}, callPart)
+				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})
 			if err != nil {
 				return intent, nil, err
 			}
@@ -310,11 +292,12 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"]),
 					Limits: limits})
 			}
-			pubOut, fullOut, openings := tools.WithholdOpen(res.Output)
-			outcome, output, toModel := "success", any(map[string]any{"result": pubOut}), any(map[string]any{"result": fullOut})
+			// Only send the public result. Anything the model receives can reappear in
+			// reasoning, reports, or later tool calls, all of which are public.
+			pubOut, _, openings := tools.WithholdOpen(res.Output)
+			outcome, output := "success", map[string]any{"result": pubOut}
 			if runErr != nil {
 				outcome, output = "failure", map[string]any{"error": runErr.Error()}
-				toModel = output
 			}
 			tseq, _ := entry.Int(ti["seq"])
 			var amount any
@@ -333,11 +316,10 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				return intent, nil, err
 			}
 			done = append(done, fmt.Sprintf("%s (seq %v, %s)", name, tr["seq"], outcome))
-			content, _ := json.Marshal(toModel)
+			// The manager sees what its tool returned; the log redacts personal data in it (redactManager).
+			seen, _ := o.Guard.Clean(output)
+			content, _ := json.Marshal(seen)
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(content)})
-			pub, _ := json.Marshal(output)
-			public = append(public, map[string]any{"role": "tool", "tool_call_id": tcm["id"], "content": string(pub)})
-			private = private || string(pub) != string(content)
 		}
 	}
 	result, err = finish("failure", map[string]any{"error": fmt.Sprintf("stopped after %d steps", m.MaxSteps),
@@ -345,29 +327,69 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 	return intent, result, err
 }
 
-// withholdRequest is a model call record for the public log after private tool output was sent:
-// request_sha256 still commits to the real body, request_body is removed (so verifiers skip the
-// hash check), and request_body_public is the same body with private values withheld.
-func withholdRequest(c model.Call, public []map[string]any) model.Call {
-	out := model.Call{}
-	for k, v := range c {
-		out[k] = v
+// redactManager takes personal data (internal/leaks) out of a manager entry before it is signed.
+// A shell prints whatever it prints, such as the addresses in a git log, and a signed entry
+// holding one would stop the public log. Each changed part keeps a withheld marker for its
+// original, which goes in the entry's private file. Task intents are left alone: they hold the
+// office's brief and the caller's own words.
+func (o *Office) redactManager(fields map[string]any, part *priv.Part) (map[string]any, *priv.Part, error) {
+	allow := leaks.Allow{Addresses: map[string]bool{}, Emails: map[string]bool{}}
+	allow.AllowAttested(o.Store.All())
+	if o.Manager != nil {
+		if b, err := o.Manager.brief(); err == nil {
+			allow.AllowText(b)
+		}
 	}
-	body, _ := c["request_body"].(map[string]any)
-	pb := map[string]any{}
-	for k, v := range body {
-		pb[k] = v
+	plain, err := jcs.Plain(fields)
+	if err != nil {
+		return nil, nil, err
 	}
-	msgs := make([]any, len(public))
-	for i, m := range public {
-		msgs[i] = m
+	if len(leaks.Scan("", plain, allow)) == 0 {
+		return fields, part, nil
 	}
-	pb["messages"] = msgs
-	if plain, err := jcs.Plain(pb); err == nil {
-		out["request_body_public"] = plain
+	f := plain.(map[string]any)
+	p := priv.Part{}
+	if part != nil {
+		p = *part
 	}
-	out["request_body"] = nil
-	return out
+	redact := func(in map[string]any, key, original string) error {
+		if in[key] == nil || len(leaks.Scan("", in[key], allow)) == 0 {
+			return nil
+		}
+		marker, opening, err := priv.Commit(in[key])
+		if err != nil {
+			return err
+		}
+		in[key] = leaks.Redact(in[key], allow)
+		if m, ok := in[key].(map[string]any); ok && original == "" {
+			m["original"] = marker
+		} else {
+			in[original] = marker
+		}
+		p.Openings = append(p.Openings, opening)
+		return nil
+	}
+	if err := redact(f, "input", ""); err != nil {
+		return nil, nil, err
+	}
+	if f["kind"] == "intent" && f["input"] != nil { // an intent's reference is its input's hash
+		if f["reference"], err = jcs.Hash(f["input"]); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := redact(f, "output", ""); err != nil {
+		return nil, nil, err
+	}
+	if mc, ok := f["model_call"].(map[string]any); ok {
+		if err := redact(mc, "response", "response_original"); err != nil {
+			return nil, nil, err
+		}
+		if body := mc["request_body"]; body != nil && len(leaks.Scan("", body, allow)) != 0 {
+			p.RequestBody = body // request_sha256 still commits to it
+			mc["request_body"], mc["request_body_public"] = nil, leaks.Redact(body, allow)
+		}
+	}
+	return f, &p, nil
 }
 
 func firstMessage(resp any) map[string]any {

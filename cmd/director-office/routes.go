@@ -323,6 +323,7 @@ func (s *server) routes() *http.ServeMux {
 	s.walletRoutes(mux)
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	s.cardRoutes(mux)
+	s.chatRoutes(mux)
 	return mux
 }
 

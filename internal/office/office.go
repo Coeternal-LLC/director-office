@@ -55,6 +55,9 @@ type Office struct {
 	// GitHubNames: who may hold GitHub token grants (callers and Actions OIDC rule names).
 	GitHubNames []string
 	mu          sync.Mutex // one entry at a time keeps the chain linear
+	// screen, when set, checks each finished entry before it is signed and stored. Set only while
+	// mu is held, by a public chat turn (see chat.go).
+	screen func(entry.Entry) error
 }
 
 // PrivateFiles writes each entry's private file, encrypted to Recipients, as Dir/<seq>.age.
@@ -78,6 +81,12 @@ func (o *Office) appendEntry(fields map[string]any) (entry.Entry, error) {
 func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.Entry, error) {
 	if cleaned, n := o.Guard.Clean(map[string]any(fields)); n > 0 {
 		fields = cleaned.(map[string]any)
+	}
+	if fields["role"] == "manager" && (fields["action"] != ManagerTaskAction || fields["kind"] != "intent") {
+		var err error
+		if fields, part, err = o.redactManager(fields, part); err != nil {
+			return nil, err
+		}
 	}
 	e := map[string]any{}
 	for _, f := range entry.Fields {
@@ -112,6 +121,11 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 	pe["entry_sha256"], pe["signatures"] = "", []any{}
 	if p := entry.CheckFields(pe); len(p) > 0 {
 		return nil, fmt.Errorf("refusing to write a malformed entry: %v", p)
+	}
+	if o.screen != nil {
+		if err := o.screen(pe); err != nil {
+			return nil, err
+		}
 	}
 	if err := entry.Seal(pe, o.Signer); err != nil {
 		return nil, err
