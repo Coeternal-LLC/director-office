@@ -458,14 +458,14 @@ func (s *Shop) Watch(maxChunks int) error {
 		// The grace and the order of these checks are the buyer-facing payment rule; see
 		// internal/shop/payment_rule.go before changing either.
 		if caughtUp && s.now().After(o.expiresAt.Add(shop.ExpiryGrace)) {
-			missed, err := s.missedPayment(o, p)
+			missed, uncounted, err := s.missedPayment(o, p)
 			switch {
 			case err != nil:
 				errs = append(errs, err)
 			case missed: // look again from the order's first block before giving up on it
 				s.cursor = min(s.cursor, o.fromBlock)
 			default:
-				errs = append(errs, s.expire(o, p))
+				errs = append(errs, s.expire(o, p, uncounted))
 			}
 		}
 	}
@@ -477,20 +477,25 @@ func (s *Shop) Watch(maxChunks int) error {
 const uncountedWait = 10 * time.Minute
 
 // missedPayment says whether an order's address holds more than the scan has credited to it, so the
-// order must not expire yet: the node's event logs can trail its balances. Asked for printed
-// orders and for any order whose payment the office submitted.
-func (s *Shop) missedPayment(o *order, p *payment) (bool, error) {
+// order must not expire yet: the node's event logs can trail its balances. uncounted is how much more
+// it holds. Asked for printed orders and for any order whose payment the office submitted.
+func (s *Shop) missedPayment(o *order, p *payment) (missed bool, uncounted *big.Int, err error) {
+	uncounted = new(big.Int)
 	if o.kind != shop.PrintKind && !submitted(s.Office.Store.All(), o.id) {
-		return false, nil
+		return false, uncounted, nil
 	}
 	bal, err := s.RPC.TokenBalance(s.Token, o.payTo)
 	if err != nil {
-		return false, err
+		return false, uncounted, err
 	}
-	if bal.Sign() == 0 || p != nil && bal.Cmp(p.total) <= 0 {
-		return false, nil
+	uncounted.Set(bal)
+	if p != nil {
+		uncounted.Sub(bal, p.total)
 	}
-	return bal.Cmp(o.amount) >= 0 || s.now().Before(o.expiresAt.Add(shop.ExpiryGrace+uncountedWait)), nil
+	if uncounted.Sign() <= 0 {
+		return false, uncounted, nil
+	}
+	return bal.Cmp(o.amount) >= 0 || s.now().Before(o.expiresAt.Add(shop.ExpiryGrace+uncountedWait)), uncounted, nil
 }
 
 func hexBytes(s string) []byte {
@@ -545,11 +550,11 @@ func (s *Shop) paidResult(o *order, p *payment, output map[string]any) error {
 	return err
 }
 
-func (s *Shop) expire(o *order, p *payment) error {
+func (s *Shop) expire(o *order, p *payment, uncounted *big.Int) error {
 	out := map[string]any{"expired": true, "detail": "not paid before " + o.expiresAt.UTC().Format(time.RFC3339)}
 	var part *priv.Part
-	if o.kind == shop.PrintKind && p != nil {
-		part = s.partPaid(o, p, out)
+	if o.kind == shop.PrintKind && (p != nil || uncounted.Cmp(shop.OwedFrom) >= 0) {
+		part = s.partPaid(o, p, uncounted, out)
 	}
 	_, err := s.Office.appendP(map[string]any{"kind": "result", "operation": "create", "action": shop.OrderAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": "failure",

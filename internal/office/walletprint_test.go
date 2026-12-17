@@ -780,3 +780,37 @@ func TestDustDoesNotKeepAnOrderOpen(t *testing.T) {
 		t.Fatal("gave up on a full payment", st)
 	}
 }
+
+// When the node's logs never show a part payment, the order expires in the end, but the money its
+// address holds is in the entry and owed back.
+func TestUncountedPartPaymentIsOwedWhenTheWaitEnds(t *testing.T) {
+	w := newWalletStore(t)
+	none, to := w.order()
+	w.pay(to, 1)
+	some, someTo := w.order()
+	w.pay(someTo, 300000)
+	w.hiding("eth_getLogs", true)
+	blind, blindTo := w.order()
+	w.pay(blindTo, 400000)
+	w.pay(someTo, 200000)
+	w.pay(to, 1)
+	w.clock = w.TTL + shop.ExpiryGrace + time.Minute
+	if err := w.Watch(30); err != nil || w.status(blind) != shop.SaleUnpaid {
+		t.Fatal(err, w.status(blind))
+	}
+	w.clock += uncountedWait
+	if err := w.Watch(30); err != nil || w.status(none) != shop.SaleExpired {
+		t.Fatal(err, w.status(none))
+	}
+	for id, want := range map[string]string{blind: "0.40 of 1.00 USDC", some: "0.50 of 1.00 USDC"} {
+		if v, _ := w.Order(id, ""); v["status"] != shop.SaleNeeds || !strings.Contains(fmt.Sprint(v["needs"]), want) ||
+			!strings.Contains(fmt.Sprint(v["needs"]), "found no transfer") {
+			t.Errorf("want %q: %v", want, v)
+		}
+	}
+	if c := storeOrders(w.Office.Store.All(), w.now(), time.Hour); len(w.NeedsAttention()) != 2 || c.Passed {
+		t.Fatalf("%v, audit %+v", w.NeedsAttention(), c)
+	}
+	mirrors(t, w.Office, false)
+	w.noLeaks()
+}
