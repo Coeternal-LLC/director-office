@@ -9,17 +9,19 @@ package office
 //     treasury's, which the sweep uses (sweep.go).
 //   - The signed transaction is in the log before it is sent, so a lost answer or a restart sends
 //     the same one again. It can pay only the order's address, only once.
+//   - When the base fee has risen past what a logged transaction offers, the payment is signed again
+//     with the same transaction number and a higher fee, logged and sent: the chain takes only one.
 //   - Anyone may hand in a signature: it can do nothing but pay for the order.
 
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/eth"
-	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/shop"
 )
 
@@ -55,14 +57,21 @@ func (s *Shop) CheckoutEvidence() map[string]any {
 
 // sentPayment is one payment the office submitted, from its log entries.
 type sentPayment struct {
-	seq     int
 	orderID string
 	payer   string
 	nonce   uint64 // the checkout account's transaction number
-	hash    string
-	raw     string // the signed transaction
+	hash    string // of the latest transaction, or of the one the chain took
+	raw     string // the latest signed transaction
+	txs     []sentTx
 	outcome string // "" while it has no result
 	used    bool   // it failed because the buyer's authorization had already been used on chain
+}
+
+// sentTx is one transaction of a payment: there are more when its fee had to be raised.
+type sentTx struct {
+	seq    int // its intent
+	hash   string
+	closed bool // it has its result: the chain took another one
 }
 
 func (p *sentPayment) state() string {
@@ -90,17 +99,29 @@ func readSent(all []entry.Entry) []*sentPayment {
 		if e["kind"] == "intent" {
 			in, _ := e["input"].(map[string]any)
 			n, _ := entry.Int(in["tx_nonce"])
-			p := &sentPayment{seq: seq, orderID: entry.Str(in["order_id"]), payer: entry.Str(in["from"]), nonce: uint64(n),
-				hash: entry.Str(in["tx_hash"]), raw: entry.Str(in["signed_tx"])}
-			out, bySeq[seq] = append(out, p), p
+			old, _ := entry.Int(in["replaces_seq"])
+			p := bySeq[old]
+			if in["replaces_seq"] == nil || p == nil {
+				p = &sentPayment{orderID: entry.Str(in["order_id"]), payer: entry.Str(in["from"]), nonce: uint64(n)}
+				out = append(out, p)
+			}
+			p.hash, p.raw, bySeq[seq] = entry.Str(in["tx_hash"]), entry.Str(in["signed_tx"]), p
+			p.txs = append(p.txs, sentTx{seq: seq, hash: p.hash})
 			continue
 		}
 		ref, _ := e["refers_to"].(map[string]any)
 		is, _ := entry.Int(ref["seq"])
-		if p := bySeq[is]; p != nil {
-			p.outcome = entry.Str(e["outcome"])
-			out, _ := e["output"].(map[string]any)
-			p.used = out["authorization_used"] == true
+		p := bySeq[is]
+		if p == nil {
+			continue
+		}
+		res, _ := e["output"].(map[string]any)
+		for i := range p.txs {
+			p.txs[i].closed = p.txs[i].closed || p.txs[i].seq == is
+		}
+		if res["mined_instead"] == nil {
+			p.outcome, p.hash = entry.Str(e["outcome"]), entry.Str(res["tx_hash"])
+			p.used = res["authorization_used"] == true
 		}
 	}
 	return out
@@ -275,7 +296,8 @@ func (s *Shop) logPayment(id string, a *eth.TransferAuthorization, tx *eth.Tx) (
 		return nil, nil, err
 	}
 	p := &sentPayment{orderID: id, payer: eth.ChecksumAddress(a.From), nonce: tx.Nonce, hash: eth.Hex(hash), raw: eth.Hex(raw)}
-	plain, err := jcs.Plain(map[string]any{"order_id": id, "order_seq": o.seq, "from": p.payer, "to": eth.ChecksumAddress(o.payTo),
+	err = s.logTx(p, shop.FormatUSDC(o.amount)+" "+s.TokenName+" (testnet)", map[string]any{"seq": o.seq, "relation": "follows"}, map[string]any{
+		"order_id": id, "order_seq": o.seq, "from": p.payer, "to": eth.ChecksumAddress(o.payTo),
 		"token": eth.ChecksumAddress(s.Token), "amount_base_units": o.amount.String(),
 		"method": "transferWithAuthorization (EIP-3009), signed by the buyer and submitted by the checkout account",
 		"nonce":  eth.Hex(a.Nonce[:]), "valid_before": a.ValidBefore.Int64(), "submitted_by": w.Checkout.Hex(), "tx_nonce": p.nonce,
@@ -283,19 +305,60 @@ func (s *Shop) logPayment(id string, a *eth.TransferAuthorization, tx *eth.Tx) (
 	if err != nil {
 		return nil, nil, err
 	}
-	ref, err := jcs.Hash(plain)
-	if err != nil {
-		return nil, nil, err
-	}
-	in, err := s.Office.append(map[string]any{"kind": "intent", "operation": "transfer", "action": shop.PaymentAction,
-		"role": "service", "system": s.system(), "via": s.via(), "outcome": "pending", "reference": ref, "input": plain,
-		"amount":    shop.FormatUSDC(o.amount) + " " + s.TokenName + " (testnet)",
-		"refers_to": map[string]any{"seq": o.seq, "relation": "follows"}})
-	if err != nil {
-		return nil, nil, err
-	}
-	p.seq, _ = entry.Int(in["seq"])
 	return p, nil, nil
+}
+
+// logTx writes the intent of a payment's latest transaction.
+func (s *Shop) logTx(p *sentPayment, amount any, refersTo, input map[string]any) error {
+	in, err := s.Office.append(map[string]any{"kind": "intent", "operation": "transfer", "action": shop.PaymentAction,
+		"role": "service", "system": s.system(), "via": s.via(), "outcome": "pending", "input": input,
+		"amount": amount, "refers_to": refersTo})
+	if err != nil {
+		return err
+	}
+	seq, _ := entry.Int(in["seq"])
+	p.txs = append(p.txs, sentTx{seq: seq, hash: p.hash})
+	return nil
+}
+
+// raiseFee signs a payment the chain does not show again, at today's fee, when the base fee has grown
+// past what its transaction offers: the chain would not take it, and every later payment waits for
+// its number. The payment itself stays the same, and only one of its transactions can go through.
+func (s *Shop) raiseFee(p *sentPayment, tip, maxFee *big.Int) error {
+	tx, _, err := eth.DecodeTx(hexBytes(p.raw))
+	if err != nil {
+		return err
+	}
+	base := new(big.Int).Sub(maxFee, tip)
+	base.Rsh(base, 1) // gas offers twice the base fee, and the tip
+	if base.Add(base, tx.MaxPriorityFeePerGas).Cmp(tx.MaxFeePerGas) <= 0 {
+		return nil
+	}
+	// Nodes take a replacement only when both of its fees are at least a tenth higher.
+	atLeast := func(now, was *big.Int) *big.Int {
+		least := new(big.Int).Add(was, new(big.Int).Div(was, big.NewInt(10)))
+		if least.Add(least, big.NewInt(1)); now.Cmp(least) > 0 {
+			return now
+		}
+		return least
+	}
+	tx.MaxPriorityFeePerGas, tx.MaxFeePerGas = atLeast(tip, tx.MaxPriorityFeePerGas), atLeast(maxFee, tx.MaxFeePerGas)
+	raw, hash, err := s.Wallet.Checkout.Sign(tx)
+	if err != nil {
+		return err
+	}
+	last := p.txs[len(p.txs)-1].seq
+	old := s.Office.Store.All()[last]
+	was, _ := old["input"].(map[string]any)
+	input := maps.Clone(was)
+	next := *p
+	next.hash, next.raw = eth.Hex(hash), eth.Hex(raw)
+	input["tx_hash"], input["signed_tx"], input["replaces_seq"] = next.hash, next.raw, last
+	if err := s.logTx(&next, old["amount"], map[string]any{"seq": last, "relation": "supersedes"}, input); err != nil {
+		return err
+	}
+	*p = next
+	return nil
 }
 
 // send broadcasts a logged payment. An error decides nothing: the node may have it already, and
@@ -306,16 +369,25 @@ func (s *Shop) send(p *sentPayment) {
 
 // settlePayment writes a submitted payment's result once its transaction is as deep in the chain as
 // Watch asks of a transfer. Until then the chain can still drop it, so one that shows in no block is
-// sent again: later payments are numbered after it and wait for it.
-func (s *Shop) settlePayment(p *sentPayment) error {
-	r, err := s.RPC.Receipt(p.hash)
-	if err != nil {
-		return err
+// sent again: later payments are numbered after it and wait for it. raise raises its fee if need be.
+func (s *Shop) settlePayment(p *sentPayment, raise func(*sentPayment) error) error {
+	var r *eth.Receipt
+	var mined sentTx
+	for _, t := range p.txs {
+		got, err := s.RPC.Receipt(t.hash)
+		if err != nil {
+			return err
+		}
+		if got != nil {
+			r, mined = got, t
+		}
 	}
 	if r == nil {
+		err := raise(p)
 		s.send(p)
-		return nil
+		return err
 	}
+	p.hash = mined.hash
 	head, err := s.RPC.BlockNumber()
 	if err != nil {
 		return err
@@ -342,10 +414,23 @@ func (s *Shop) settlePayment(p *sentPayment) error {
 			out["error"] = "the transaction reverted: the buyer's authorization was already used by another transaction, which moved the money unless it was a cancellation; the order's own entries say what was received"
 		}
 	}
-	_, err = s.Office.append(map[string]any{"kind": "result", "operation": "transfer", "action": shop.PaymentAction,
-		"role": "service", "system": s.system(), "via": s.via(), "outcome": p.outcome, "reference": p.hash,
-		"refers_to": map[string]any{"seq": p.seq, "relation": "completes"}, "output": out})
-	return err
+	result := func(t sentTx, outcome string, out map[string]any) error {
+		_, err := s.Office.append(map[string]any{"kind": "result", "operation": "transfer", "action": shop.PaymentAction,
+			"role": "service", "system": s.system(), "via": s.via(), "outcome": outcome, "reference": t.hash,
+			"refers_to": map[string]any{"seq": t.seq, "relation": "completes"}, "output": out})
+		return err
+	}
+	// The one the chain took comes last: it settles the payment, and the others are then not looked at again.
+	for _, t := range p.txs {
+		if t.seq == mined.seq || t.closed {
+			continue
+		}
+		if err := result(t, "other", map[string]any{"order_id": p.orderID, "tx_hash": t.hash, "mined_instead": mined.hash,
+			"detail": "the chain took the same payment at another fee"}); err != nil {
+			return err
+		}
+	}
+	return result(mined, p.outcome, out)
 }
 
 // SettlePending follows every submitted payment that has no result yet, sending again, in order,
@@ -357,13 +442,19 @@ func (s *Shop) SettlePending() error {
 	}
 	s.Wallet.settleMu.Lock()
 	defer s.Wallet.settleMu.Unlock()
-	_, _, _, err := s.gas() // keeps the balance in /identity current
+	tip, maxFee, funded, err := s.gas() // keeps the balance in /identity current, too
 	errs := []error{err}
+	raise := func(p *sentPayment) error {
+		if !funded { // nor when the fees could not be read
+			return nil
+		}
+		return s.raiseFee(p, tip, maxFee)
+	}
 	for _, p := range readSent(s.Office.Store.All()) {
 		if p.outcome != "" {
 			continue
 		}
-		errs = append(errs, s.settlePayment(p))
+		errs = append(errs, s.settlePayment(p, raise))
 	}
 	return errors.Join(errs...)
 }
