@@ -34,7 +34,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 - Sending the exact amount to the order's address works as well
 - The checkout account submits signed payments and pays their gas. It is derived in the TEE and attested at startup, apart from the treasury. `/identity` shows its address, balance, and how much test ETH it needs
   - the signed transaction is logged before it is sent; after a lost answer, a restart or a dropped block, the same one is sent again, so nobody pays twice
-- Only the payment watcher marks an order paid. A printed order, or one with a submitted payment, does not expire while its address holds USDC the watcher has not counted yet; if that is less than the price, it waits ten more minutes at most
+- Only the payment watcher marks an order paid. A printed order, or one with a submitted payment, does not expire while its address holds USDC the watcher has not counted yet; if that is less than the price, it waits ten more minutes at most, and then expires with the amount in its entry, as a refund owed
 
 ## Printing
 - Each paid order gets one Printify order, created on hold. The office never sends it to production, since printing costs real money and the payment was test USDC; buyers are told so before they pay. A person can send one from Printify. Doing it here is a later reviewed change

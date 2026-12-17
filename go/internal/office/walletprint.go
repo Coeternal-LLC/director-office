@@ -275,17 +275,27 @@ func (s *Shop) recordPaid(o *order, p *payment) error {
 	return s.paidResult(o, p, out)
 }
 
-// partPaid adds to an expiring order's result what it did receive, which the buyer is owed.
-func (s *Shop) partPaid(o *order, p *payment, out map[string]any) *priv.Part {
+// partPaid adds to an expiring order's result what it did receive, which the buyer is owed: the
+// transfers the scan counted, if any, and what the address holds beyond them.
+func (s *Shop) partPaid(o *order, p *payment, uncounted *big.Int, out map[string]any) *priv.Part {
+	if p == nil {
+		p = &payment{total: new(big.Int), txs: []any{}}
+	}
 	out["payment"] = s.paymentView(o, p)
-	if p.total.Cmp(shop.OwedFrom) < 0 {
+	total, where := p.total, ""
+	if uncounted.Cmp(shop.OwedFrom) >= 0 {
+		total = new(big.Int).Add(total, uncounted)
+		out["uncounted_base_units"] = uncounted.String()
+		where = "; the office found no transfer for " + shop.FormatUSDC(uncounted) + " of it, so look up who sent it on the chain"
+	}
+	if total.Cmp(shop.OwedFrom) < 0 {
 		return nil
 	}
-	out["needs"] = "a refund or a person: the buyer paid " + shop.FormatUSDC(p.total) + " of " + shop.FormatUSDC(o.amount) +
-		" " + s.TokenName + " before the order expired"
+	out["needs"] = "a refund or a person: the buyer paid " + shop.FormatUSDC(total) + " of " + shop.FormatUSDC(o.amount) +
+		" " + s.TokenName + " before the order expired" + where
 	_, marker, part, err := s.recipient(o.id)
 	if err != nil {
-		return nil // the payer's wallet is in the payment, and that is enough to refund
+		return nil // the payer's wallet is in the payment or on the chain, and that is enough to refund
 	}
 	out["ship_to"] = marker
 	return part
