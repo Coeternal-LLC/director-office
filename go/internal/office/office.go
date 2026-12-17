@@ -111,6 +111,13 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 		return nil, err
 	}
 	pe := plain.(map[string]any)
+	// An intent's reference is the hash of its input as logged, whatever the caller put there:
+	// verifiers check it (entry.VerifyChain), and an entry that fails can never be repaired.
+	if pe["kind"] == "intent" && pe["input"] != nil {
+		if pe["reference"], err = jcs.Hash(pe["input"]); err != nil {
+			return nil, err
+		}
+	}
 	pe["entry_sha256"], pe["signatures"] = "", []any{}
 	if p := entry.CheckFields(pe); len(p) > 0 {
 		return nil, fmt.Errorf("refusing to write a malformed entry: %v", p)
