@@ -44,7 +44,7 @@ Off by default. Base Sepolia and test USDC only: any other chain, or any value o
 ## When something goes wrong
 - A paid order is never dropped and never holds up the next one; a slow Printify or a busy checkout does not hold up the payment watcher
 - One that cannot be printed, one Printify did not answer about, and one that expired with a part payment are logged with `needs`, and are listed in
-  - `/identity` (`shop.wallet.needs_attention`); while the store is off, with every paid order that has no print order yet
+  - `/identity` (`shop.wallet.needs_attention`); while the store or the whole shop is off, with every paid order that has no print order yet
   - the manager's `read_store`
   - every audit, as the check "paid store orders settled", until resolved
 - An order paid more than its price is printed like any other, and the rest is listed as a refund owed. Amounts under a cent are only shown in the payment

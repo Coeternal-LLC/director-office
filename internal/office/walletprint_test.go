@@ -214,6 +214,10 @@ func (w *walletStore) paid() string {
 	return id
 }
 
+func (w *walletStore) NeedsAttention() []any {
+	return NeedsAttention(w.Office.Store.All(), w.Wallet != nil)
+}
+
 func (w *walletStore) pay(to string, amount int64) {
 	w.t.Helper()
 	w.chain.mu.Lock()

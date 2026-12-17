@@ -417,12 +417,13 @@ func (s *Shop) confirmPrint(o *shop.Sale, printifyID string) map[string]any {
 }
 
 // NeedsAttention lists the printed orders a person must look at, for /identity. While the wallet
-// store is off nobody prints, so the paid orders that wait for it are listed too.
-func (s *Shop) NeedsAttention() []any {
+// store is off nobody prints, so the paid orders that wait for it are listed too. It needs only the
+// log, so it works with no shop at all.
+func NeedsAttention(all []entry.Entry, storeOn bool) []any {
 	out := []any{}
-	for _, x := range shop.Sales(s.Office.Store.All()) {
+	for _, x := range shop.Sales(all) {
 		needs := x.Needs
-		if x.State == shop.SalePaid && s.Wallet == nil {
+		if x.State == shop.SalePaid && !storeOn {
 			needs = strings.TrimSuffix(shop.NeedsRefund+", and the wallet store is off; turned on again, it places the order; "+needs, "; ")
 		}
 		if needs != "" {
@@ -437,7 +438,7 @@ func (s *Shop) walletView() map[string]any {
 	all := s.Office.Store.All()
 	open, seq := shop.StoreOpen(all)
 	v := map[string]any{"enabled": true, "open": open, "printer": s.Wallet.Printer.Host(), "tax_percent": s.Wallet.TaxPercent,
-		"quotes_per_minute": s.Wallet.QuotesPerMinute, "payments_per_minute": s.Wallet.PaymentsPerMinute, "needs_attention": s.NeedsAttention()}
+		"quotes_per_minute": s.Wallet.QuotesPerMinute, "payments_per_minute": s.Wallet.PaymentsPerMinute, "needs_attention": NeedsAttention(all, true)}
 	if seq >= 0 {
 		v["decision_seq"] = seq
 	}

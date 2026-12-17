@@ -262,11 +262,14 @@ func readPayment(header, network string) (*eth.TransferAuthorization, error) {
 	return out, nil
 }
 
-// walletInfo is the wallet store in /identity while it is off. Orders that need a person stay
+// walletInfo is the wallet store in /identity while it or the whole shop is off. Orders that need a person stay
 // listed, and paid ones that nobody prints meanwhile are added.
 func (s *server) walletInfo() map[string]any {
 	d := map[string]any{"enabled": false, "why": s.walletOff}
-	if need := s.shop.NeedsAttention(); len(need) > 0 {
+	if s.shop == nil {
+		d["why"] = "the shop is off"
+	}
+	if need := office.NeedsAttention(s.office.Store.All(), false); len(need) > 0 {
 		d["needs_attention"] = need
 	}
 	return d
