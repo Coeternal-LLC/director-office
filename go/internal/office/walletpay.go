@@ -372,7 +372,7 @@ func (s *Shop) SettlePending() error {
 func paymentStatus(all []entry.Entry, id string, view map[string]any) {
 	for _, p := range readSent(all) {
 		if p.orderID == id {
-			view["payment"] = map[string]any{"state": p.state(), "tx_hash": p.hash}
+			view["payment"] = map[string]any{"state": p.state(), "tx_hash": p.hash, "payer": p.payer}
 		}
 	}
 }

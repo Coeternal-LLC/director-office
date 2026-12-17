@@ -14,6 +14,7 @@ const TEXT = {
   "resolved": "This order has been settled by our staff.",
   "expired": "This order expired before it was paid. You can place a new one.",
 };
+let account = ""; // the buyer's wallet, once it is connected
 let order = JSON.parse(sessionStorage.getItem(key) || "null");
 const status = t => { el("status").textContent = t; };
 
@@ -33,12 +34,15 @@ function show() {
 async function check() {
   const v = await answer(await fetch("/shop/orders/" + order.order_id));
   const unpaid = v.status === "awaiting payment", sent = unpaid && v.payment && v.payment.state;
+  // Anyone can hand in a payment for an order, so one that is used up stops only the wallet that signed it.
+  const used = sent === "already used", mine = used && v.payment.payer.toLowerCase() === account;
   status(sent === "submitted" || sent === "settled" ? "Payment sent. Waiting for the chain to confirm it."
-    : sent === "already used" ? "Your signed payment was already used on the chain. If the money moved, this order shows as paid in a moment. If not, it expires and you can place a new one."
+    : mine ? "Your signed payment was already used on the chain. If the money moved, this order shows as paid in a moment. If not, it expires and you can place a new one."
+    : used ? "A signed payment for this order was already used on the chain. If it was yours, this order shows as paid in a moment. If it was not, you can pay now."
     : sent === "failed" ? "The payment failed on chain and no money moved. You can sign again."
     : TEXT[v.status] || v.status);
   if (v.status === "expired") { sessionStorage.removeItem(key); order = null; show(); }
-  const pay = unpaid && (!sent || sent === "failed");
+  const pay = unpaid && (!sent || sent === "failed" || used && !mine);
   el("buy").disabled = !pay && !!order;
   return {pay, done: !unpaid && v.status !== "paid"};
 }
@@ -56,6 +60,7 @@ async function connect() {
   const wallet = window.ethereum;
   if (!wallet) throw Error("Open this page in a browser with an Ethereum wallet.");
   const [from] = await wallet.request({method: "eth_requestAccounts"});
+  account = from.toLowerCase();
   try {
     await wallet.request({method: "wallet_switchEthereumChain", params: [{chainId: CHAIN.chainId}]});
   } catch (e) {
