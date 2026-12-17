@@ -13,6 +13,7 @@ Written in Go: one static binary, standard library plus Cloudflare's circl for S
 - Writes the company log (below) to `/data/entries.jsonl` on the CVM's encrypted disk
 - `GET /entries?from=<seq>&limit=<n>` serves the log as JSONL; `GET /entries/latest`
 - Sells certificate products for testnet USDC when `SHOP=testnet` (staging only): `GET /shop/products`, `POST /shop/orders`, `GET /shop/orders/{id}`; see `docs/toolsets/certificate.md`
+- With `SHOP_WALLET=testnet` as well, sells printed products for testnet USDC from a buyer's wallet, with a checkout page at `/shop/checkout`; see `docs/wallet-store.md`
 - `GET /health`, `GET /identity` (TEE identity, signing keys, anchor account and its status, whether private files are on and to whom)
 - `GET /private` lists the seqs that have a private file; `GET /private/<seq>` serves it, encrypted
 - Anchors log heads on Base (below); `POST /anchor`, by a named caller, anchors now if anything changed
@@ -70,7 +71,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 ## Manager
 - The hired operator: an outside model (default `google/gemini-4-carbon` through OpenRouter, providers barred from keeping data) that works one task at a time under `charter/MANAGER_BRIEF.md`, with tools
 - Tools come in toolsets, one per feature, each in `internal/toolsets/<name>`: it registers itself, reads its own settings, and is off until they are set. Each toolset's notes are appended to the brief. How to add one, and how feature branches stay out of each other's way: [docs/FEATURES.md](docs/FEATURES.md)
-- Toolsets now: `printify`, `printful`, `certificate` and `limits` (docs/toolsets, docs/operating-parameters.md)
+- Toolsets now: `printify`, `printful`, `certificate`, `limits` and `storefront` (docs/toolsets, docs/operating-parameters.md, docs/wallet-store.md)
 - Logged as it happens: the task (`intent`, role `manager`, with the brief, tools and caller), each tool call (`intent` before it runs, with the model call that asked for it; `result` after, with what the tool returned), and the outcome (`result`, with the manager's report). A call's idempotency key is its intent's `entry_sha256`, so a retry cannot pay twice
 - Toolsets mark customer details with `tools.Private`. Both the model and the public log receive only a salted commitment in place of each private value. The Manager can still use public fields such as order status. Earlier records may include `request_body_public` for calls that sent private values to the model.
 - Private files: what an entry withholds (each value with its salt, and any withheld request body) goes into that entry's private file, `<data>/private/<seq>.age`, encrypted with [age](https://age-encryption.org) to the post-quantum recipients in `charter/RECORD_RECIPIENTS`: the people who may read the private record. The office writes them but cannot read them back. The mirror copies them to `private/company/` in the log repo, beside the entries. A reader decrypts one and checks it against its entry (`internal/private.Check`); without a recipients file, private files are off and `/identity` says why

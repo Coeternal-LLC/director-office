@@ -60,16 +60,25 @@ func shipTo(s *stripe.Session) (printorder.Address, bool) {
 	if a.Country != "US" || a.Line1 == "" || a.City == "" || a.PostalCode == "" || a.State == "" {
 		return printorder.Address{}, false
 	}
-	name := strings.Fields(ci.ShippingDetails.Name)
-	if len(name) == 0 {
-		return printorder.Address{}, false
-	}
-	first, last := strings.Join(name[:len(name)-1], " "), name[len(name)-1]
+	first, last := splitName(ci.ShippingDetails.Name)
 	if first == "" {
-		first = last
+		return printorder.Address{}, false
 	}
 	return printorder.Address{FirstName: first, LastName: last, Country: "US", Region: a.State,
 		Address1: a.Line1, Address2: a.Line2, City: a.City, Zip: a.PostalCode}, true
+}
+
+// splitName is a name as Printify takes it, first and last; a single name is both.
+func splitName(full string) (first, last string) {
+	name := strings.Fields(full)
+	if len(name) == 0 {
+		return "", ""
+	}
+	first, last = strings.Join(name[:len(name)-1], " "), name[len(name)-1]
+	if first == "" {
+		first = last
+	}
+	return first, last
 }
 
 // printOrder places the print order for a paid order, once. Callers hold c.mu.
@@ -81,11 +90,9 @@ func (c *Cards) printOrder(id string, s *stripe.Session) error {
 	if o.PrintProduct == "" || o.PrintVariant <= 0 {
 		return nil // sold before printing was on: a person handles it
 	}
-	follows := map[string]any{"seq": o.PaidSeq, "relation": "follows"}
 	addr, ok := shipTo(s)
-	input := map[string]any{"order_id": id, "product_id": o.PrintProduct, "variant_id": o.PrintVariant,
-		"quantity": 1, "hold": "manual approval; not sent to production"}
-	var part *priv.Part
+	job := printJob{action: CardPrintAction, orderID: id, externalID: strings.TrimPrefix(id, "co_"), label: "card " + id,
+		follows: o.PaidSeq, addr: addr, product: o.PrintProduct, variant: o.PrintVariant, say: error.Error}
 	if ok {
 		marker, opening, err := priv.Commit(map[string]any{"first_name": addr.FirstName, "last_name": addr.LastName,
 			"address1": addr.Address1, "address2": addr.Address2, "city": addr.City, "region": addr.Region,
@@ -93,42 +100,77 @@ func (c *Cards) printOrder(id string, s *stripe.Session) error {
 		if err != nil {
 			return err
 		}
-		input["ship_to"], part = marker, &priv.Part{Openings: []map[string]any{opening}}
+		job.input, job.part = map[string]any{"ship_to": marker}, &priv.Part{Openings: []map[string]any{opening}}
+	} else {
+		job.refused = errors.New("the session has no complete US shipping address")
 	}
-	intent, err := c.Office.appendP(map[string]any{"kind": "intent", "operation": "create", "action": CardPrintAction,
-		"role": "service", "system": printSystem, "via": c.Printer.Host(), "outcome": "pending", "reference": id,
-		"refers_to": follows, "input": input}, part)
+	return c.Office.placePrint(c.Printer, job)
+}
+
+// printJob is one print order to place for a paid sale, by card or from a wallet.
+type printJob struct {
+	action     string // the log action of its intent and result
+	orderID    string // the sale it is for
+	externalID string // names the sale in Printify, at most 32 characters
+	label      string
+	follows    int // seq of the entry that recorded the payment
+	addr       printorder.Address
+	product    string
+	variant    int64
+	input      map[string]any // added to the intent: the withheld address, say
+	part       *priv.Part     // what the intent withholds
+	refused    error          // set when it cannot be placed at all: logged as a failure, Printify is not called
+	say        func(error) string
+	// more, when set, adds to the result's output.
+	more func(outcome, printifyID string) map[string]any
+}
+
+// placePrint logs the intent, places the order and logs how it went.
+func (o *Office) placePrint(p CardPrinter, j printJob) error {
+	input := map[string]any{"order_id": j.orderID, "product_id": j.product, "variant_id": j.variant,
+		"quantity": 1, "hold": "manual approval; not sent to production"}
+	for k, v := range j.input {
+		input[k] = v
+	}
+	intent, err := o.appendP(map[string]any{"kind": "intent", "operation": "create", "action": j.action,
+		"role": "service", "system": printSystem, "via": p.Host(), "outcome": "pending",
+		"refers_to": map[string]any{"seq": j.follows, "relation": "follows"}, "input": input}, j.part)
 	if err != nil {
 		return err
 	}
 	iseq, _ := entry.Int(intent["seq"])
-	done := map[string]any{"kind": "result", "operation": "create", "action": CardPrintAction, "role": "service",
-		"system": printSystem, "via": c.Printer.Host(), "refers_to": map[string]any{"seq": iseq, "relation": "completes"}}
-	var perr error
+	done := map[string]any{"kind": "result", "operation": "create", "action": j.action, "role": "service",
+		"system": printSystem, "via": p.Host(), "refers_to": map[string]any{"seq": iseq, "relation": "completes"}}
 	var pid string
-	if !ok {
-		perr = errors.New("the session has no complete US shipping address")
-	} else {
-		pid, perr = c.Printer.CreateOrder(strings.TrimPrefix(id, "co_"), "card "+id, addr, o.PrintProduct, o.PrintVariant)
+	perr := j.refused
+	if perr == nil {
+		pid, perr = p.CreateOrder(j.externalID, j.label, j.addr, j.product, j.variant)
 	}
 	var pe *printorder.Error
 	var ne net.Error
+	outcome, out := "success", map[string]any{"order_id": j.orderID}
 	switch {
 	case perr == nil:
-		done["outcome"], done["reference"] = "success", pid
-		done["output"] = map[string]any{"order_id": id, "printify_order_id": pid, "status": "on hold"}
-	case errors.As(perr, &ne) || errors.As(perr, &pe) && pe.Retryable():
-		done["outcome"] = "unknown" // Printify may have taken it; a person checks by external id
-		done["output"] = map[string]any{"order_id": id, "error": perr.Error()}
+		done["reference"] = pid
+		out["printify_order_id"], out["status"] = pid, "on hold"
+	case errors.As(perr, &ne) || errors.Is(perr, printorder.ErrAnswer) || errors.As(perr, &pe) && pe.Retryable():
+		outcome = "unknown" // Printify may have taken it; a person checks by external id
+		out["error"] = j.say(perr)
 	default:
-		done["outcome"] = "failure"
-		done["output"] = map[string]any{"order_id": id, "error": perr.Error()}
+		outcome = "failure"
+		out["error"] = j.say(perr)
 	}
-	if _, err := c.Office.append(done); err != nil {
+	if j.more != nil {
+		for k, v := range j.more(outcome, pid) {
+			out[k] = v
+		}
+	}
+	done["outcome"], done["output"] = outcome, out
+	if _, err := o.append(done); err != nil {
 		return err
 	}
 	if perr != nil {
-		return fmt.Errorf("print order for %s: %w", id, perr)
+		return fmt.Errorf("print order for %s: %s", j.orderID, j.say(perr))
 	}
 	return nil
 }

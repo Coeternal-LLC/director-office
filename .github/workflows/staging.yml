@@ -43,7 +43,8 @@ jobs:
           go-version-file: go.mod
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
-          go vet ./... && go test -race -count=1 ./...
+          go vet ./... && go test -race -count=1 -timeout 20m ./...
+      - run: node --test tools/test/checkout.test.mjs
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -84,6 +85,9 @@ jobs:
           # after 24 hours). Confirmed 2026-12-11: shop 30068673 shows Approval: Manual.
           sed -i '/REASONING_EFFORT:/a\      TEST_SHIP_TO: ${TEST_SHIP_TO}\n      PRINTIFY_API_TOKEN: ${PRINTIFY_API_TOKEN}\n      PRINTIFY_SHOP_ID: "${{ vars.STAGING_PRINTIFY_SHOP_ID }}"\n      PRINTIFY_MANUAL_APPROVAL: "on"' staging-compose.yml
           grep -q 'PRINTIFY_MANUAL_APPROVAL: "on"' staging-compose.yml
+          # The wallet store (docs/wallet-store.md): off until the variable STAGING_SHOP_WALLET is "testnet".
+          sed -i '/REASONING_EFFORT:/a\      SHOP_WALLET: "${{ vars.STAGING_SHOP_WALLET }}"\n      STOREFRONT_ACCOUNT_ID: "${{ vars.STAGING_STOREFRONT_ACCOUNT_ID }}"\n      STOREFRONT_BUCKET: "${{ vars.STAGING_STOREFRONT_BUCKET }}"\n      STOREFRONT_PUBLIC_URL: "${{ vars.STAGING_STOREFRONT_PUBLIC_URL }}"\n      STOREFRONT_ACCESS_KEY_ID: ${STOREFRONT_ACCESS_KEY_ID}\n      STOREFRONT_SECRET_ACCESS_KEY: ${STOREFRONT_SECRET_ACCESS_KEY}' staging-compose.yml
+          grep -q 'SHOP_WALLET: ' staging-compose.yml
           echo "image $IMAGE@$digest (commit ${{ github.sha }} on ${{ github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       # A GitHub-signed (Sigstore) statement that this workflow run, at this commit, built this
@@ -123,6 +127,9 @@ jobs:
           # toolset: design
           # toolset: limits
           # toolset: printify
+          # toolset: storefront (staging only)
+          STOREFRONT_ACCESS_KEY_ID: ${{ secrets.STAGING_STOREFRONT_ACCESS_KEY_ID }}
+          STOREFRONT_SECRET_ACCESS_KEY: ${{ secrets.STAGING_STOREFRONT_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           phala=deploy/ci/node_modules/.bin/phala
@@ -156,6 +163,9 @@ jobs:
             # toolset: design
             # toolset: limits
             # toolset: printify
+            # toolset: storefront (staging only)
+            echo "STOREFRONT_ACCESS_KEY_ID=$STOREFRONT_ACCESS_KEY_ID"
+            echo "STOREFRONT_SECRET_ACCESS_KEY=$STOREFRONT_SECRET_ACCESS_KEY"
           } > staging.env
           if $phala cvms get "$CVM" --json > before.json 2>/dev/null && jq -e '.success != false' before.json >/dev/null; then
             # Never touch production: the CVM found must be staging, not the on-chain app.

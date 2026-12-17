@@ -72,3 +72,42 @@ func TestShopLookup(t *testing.T) {
 		t.Fatal("no token accepted")
 	}
 }
+
+func TestQuoteAndOrder(t *testing.T) {
+	product := `{"variants":[{"id":42,"cost":1200,"is_enabled":true},{"id":43,"cost":900,"is_enabled":true,"is_available":false},{"id":44,"cost":900}]}`
+	order := `{"id":"o1","status":"on-hold","total_shipping":499,"total_tax":170,"line_items":[{"cost":1200}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/shops/123/products/prod1.json":
+			w.Write([]byte(product))
+		case "POST /v1/shops/123/orders/shipping.json":
+			w.Write([]byte(`{"standard":499,"express":999}`))
+		case "GET /v1/shops/123/orders/o1.json":
+			w.Write([]byte(order))
+		case "POST /v1/shops/123/orders.json":
+			w.Write([]byte(`{"id":`)) // cut off
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c := WithTestServer(srv.URL, "tok", "123")
+	if q, err := c.Quote(addr, "prod1", 42); err != nil || q != (Cost{Item: 1200, Shipping: 499}) || q.Total() != 1699 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	for _, v := range []int64{43, 44, 45, 0} { // unavailable, not enabled, unknown, invalid
+		if _, err := c.Quote(addr, "prod1", v); err != ErrUnavailable {
+			t.Fatalf("variant %d: %v", v, err)
+		}
+	}
+	if _, err := c.Quote(addr, "gone", 42); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if st, cost, err := c.Order("o1"); err != nil || st != "on-hold" || cost != (Cost{1200, 499, 170}) {
+		t.Fatalf("%q %+v %v", st, cost, err)
+	}
+	// Printify took the call but the answer is cut off: it may hold the order.
+	if _, err := c.CreateOrder("abc", "", addr, "prod1", 42); err != ErrAnswer {
+		t.Fatal(err)
+	}
+}

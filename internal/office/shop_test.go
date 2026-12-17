@@ -33,9 +33,19 @@ type tokenChain struct {
 	eth       map[[20]byte]int64
 	usedNonce map[string]bool
 	mined     map[string]string // tx hash -> status
+	minedAt   map[string]uint64 // tx hash -> block; noted when sent or first asked for
 	domain    []byte
 	token     [20]byte
 	txNonce   map[[20]byte]uint64
+	baseFee   int64 // 0: 1000 wei
+	strict    bool  // mine only what offers the base fee and has the sender's next number
+}
+
+func (c *tokenChain) base() int64 {
+	if c.baseFee == 0 {
+		return 1000
+	}
+	return c.baseFee
 }
 
 func (c *tokenChain) tokenBalance(a [20]byte) int64 {
@@ -49,6 +59,31 @@ func (c *tokenChain) tokenBalance(a [20]byte) int64 {
 		}
 	}
 	return n
+}
+
+func (c *tokenChain) blockOf(tx string) uint64 {
+	if c.minedAt == nil {
+		c.minedAt = map[string]uint64{}
+	}
+	if _, ok := c.minedAt[tx]; !ok {
+		c.minedAt[tx] = c.head
+	}
+	return c.minedAt[tx]
+}
+
+// drop takes a transaction out of the chain, as when its block is replaced by one without it.
+func (c *tokenChain) drop(tx string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.mined, tx)
+	delete(c.minedAt, tx)
+	var kept []transfer
+	for _, t := range c.transfers {
+		if t.tx != tx {
+			kept = append(kept, t)
+		}
+	}
+	c.transfers, c.usedNonce, c.txNonce = kept, map[string]bool{}, map[[20]byte]uint64{}
 }
 
 func sel(sig string) string { return eth.Hex(eth.Keccak256([]byte(sig))[:4]) }
@@ -129,7 +164,7 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "eth_maxPriorityFeePerGas":
 		reply("0x3e8")
 	case "eth_getBlockByNumber":
-		reply(map[string]any{"baseFeePerGas": "0x3e8"})
+		reply(map[string]any{"baseFeePerGas": eth.Quantity(big.NewInt(c.base()))})
 	case "eth_estimateGas":
 		reply("0x15f90")
 	case "eth_getTransactionCount":
@@ -165,6 +200,9 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case c.eth[sender] < 1:
 			fail("insufficient funds for gas")
 			return
+		case c.strict && (tx.Nonce != c.txNonce[sender] || tx.MaxFeePerGas.Int64() < c.base()):
+			reply(eth.Hex(eth.Keccak256(raw))) // taken, but in no block
+			return
 		}
 		c.usedNonce[key] = true
 		c.txNonce[sender]++
@@ -172,11 +210,12 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h := eth.Hex(eth.Keccak256(raw))
 		c.transfers = append(c.transfers, transfer{from: ta.From, to: ta.To, amount: ta.Value.Int64(), block: c.head, tx: h})
 		c.mined[h] = "0x1"
+		c.blockOf(h)
 		reply(h)
 	case "eth_getTransactionReceipt":
 		h := req.Params[0].(string)
 		if st, ok := c.mined[h]; ok {
-			reply(map[string]any{"transactionHash": h, "blockNumber": eth.Quantity(new(big.Int).SetUint64(c.head)),
+			reply(map[string]any{"transactionHash": h, "blockNumber": eth.Quantity(new(big.Int).SetUint64(c.blockOf(h))),
 				"status": st, "gasUsed": "0x15f90", "effectiveGasPrice": "0x7d0"})
 			return
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
+	"github.com/Coeternal-LLC/director-office/internal/shop"
 )
 
 // The auditor. The office first reconciles the log against itself and against the vendor records
@@ -106,7 +107,34 @@ func ReconcileWith(all []entry.Entry, from int, now time.Time, openAge time.Dura
 		vendorCollection(period),
 		openRouterUsage(all, from),
 		cloudflareTokens(all, period),
+		storeOrders(all, now, openAge),
 	}
+}
+
+// storeOrders: wallet store orders whose buyer paid and that a person must look at, and paid ones
+// the office has not tried to print for openAge. They are listed in every audit until resolved.
+func storeOrders(all []entry.Entry, now time.Time, openAge time.Duration) Check {
+	c := Check{Name: "paid store orders settled", Passed: true}
+	var list []any
+	for _, s := range shop.Sales(all) {
+		needs := s.Needs
+		if s.State == shop.SalePaid {
+			t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(all[s.PaidSeq]["time"]))
+			if err == nil && now.Sub(t) >= openAge {
+				needs = strings.TrimSuffix("paid, and no print order has been tried yet; "+needs, "; ")
+			}
+		}
+		if needs == "" {
+			continue
+		}
+		c.Passed = false
+		c.Seqs = append(c.Seqs, s.Seq)
+		list = append(list, map[string]any{"order_id": s.OrderID, "seq": s.Seq, "needs": needs})
+	}
+	if !c.Passed {
+		c.Detail = map[string]any{"orders": list}
+	}
+	return c
 }
 
 // openIntents: an intent with no result completing it, older than OpenIntentAge. An action was
