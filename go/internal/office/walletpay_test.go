@@ -358,3 +358,42 @@ func TestDustDoesNotBlockASignedPayment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The buyer's authorization is public once it is logged. When someone else hands it in first, the
+// office's own transaction reverts, and the log must not say that no money moved.
+func TestAuthorizationHandedInBySomeoneElse(t *testing.T) {
+	w := newWalletStore(t)
+	id, to := w.order()
+	ta := w.signed(w.buyer(2000000), id, to, nil)
+	w.drop = 1
+	st, err := w.SettleOrder(id, ta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := w.buyer(0)
+	w.chain.mu.Lock()
+	w.chain.eth[other.Address] = 1e18
+	w.chain.mu.Unlock()
+	raw, _, _ := other.Sign(&eth.Tx{ChainID: w.ChainID, MaxPriorityFeePerGas: big.NewInt(1), MaxFeePerGas: big.NewInt(1), Gas: 1,
+		To: w.Token, Value: new(big.Int), Data: ta.Calldata()})
+	if _, err := w.RPC.SendRaw(raw); err != nil {
+		t.Fatal(err)
+	}
+	w.chain.mu.Lock()
+	w.chain.mined[st.TxHash] = "0x0"
+	w.chain.mu.Unlock()
+	w.settle()
+	out := w.Office.Store.Last()["output"].(map[string]any)
+	if out["authorization_used"] != true || strings.Contains(out["error"].(string), "no money moved") {
+		t.Fatalf("%v", out)
+	}
+	if v, _ := w.Order(id, ""); v["payment"].(map[string]any)["state"] != "already used" {
+		t.Fatalf("%v", v)
+	}
+	if _, err := w.SettleOrder(id, ta); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Fatal(err)
+	}
+	if err := w.Watch(30); err != nil || w.status(id) != shop.SalePaid {
+		t.Fatal(err, w.status(id))
+	}
+}

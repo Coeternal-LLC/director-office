@@ -62,6 +62,7 @@ type sentPayment struct {
 	hash    string
 	raw     string // the signed transaction
 	outcome string // "" while it has no result
+	used    bool   // it failed because the buyer's authorization had already been used on chain
 }
 
 func (p *sentPayment) state() string {
@@ -70,6 +71,9 @@ func (p *sentPayment) state() string {
 		return "submitted"
 	case "success":
 		return "settled"
+	}
+	if p.used {
+		return "already used"
 	}
 	return "failed"
 }
@@ -95,6 +99,8 @@ func readSent(all []entry.Entry) []*sentPayment {
 		is, _ := entry.Int(ref["seq"])
 		if p := bySeq[is]; p != nil {
 			p.outcome = entry.Str(e["outcome"])
+			out, _ := e["output"].(map[string]any)
+			p.used = out["authorization_used"] == true
 		}
 	}
 	return out
@@ -102,7 +108,7 @@ func readSent(all []entry.Entry) []*sentPayment {
 
 // PaymentState is how far a submitted payment has come.
 type PaymentState struct {
-	State  string // submitted, settled or failed
+	State  string // submitted or settled
 	TxHash string
 	Payer  string
 }
@@ -165,6 +171,9 @@ func (s *Shop) payable(id string, a *eth.TransferAuthorization) (o *order, sent 
 			if p.payer == from {
 				mine++
 			}
+		case p.used && p.payer == from:
+			return nil, nil, nil, &UserError{"this wallet's signed payment was already used on chain; check the order's status"}
+		case p.used: // if it moved the money, that shows in the order's balance
 		case p.payer != from && p.outcome == "": // for seconds only; two at once could both go through
 			return nil, nil, nil, &BusyError{"another wallet is paying for this order right now; nothing was charged, try again in a minute", false}
 		case p.payer != from:
@@ -317,7 +326,20 @@ func (s *Shop) settlePayment(p *sentPayment) error {
 		"block_number": r.BlockNumber, "status": r.Status, "fee_eth": eth.FormatEther(r.Fee())}
 	p.outcome = "success"
 	if r.Status != "0x1" {
+		// The signed transaction is public before it is mined, so anyone can hand the buyer's
+		// authorization in first. Then this transaction fails although the money moved.
+		payer, err := eth.ParseAddress(p.payer)
+		if err != nil {
+			return err
+		}
+		if p.used, err = s.RPC.AuthorizationUsed(s.Token, payer, OrderNonce(p.orderID)); err != nil {
+			return err
+		}
 		p.outcome, out["error"] = "failure", "the transaction reverted: no money moved"
+		if p.used {
+			out["authorization_used"] = true
+			out["error"] = "the transaction reverted: the buyer's authorization was already used by another transaction, which moved the money unless it was a cancellation; the order's own entries say what was received"
+		}
 	}
 	_, err = s.Office.append(map[string]any{"kind": "result", "operation": "transfer", "action": shop.PaymentAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": p.outcome, "reference": p.hash,

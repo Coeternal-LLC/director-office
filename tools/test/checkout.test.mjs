@@ -93,6 +93,13 @@ test('a failed payment can be signed again for the same order', async () => {
   assert.match(p.status(), /needing a person/);
 });
 
+test('a payment someone else handed in is not called lost, nor signed again', async () => {
+  const p = await page({saved: 'abc', states: [{status: 'awaiting payment', payment: {state: 'already used'}}]});
+  assert.match(p.status(), /already used/);
+  assert.doesNotMatch(p.status(), /no money moved/);
+  assert.equal(p.nodes.buy.disabled, true);
+});
+
 test('an expired order makes room for a new one', async () => {
   const p = await page({saved: 'abc', states: [{status: 'expired'}]});
   assert.equal(p.session.size, 0);
