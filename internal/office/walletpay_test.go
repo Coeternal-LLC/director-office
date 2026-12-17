@@ -222,6 +222,10 @@ func TestRevertedPaymentCanBeSignedAgain(t *testing.T) {
 		t.Helper()
 		w.drop = 1
 		st, err := w.SettleOrder(id, w.signed(a, id, to, nil))
+		var be *BusyError
+		if _, err := w.SettleOrder(id, w.signed(w.buyer(1000000), id, to, nil)); !errors.As(err, &be) {
+			t.Fatal("two wallets paid at once", err)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,6 +245,15 @@ func TestRevertedPaymentCanBeSignedAgain(t *testing.T) {
 	id, to = w.order()
 	for i := 0; i < maxPaymentAttempts; i++ {
 		fail()
+	}
+	if _, err := w.SettleOrder(id, w.signed(a, id, to, nil)); err == nil || !strings.Contains(err.Error(), "too often") {
+		t.Fatal(err)
+	}
+	// A stranger's failures leave the buyer room, but do not go on for ever.
+	a = w.buyer(1000000)
+	for i := maxPaymentAttempts; i < maxOrderAttempts; i++ {
+		fail()
+		a = w.buyer(1000000)
 	}
 	if _, err := w.SettleOrder(id, w.signed(a, id, to, nil)); err == nil || !strings.Contains(err.Error(), "too often") {
 		t.Fatal(err)
