@@ -33,7 +33,7 @@ type storePrinter struct {
 	quote    printorder.Cost
 	quoteErr error
 	quotes   int
-	hang     chan struct{}    // when set, quotes wait for it
+	hang     chan struct{}    // when set, quotes and orders wait for it
 	fail     map[string]error // by external id: what CreateOrder returns
 	placed   []string
 	addrs    []printorder.Address
@@ -55,6 +55,9 @@ func (p *storePrinter) Quote(a printorder.Address, product string, variant int64
 }
 
 func (p *storePrinter) CreateOrder(ext, label string, a printorder.Address, product string, variant int64) (string, error) {
+	if p.hang != nil {
+		<-p.hang
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(ext) > 32 || product != "prod1" || variant != 42 {
@@ -87,13 +90,15 @@ type walletStore struct {
 	rpcMu   sync.Mutex
 	hide    map[string]bool // RPC methods that answer null, as a node that is behind would
 	drop    int             // how many broadcasts to lose
+	calls   map[string]int  // RPC calls, by method
+	hold    chan struct{}   // when set, eth_call waits for it
 }
 
 func newWalletStore(t *testing.T) *walletStore {
 	o, _ := newOffice(t, nil)
 	reader, _ := age.GenerateHybridIdentity()
 	o.Private = &PrivateFiles{Dir: t.TempDir(), Recipients: []age.Recipient{reader.Recipient()}}
-	w := &walletStore{t: t, reader: reader, hide: map[string]bool{}, printer: &storePrinter{fail: map[string]error{}, status: "on-hold",
+	w := &walletStore{t: t, reader: reader, hide: map[string]bool{}, calls: map[string]int{}, printer: &storePrinter{fail: map[string]error{}, status: "on-hold",
 		quote: printorder.Cost{Item: 1200, Shipping: 500}, real: printorder.Cost{Item: 1200, Shipping: 500, Tax: 102}}}
 	token := mustAddr(t, "0x036CbD53842c5426634e7929541eC2318f3dCF7e")
 	w.chain = &tokenChain{head: 1000, eth: map[[20]byte]int64{}, usedNonce: map[string]bool{}, mined: map[string]string{},
@@ -106,7 +111,7 @@ func newWalletStore(t *testing.T) *walletStore {
 	}
 	w.Shop = &Shop{Office: o, RPC: eth.NewRPC(rpc.URL), ChainID: 84532, Token: token, TokenName: "USDC", PayRoot: bytes.Repeat([]byte{3}, 32),
 		Vault: vault, Confirmations: 3, TTL: time.Hour, MaxOpen: 5, Now: func() time.Time { return time.Now().Add(w.clock) },
-		DomainSeparator: w.chain.domain, Wallet: &Wallet{Printer: w.printer, TaxPercent: 10, QuotesPerMinute: 100}}
+		DomainSeparator: w.chain.domain, Wallet: &Wallet{Printer: w.printer, TaxPercent: 10, QuotesPerMinute: 100, PaymentsPerMinute: 100}}
 	w.Wallet.Checkout, _ = eth.NewAccount(bytes.Repeat([]byte{8}, 32))
 	w.chain.eth[w.Wallet.Checkout.Address] = 1e18
 
@@ -135,7 +140,12 @@ func (w *walletStore) serve(rw http.ResponseWriter, r *http.Request) {
 	if lost {
 		w.drop--
 	}
+	w.calls[req.Method]++
+	hold := w.hold
 	w.rpcMu.Unlock()
+	if hold != nil && req.Method == "eth_call" {
+		<-hold
+	}
 	switch {
 	case lost:
 		http.Error(rw, "unavailable", http.StatusBadGateway)
@@ -598,4 +608,42 @@ func TestMirrorTakesAWholeWalletOrder(t *testing.T) {
 	w.decide(map[string]any{"kind": shop.StoreKind, "open": false}, "DECISION: authorize")
 	mirrors(t, w.Office, false)
 	w.noLeaks()
+}
+
+// within fails the test if f takes longer than anything here should that waits for nobody.
+func within(t *testing.T, what string, f func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(what, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal(what, "was held up")
+	}
+}
+
+func TestSlowPrintingHoldsUpNeitherPaymentsNorCertificates(t *testing.T) {
+	w := newWalletStore(t)
+	w.paid()
+	view, _, err := w.PlaceOrder("cert-1", "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.printer.hang = make(chan struct{})
+	printed := make(chan error, 1)
+	go func() { printed <- w.Fulfill() }()
+	within(t, "a certificate", func() error {
+		w.pay(view["pay"].(map[string]any)["to"].(string), 1000000)
+		return errors.Join(w.SettlePending(), w.Sweep())
+	})
+	if st := w.status(view["order_id"].(string)); st != "issued" {
+		t.Fatal(st)
+	}
+	close(w.printer.hang)
+	if err := <-printed; err != nil {
+		t.Fatal(err)
+	}
 }

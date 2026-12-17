@@ -124,21 +124,30 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	return sh, ""
 }
 
+// shopLoop does the shop's work in the background. The wallet store's payments and printing have
+// loops of their own: neither a slow Printify nor a busy checkout holds up the payment watcher,
+// which certificates need too.
 func (s *server) shopLoop() {
-	for {
-		if err := s.shop.SettlePending(); err != nil {
-			log.Printf("shop payments: %v", err)
-		}
+	if s.shop.Wallet != nil {
+		go shopStep("shop payments", s.shop.SettlePending)
+		go shopStep("shop printing", s.shop.Fulfill)
+	}
+	shopStep("shop", func() error {
 		if err := s.shop.Watch(30); err != nil {
 			log.Printf("shop: %v", err)
 		}
-		if err := s.shop.Fulfill(); err != nil {
-			log.Printf("shop printing: %v", err)
-		}
 		if err := s.shop.Sweep(); err != nil {
-			log.Printf("shop sweep: %v", err)
+			return fmt.Errorf("sweep: %w", err)
 		}
-		time.Sleep(15 * time.Second)
+		return nil
+	})
+}
+
+func shopStep(name string, step func() error) {
+	for ; ; time.Sleep(15 * time.Second) {
+		if err := step(); err != nil {
+			log.Printf("%s: %v", name, err)
+		}
 	}
 }
 
