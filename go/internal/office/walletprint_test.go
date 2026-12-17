@@ -703,3 +703,34 @@ func TestOverpaymentIsOwedBack(t *testing.T) {
 		t.Fatal(err, w.status(dust), w.NeedsAttention())
 	}
 }
+
+// Dust in every new block is always ahead of the scan; it must not keep an order open for ever. A
+// full payment the scan has not found does.
+func TestDustDoesNotKeepAnOrderOpen(t *testing.T) {
+	w := newWalletStore(t)
+	dusted, to := w.order()
+	full, fullTo := w.order()
+	w.chain.pay(fullTo, 1000000, 5000) // in no block the scan reaches
+	tick := func(past time.Duration) string {
+		t.Helper()
+		w.chain.mu.Lock()
+		w.chain.head++
+		head := w.chain.head
+		w.chain.mu.Unlock()
+		w.chain.pay(to, 1, head)
+		w.clock = w.TTL + shop.ExpiryGrace + past
+		if err := w.Watch(30); err != nil {
+			t.Fatal(err)
+		}
+		return w.status(dusted)
+	}
+	if st := tick(time.Minute); st != shop.SaleUnpaid {
+		t.Fatal("gave up on uncounted money at once", st)
+	}
+	if st := tick(uncountedWait + time.Minute); st != shop.SaleExpired {
+		t.Fatal(st)
+	}
+	if st := w.status(full); st != shop.SaleUnpaid {
+		t.Fatal("gave up on a full payment", st)
+	}
+}

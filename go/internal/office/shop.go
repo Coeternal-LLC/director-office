@@ -472,6 +472,10 @@ func (s *Shop) Watch(maxChunks int) error {
 	return errors.Join(errs...)
 }
 
+// uncountedWait is how long past its grace an order waits for money short of its price that the scan
+// has not counted. Anyone can send a little in every new block, so it has to end.
+const uncountedWait = 10 * time.Minute
+
 // missedPayment says whether an order's address holds more than the scan has credited to it, so the
 // order must not expire yet: the node's event logs can trail its balances. Asked for printed
 // orders and for any order whose payment the office submitted.
@@ -483,7 +487,10 @@ func (s *Shop) missedPayment(o *order, p *payment) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return bal.Sign() > 0 && (p == nil || bal.Cmp(p.total) > 0), nil
+	if bal.Sign() == 0 || p != nil && bal.Cmp(p.total) <= 0 {
+		return false, nil
+	}
+	return bal.Cmp(o.amount) >= 0 || s.now().Before(o.expiresAt.Add(shop.ExpiryGrace+uncountedWait)), nil
 }
 
 func hexBytes(s string) []byte {
