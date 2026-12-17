@@ -27,8 +27,10 @@ import (
 const CheckoutDomain = "coeternal/company/shop-checkout/v1"
 
 const (
-	// maxPaymentAttempts bounds failed payments per order: each costs the checkout account gas.
+	// Failed payments cost the checkout account gas, so they are bounded: per order and wallet, and
+	// per order over all wallets, with room left for the buyer when a stranger's payments fail.
 	maxPaymentAttempts = 3
+	maxOrderAttempts   = 10
 	// PaymentWindow is how long, in seconds, a buyer's authorization may run.
 	PaymentWindow = 300
 	paymentGas    = 120000 // an upper figure for one transfer, to say how much ETH is needed
@@ -154,14 +156,19 @@ func (s *Shop) payable(id string, a *eth.TransferAuthorization) (o *order, sent 
 	}
 	from := eth.ChecksumAddress(a.From)
 	sent = readSent(all)
-	failed := 0
+	failed, mine := 0, 0
 	for _, p := range sent {
 		switch {
 		case p.orderID != id:
 		case p.state() == "failed":
 			failed++
+			if p.payer == from {
+				mine++
+			}
+		case p.payer != from && p.outcome == "": // for seconds only; two at once could both go through
+			return nil, nil, nil, &BusyError{"another wallet is paying for this order right now; nothing was charged, try again in a minute", false}
 		case p.payer != from:
-			return nil, nil, nil, &UserError{"another wallet is already paying for this order"}
+			return nil, nil, nil, &UserError{"another wallet has paid for this order"}
 		default:
 			return o, sent, &PaymentState{p.state(), p.hash, from}, nil
 		}
@@ -172,7 +179,7 @@ func (s *Shop) payable(id string, a *eth.TransferAuthorization) (o *order, sent 
 		err = ErrOrderClosed
 	case before <= now || before > now+PaymentWindow+5 || before > o.expiresAt.Unix():
 		err = &UserError{fmt.Sprintf("the authorization must end within %d seconds and before the order expires", PaymentWindow)}
-	case failed >= maxPaymentAttempts:
+	case mine >= maxPaymentAttempts, failed >= maxOrderAttempts:
 		err = &UserError{"payments for this order have failed too often; place a new order"}
 	}
 	return o, sent, nil, err
