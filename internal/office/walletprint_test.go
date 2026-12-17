@@ -669,3 +669,37 @@ func TestPaidOrderIsListedWhileTheStoreIsOff(t *testing.T) {
 		t.Fatal(err, w.status(id), w.NeedsAttention())
 	}
 }
+
+// Money sent beyond the price is owed back: the order is printed, and the rest is listed until it
+// is resolved. Less than a cent is not, or anyone could make work for next to nothing.
+func TestOverpaymentIsOwedBack(t *testing.T) {
+	w := newWalletStore(t)
+	over, to := w.order()
+	w.pay(to, 900000)
+	w.pay(to, 1000000)
+	dusted, to := w.order()
+	w.pay(to, 1)
+	w.pay(to, 1000000)
+	if err := w.Fulfill(); err != nil || len(w.printer.placed) != 2 {
+		t.Fatal(err, w.printer.placed)
+	}
+	need := w.NeedsAttention()
+	if len(need) != 1 || need[0].(map[string]any)["order_id"] != over || !strings.Contains(fmt.Sprint(need), "refund of 0.90 USDC") ||
+		w.status(over) != shop.SaleHeld || w.status(dusted) != shop.SaleHeld {
+		t.Fatalf("%v %s %s", need, w.status(over), w.status(dusted))
+	}
+	if c := storeOrders(w.Office.Store.All(), time.Now(), time.Hour); c.Passed || len(c.Seqs) != 1 {
+		t.Fatalf("audit %+v", c)
+	}
+	w.tool("resolve_store_order", map[string]any{"order_id": over, "resolution": "refunded"})
+	if need := w.NeedsAttention(); len(need) != 0 || w.status(over) != shop.SaleHeld {
+		t.Fatal(need, w.status(over))
+	}
+	// Dust on an order nobody pays expires with it.
+	dust, to := w.order()
+	w.pay(to, 1)
+	w.clock = w.TTL + shop.ExpiryGrace + time.Minute
+	if err := w.Watch(30); err != nil || w.status(dust) != shop.SaleExpired || len(w.NeedsAttention()) != 0 {
+		t.Fatal(err, w.status(dust), w.NeedsAttention())
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/mail"
@@ -266,12 +267,20 @@ func (s *Shop) recipient(orderID string) (to Recipient, marker map[string]any, p
 
 // recordPaid logs a printed order's result: paid. Fulfill takes it from there.
 func (s *Shop) recordPaid(o *order, p *payment) error {
-	return s.paidResult(o, p, map[string]any{"paid": true, "payment": s.paymentView(o, p)})
+	out := map[string]any{"paid": true, "payment": s.paymentView(o, p)}
+	if over := new(big.Int).Sub(p.total, o.amount); over.Cmp(shop.OwedFrom) >= 0 {
+		out["owes"] = "a refund of " + shop.FormatUSDC(over) + " " + s.TokenName + ": the buyer paid " +
+			shop.FormatUSDC(p.total) + " for an order of " + shop.FormatUSDC(o.amount)
+	}
+	return s.paidResult(o, p, out)
 }
 
 // partPaid adds to an expiring order's result what it did receive, which the buyer is owed.
 func (s *Shop) partPaid(o *order, p *payment, out map[string]any) *priv.Part {
 	out["payment"] = s.paymentView(o, p)
+	if p.total.Cmp(shop.OwedFrom) < 0 {
+		return nil
+	}
 	out["needs"] = "a refund or a person: the buyer paid " + shop.FormatUSDC(p.total) + " of " + shop.FormatUSDC(o.amount) +
 		" " + s.TokenName + " before the order expired"
 	_, marker, part, err := s.recipient(o.id)
@@ -400,8 +409,8 @@ func (s *Shop) NeedsAttention() []any {
 	out := []any{}
 	for _, x := range shop.Sales(s.Office.Store.All()) {
 		needs := x.Needs
-		if needs == "" && x.State == shop.SalePaid && s.Wallet == nil {
-			needs = shop.NeedsRefund + ", and the wallet store is off; turned on again, it places the order"
+		if x.State == shop.SalePaid && s.Wallet == nil {
+			needs = strings.TrimSuffix(shop.NeedsRefund+", and the wallet store is off; turned on again, it places the order; "+needs, "; ")
 		}
 		if needs != "" {
 			out = append(out, map[string]any{"order_id": x.OrderID, "seq": x.Seq, "needs": needs})
