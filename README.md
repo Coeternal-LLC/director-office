@@ -114,6 +114,7 @@ The Go module stays at the repository root to preserve the published `go run` co
 - `go/internal/feed`, `go/internal/mirror`: reading a running office's log and copying it into the public repo
 - `go/internal/entry`: company log format, chain and signature checks
 - `go/internal/record`: the company record, company and operator entries in one repo ([docs/record.md](docs/record.md))
+- `go/internal/scitt`: the record as signed statements in a transparency log, IETF SCITT ([docs/transparency.md](docs/transparency.md)); `cmd/scitt` reads it
 - `go/internal/jcs`: RFC 8785 canonical JSON
 - `go/internal/signing`: entry signatures (Ed25519 SSH signatures and SLH-DSA)
 - `go/internal/dstack`: the three dstack guest agent calls the office uses

@@ -38,6 +38,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
 	"github.com/Coeternal-LLC/director-office/go/internal/office"
 	"github.com/Coeternal-LLC/director-office/go/internal/private"
+	"github.com/Coeternal-LLC/director-office/go/internal/scitt"
 	"github.com/Coeternal-LLC/director-office/go/internal/signing"
 	"github.com/Coeternal-LLC/director-office/go/internal/store"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
@@ -52,7 +53,8 @@ type server struct {
 	model      *model.Client
 	app        map[string]any
 	keys       []signing.Key
-	startupErr string // set when the office cannot sign inside a TEE; /decide is refused
+	statements *scitt.Key // the entry-signing Ed25519 key, in COSE form; nil outside a TEE
+	startupErr string     // set when the office cannot sign inside a TEE; /decide is refused
 	attestErr  string
 	anchorErr  string
 	managerErr string
@@ -142,6 +144,9 @@ func newServer(cfg config.Config) (*server, error) {
 				return nil, err
 			}
 			guard.AddBytes(seed)
+			if s.statements, err = scitt.NewKey(seed); err != nil {
+				return nil, err
+			}
 			slhPath := filepath.Join(cfg.DataDir, "keys", signing.SLHDSA+".sk")
 			slh, err := signing.LoadOrCreateSLHKey(slhPath)
 			if err != nil {

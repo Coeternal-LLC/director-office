@@ -16,8 +16,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/office"
+	"github.com/Coeternal-LLC/director-office/go/internal/scitt"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -69,6 +71,32 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 	for _, line := range s.office.Store.Lines(from, limit) {
 		w.Write(append(line, '\n'))
 	}
+}
+
+// statement serves the office's signed statement on one entry (docs/transparency.md). The same entry
+// always gives the same statement, so none are stored.
+func (s *server) statement(w http.ResponseWriter, r *http.Request) {
+	seq, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil || seq < 0 || seq >= s.office.Store.Len() {
+		http.Error(w, "no such entry", http.StatusNotFound)
+		return
+	}
+	if s.statements == nil {
+		http.Error(w, "the office has no signing key", http.StatusServiceUnavailable)
+		return
+	}
+	e, err := entry.Parse(s.office.Store.Lines(seq, 1)[0])
+	if err != nil {
+		http.Error(w, "cannot read the entry", http.StatusInternalServerError)
+		return
+	}
+	b, err := scitt.ForEntry(s.statements, e)
+	if err != nil {
+		http.Error(w, "cannot make the statement", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/cose")
+	w.Write(b)
 }
 
 func (s *server) latest(w http.ResponseWriter, _ *http.Request) {
@@ -302,6 +330,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /identity", s.identity)
 	mux.HandleFunc("GET /entries", s.entries)
 	mux.HandleFunc("GET /entries/latest", s.latest)
+	mux.HandleFunc("GET /statements/{seq}", s.statement)
 	mux.HandleFunc("GET /private", s.privateList)
 	mux.HandleFunc("GET /private/{seq}", s.privateFile)
 	mux.HandleFunc("POST /decide", s.decide)

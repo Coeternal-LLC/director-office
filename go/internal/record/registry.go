@@ -199,3 +199,14 @@ func SignedByOperator(es []entry.Entry, e entry.Entry) bool {
 	r, _ := buildRegistry(es, true)
 	return len(checkSigs("", e, r.active(entry.Str(e["operator"]), recordedAt(e)))) == 0
 }
+
+// NamedKeys lists every key the record has ever named for an operator, revoked ones included. It
+// is for checks that must come out the same whenever they are repeated.
+func NamedKeys(es []entry.Entry, operator string) []signing.Key {
+	r, _ := buildRegistry(es, true)
+	var out []signing.Key
+	for _, s := range r.keys[operator] {
+		out = append(out, s.key)
+	}
+	return out
+}

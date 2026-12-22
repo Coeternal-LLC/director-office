@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,8 @@ import (
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/mirror"
+	"github.com/Coeternal-LLC/director-office/go/internal/scitt"
+	"github.com/Coeternal-LLC/director-office/go/internal/signing"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
 )
 
@@ -145,6 +148,26 @@ func TestEndToEndInFakeTEE(t *testing.T) {
 	acct := att["accounts"].([]any)[0].(map[string]any)
 	if _, id := getJSON(t, srv.URL+"/identity"); id["anchor"].(map[string]any)["address"] != acct["address"] {
 		t.Fatalf("identity anchor %v, attested %v", id["anchor"], acct)
+	}
+
+	// The office's statement on an entry checks out against the key its attestation names.
+	r, err := http.Get(srv.URL + "/statements/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	first := s.office.Store.All()[0]
+	pub, err := signing.ParsePublicKeyLine(scitt.OfficeKeys([]entry.Entry{first})[0].Key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAbout, file, _ := scitt.About(first)
+	if about, err := scitt.CheckStatement(stmt, pub, file); err != nil || about != wantAbout {
+		t.Fatalf("statement: %v %+v", err, about)
+	}
+	if r, _ := http.Get(srv.URL + "/statements/999"); r.StatusCode != 404 {
+		t.Fatalf("statement on a missing entry: HTTP %d", r.StatusCode)
 	}
 
 	if code, _ := decide(t, srv.URL, "wrong", `{"question":"q"}`); code != 401 {
