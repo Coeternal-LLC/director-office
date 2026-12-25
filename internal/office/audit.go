@@ -106,6 +106,7 @@ func ReconcileWith(all []entry.Entry, from int, now time.Time, openAge time.Dura
 		vendorCollection(period),
 		openRouterUsage(all, from),
 		cloudflareTokens(all, period),
+		rulesAgainstCode(all, period),
 	}
 }
 

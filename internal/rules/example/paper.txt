@@ -1,0 +1,16 @@
+title: Checks of the Director's office
+paper: rules
+
+# 1
+## 1. Products
+1 | The manager may create a product if the Director has authorized the proposal.
+2 | The manager may create a certificate if the Director has authorized the proposal.
+3 | The manager may not create a product or a certificate if the proposal has been used.
+4 | The manager may not create a product or a certificate unless the sale complies with the terms of the proposal.
+5 | The manager may not create a product or a certificate if the price of the sale exceeds the highest price that the Director has set.
+## 2. Limits
+6 | The manager may set a limit.
+7 | The manager may not set a limit if the new limit exceeds the highest limit that the Director has set.
+## 3. All acts
+8 | The manager may not take an action unless the operating parameters permit the tool.
+9 | The manager may not take an action if the Director has replaced the manager.

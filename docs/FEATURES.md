@@ -64,3 +64,6 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
   - adds `tools.LogReader` and `UsesLog`, identical to `feature/certificate`'s
   - with no parameters in force the manager can use no tool, so production needs a parameters decision right after this merges
   - `feature/printify-orders` carries an identical copy, since its product approvals use it; once this is in `main`, merging `main` into that branch is clean
+- `feature/office-rules`: rules written as sentences, set by the Director, asked at each manager tool call and logged (docs/office-rules.md)
+  - they stop nothing; the audit compares them with what the code did
+  - a toolset whose tools they ask about implements `tools.KnowsFacts`

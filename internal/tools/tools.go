@@ -82,6 +82,18 @@ type UsesKeys interface{ UseKeys(KeyFunc) error }
 // name them (address, purpose, key domain).
 type HasAccounts interface{ Accounts() []map[string]any }
 
+// Known is what the office can vouch for about one tool call, under the names in internal/rules: facts that
+// are so or not so, and amounts. What cannot be known is left out, never guessed.
+type Known struct {
+	Facts   map[string]bool
+	Amounts map[string]int64
+}
+
+// KnowsFacts is implemented by a toolset whose tools the office's rules ask about (internal/rules). Facts
+// answers from the log, the operating parameters and the call's terms, before the call runs. It changes
+// nothing and calls no outside service.
+type KnowsFacts interface{ Facts(Call) Known }
+
 // Private marks a value for the encrypted record only, such as a customer address.
 type Private struct{ Value any }
 

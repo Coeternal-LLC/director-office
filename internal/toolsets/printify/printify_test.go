@@ -275,3 +275,36 @@ func TestApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// What the office tells its rules about a product call, before the call runs.
+func TestFacts(t *testing.T) {
+	l := &fakeLog{}
+	p := &Printify{log: l}
+	lim := map[string]any{"max_price_cents": 3000.0}
+	ok, no := l.decide(tee(), "DECISION: authorize"), l.decide(tee(), "DECISION: decline")
+	ask := func(args map[string]any) string {
+		k := p.Facts(tools.Call{Name: "printify_create_product", Args: args, Limits: lim})
+		return fmt.Sprint(k.Facts, k.Amounts)
+	}
+	amounts := "map[max_price:3000 price:2500]"
+	if got := ask(teeArgs(ok)); got != "map[approval_used:false approved:true terms_match:true] "+amounts {
+		t.Error(got)
+	}
+	if got := ask(teeArgs(no)); got != "map[approved:false] "+amounts {
+		t.Error(got)
+	}
+	other := teeArgs(ok)
+	other["title"] = "Other"
+	if got := ask(other); !strings.Contains(got, "terms_match:false") {
+		t.Error(got)
+	}
+	text, _ := json.Marshal(teeArgs(ok))
+	l.add(entry.Entry{"kind": "intent", "role": "manager", "action": "manager tool: printify_create_product",
+		"input": map[string]any{"arguments_text": string(text)}})
+	if got := ask(teeArgs(ok)); !strings.Contains(got, "approval_used:true") { // unfinished, so it may have acted
+		t.Error(got)
+	}
+	if k := p.Facts(tools.Call{Name: "printify_get_product"}); len(k.Facts)+len(k.Amounts) != 0 {
+		t.Error("facts about a tool it knows nothing of")
+	}
+}

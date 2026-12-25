@@ -55,6 +55,18 @@ func (l *Limits) Specs() []tools.Spec {
 	}
 }
 
+// Facts is what the office can vouch for about a set_shop_limit call (tools.KnowsFacts).
+func (l *Limits) Facts(c tools.Call) tools.Known {
+	k := tools.Known{Amounts: map[string]int64{}}
+	if n, ok := tools.Int(c.Args, "cents"); ok && n >= 0 {
+		k.Amounts["new_limit"] = n
+	}
+	if n, err := approval.Cents(c.Limits, tools.Str(c.Args, "name")); err == nil {
+		k.Amounts["highest_limit"] = n
+	}
+	return k
+}
+
 func (l *Limits) Run(c tools.Call) (tools.Result, error) {
 	if l.log == nil {
 		return tools.Result{}, fmt.Errorf("the company log is not available")

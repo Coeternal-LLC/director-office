@@ -300,6 +300,29 @@ func (p *Printify) searchBlueprints(q string) ([]any, error) {
 	return out, nil
 }
 
+// Facts is what the office can vouch for about a printify_create_product call (tools.KnowsFacts): whether the
+// decision it cites approves a product, whether that approval is spent, whether the call keeps to it, and the
+// price against the Director's limit. About its other tools it knows nothing.
+func (p *Printify) Facts(c tools.Call) tools.Known {
+	k := tools.Known{Facts: map[string]bool{}, Amounts: map[string]int64{}}
+	if c.Name != "printify_create_product" || p.log == nil {
+		return k
+	}
+	if n, ok := tools.Int(c.Args, "price_cents"); ok && n >= 0 {
+		k.Amounts["price"] = n
+	}
+	if n, err := approval.Cents(c.Limits, PriceLimit); err == nil {
+		k.Amounts["max_price"] = n
+	}
+	g, err := p.grant(c.Args)
+	k.Facts["approved"] = err == nil
+	if err == nil { // with no approval there is nothing to be spent or kept to
+		k.Facts["approval_used"] = approval.Used(p.log.All(), g.Seq, c.Name, c.IdempotencyKey) != nil
+		k.Facts["terms_match"] = len(approval.Match(g.Proposal, c.Args, proposalKeys, "variant_ids")) == 0
+	}
+	return k
+}
+
 func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 	a := c.Args
 	var out any

@@ -111,6 +111,29 @@ func Decision(result entry.Entry) string {
 // decision is "authorize", answering a request whose context holds a certificate proposal, and
 // no product may have been created from it already.
 func Authorized(all []entry.Entry, seq int) (map[string]any, error) {
+	prop, err := Approved(all, seq)
+	if err != nil {
+		return nil, err
+	}
+	if id := MadeFrom(all, seq); id != "" {
+		return nil, fmt.Errorf("product %s was already created from the authorization at seq %d", id, seq)
+	}
+	return prop, nil
+}
+
+// MadeFrom is the id of the product already created from the authorization at seq, or "".
+func MadeFrom(all []entry.Entry, seq int) string {
+	for _, p := range Products(all) {
+		if p.AuthorizationSeq == int64(seq) {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// Approved is Authorized without the last condition: the proposal is returned even if a product was
+// already created from it.
+func Approved(all []entry.Entry, seq int) (map[string]any, error) {
 	if seq < 0 || seq >= len(all) {
 		return nil, fmt.Errorf("authorization_seq %d is not in the log", seq)
 	}
@@ -135,11 +158,6 @@ func Authorized(all []entry.Entry, seq int) (map[string]any, error) {
 	prop, _ := ctx[ProposalKey].(map[string]any)
 	if prop == nil || prop["kind"] != "certificate" {
 		return nil, fmt.Errorf("the request at seq %d holds no certificate product proposal", is)
-	}
-	for _, p := range Products(all) {
-		if p.AuthorizationSeq == int64(seq) {
-			return nil, fmt.Errorf("product %s was already created from the authorization at seq %d", p.ID, seq)
-		}
 	}
 	return prop, nil
 }

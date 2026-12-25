@@ -10,6 +10,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/entry"
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
+	"github.com/Coeternal-LLC/director-office/internal/rules"
 	"github.com/Coeternal-LLC/director-office/internal/tools"
 )
 
@@ -61,6 +62,7 @@ func (o *Office) officeContext(request map[string]any) map[string]any {
 	} else {
 		c["operating_parameters"] = map[string]any{"in_force": false, "effect": "the manager can use no tool"}
 	}
+	c["office_rules"] = rulesInForce(all)
 	limits := map[string]any{}
 	for _, n := range []string{approval.CardMaxPrice, approval.CertificateMaxPrice} {
 		if v, seq, ok := approval.ShopLimit(all, n); ok {
@@ -76,6 +78,11 @@ func (o *Office) officeContext(request map[string]any) map[string]any {
 			"earlier_decisions": decisionsOfKind(all, kind, earlierDecisions)}
 		if kind == approval.ParametersKind {
 			pc["tools"] = o.toolDocs(prop)
+		}
+		if kind == rules.Kind {
+			if set, err := rules.Read(prop); err == nil { // Decide has refused any other
+				pc["reading"] = o.rulesReading(set)
+			}
 		}
 		c["proposal"] = pc
 	}
@@ -208,6 +215,17 @@ func (o *Office) directorTools(decisionSeq int) []directorTool {
 					out["in_force"] = map[string]any{"none": "no operating parameters have been set; the manager can use no tool"}
 				default:
 					out["in_force"] = map[string]any{"set_at_seq": p.Seq, "tools": p.Tools}
+				}
+				return out, nil
+			}},
+		{spec: tools.Spec{Name: "read_office_rules", Operation: "read",
+			Description: "The office's rules in force: the paper, what will be followed (the check file, printed), and every Director decision on them, newest first.",
+			Params:      map[string]any{}},
+			run: func(map[string]any) (any, error) {
+				all := o.Store.All()
+				out := map[string]any{"rules": rulesInForce(all), "history": decisionsOfKind(all, rules.Kind, 50)}
+				if set, err := rules.InForce(all); err == nil && set != nil {
+					out["paper"], out["reading"] = set.Paper, o.rulesReading(set)
 				}
 				return out, nil
 			}},

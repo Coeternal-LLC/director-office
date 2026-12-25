@@ -1,0 +1,247 @@
+{
+  "always": [],
+  "amounts": {
+    "highest_limit": {
+      "says": "The highest limit that the Director has set is $1.",
+      "unit": "cents"
+    },
+    "max_price": {
+      "says": "The highest price that the Director has set is $1.",
+      "unit": "cents"
+    },
+    "new_limit": {
+      "says": "The new limit is $1.",
+      "unit": "cents"
+    },
+    "price": {
+      "says": "The price of the sale is $1.",
+      "unit": "cents"
+    }
+  },
+  "duties": [],
+  "facts": {
+    "approval_used": "The proposal has been used.",
+    "approved": "The Director has authorized the proposal.",
+    "manager_replaced": "The Director has replaced the manager.",
+    "terms_match": "The sale complies with the terms of the proposal.",
+    "tool_permitted": "The operating parameters permit the tool."
+  },
+  "format": "ll2-check/1",
+  "not_checked": {},
+  "notes": [],
+  "paper": {
+    "company": "",
+    "sha256": "98c0a968550e8df63c9c6172c47ca6df43a6fb76816994cdc6b09314886884f3",
+    "title": "Checks of the Director's office"
+  },
+  "sentences": {
+    "1": "The manager may create a product if the Director has authorized the proposal.",
+    "2": "The manager may create a certificate if the Director has authorized the proposal.",
+    "3": "The manager may not create a product or a certificate if the proposal has been used.",
+    "4": "The manager may not create a product or a certificate unless the sale complies with the terms of the proposal.",
+    "5": "The manager may not create a product or a certificate if the price of the sale exceeds the highest price that the Director has set.",
+    "6": "The manager may set a limit.",
+    "7": "The manager may not set a limit if the new limit exceeds the highest limit that the Director has set.",
+    "8": "The manager may not take an action unless the operating parameters permit the tool.",
+    "9": "The manager may not take an action if the Director has replaced the manager."
+  },
+  "tools": {
+    "create_certificate_product": {
+      "says": "The manager may create a certificate.",
+      "tree": [
+        {
+          "ask": "approved",
+          "no": 12,
+          "yes": 1
+        },
+        {
+          "ask": "approval_used",
+          "no": 3,
+          "yes": 2
+        },
+        {
+          "stop": [
+            "3"
+          ]
+        },
+        {
+          "ask": "terms_match",
+          "no": 11,
+          "yes": 4
+        },
+        {
+          "ask": "tool_permitted",
+          "no": 10,
+          "yes": 5
+        },
+        {
+          "ask": "manager_replaced",
+          "no": 7,
+          "yes": 6
+        },
+        {
+          "stop": [
+            "9"
+          ]
+        },
+        {
+          "ask": "price",
+          "no": 9,
+          "over": "max_price",
+          "parts": [
+            10000,
+            10000
+          ],
+          "yes": 8
+        },
+        {
+          "stop": [
+            "5"
+          ]
+        },
+        {
+          "go": [
+            "2"
+          ]
+        },
+        {
+          "stop": [
+            "8"
+          ]
+        },
+        {
+          "stop": [
+            "4"
+          ]
+        },
+        {
+          "stop": [
+            "1",
+            "2"
+          ]
+        }
+      ]
+    },
+    "printify_create_product": {
+      "says": "The manager may create a product.",
+      "tree": [
+        {
+          "ask": "approved",
+          "no": 12,
+          "yes": 1
+        },
+        {
+          "ask": "approval_used",
+          "no": 3,
+          "yes": 2
+        },
+        {
+          "stop": [
+            "3"
+          ]
+        },
+        {
+          "ask": "terms_match",
+          "no": 11,
+          "yes": 4
+        },
+        {
+          "ask": "tool_permitted",
+          "no": 10,
+          "yes": 5
+        },
+        {
+          "ask": "manager_replaced",
+          "no": 7,
+          "yes": 6
+        },
+        {
+          "stop": [
+            "9"
+          ]
+        },
+        {
+          "ask": "price",
+          "no": 9,
+          "over": "max_price",
+          "parts": [
+            10000,
+            10000
+          ],
+          "yes": 8
+        },
+        {
+          "stop": [
+            "5"
+          ]
+        },
+        {
+          "go": [
+            "1"
+          ]
+        },
+        {
+          "stop": [
+            "8"
+          ]
+        },
+        {
+          "stop": [
+            "4"
+          ]
+        },
+        {
+          "stop": [
+            "1",
+            "2"
+          ]
+        }
+      ]
+    },
+    "set_shop_limit": {
+      "says": "The manager may set a limit.",
+      "tree": [
+        {
+          "ask": "tool_permitted",
+          "no": 6,
+          "yes": 1
+        },
+        {
+          "ask": "manager_replaced",
+          "no": 3,
+          "yes": 2
+        },
+        {
+          "stop": [
+            "9"
+          ]
+        },
+        {
+          "ask": "new_limit",
+          "no": 5,
+          "over": "highest_limit",
+          "parts": [
+            10000,
+            10000
+          ],
+          "yes": 4
+        },
+        {
+          "stop": [
+            "7"
+          ]
+        },
+        {
+          "go": [
+            "6"
+          ]
+        },
+        {
+          "stop": [
+            "8"
+          ]
+        }
+      ]
+    }
+  }
+}

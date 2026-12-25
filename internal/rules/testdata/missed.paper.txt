@@ -1,0 +1,7 @@
+title: A ban that misses
+paper: rules
+
+# 1
+1 | The manager may create a product if the Director has authorized the proposal.
+2 | The manager may create a certificate if the Director has authorized the proposal.
+3 | The manager may not create a product if the proposal has been used.

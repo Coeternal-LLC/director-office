@@ -1,0 +1,14 @@
+# What the office can know. The sentences are those of internal/rules/known.go; a test holds the two together.
+paper: paper.txt
+tool printify_create_product | The manager may create a product.
+tool create_certificate_product | The manager may create a certificate.
+tool set_shop_limit | The manager may set a limit.
+fact approved | The Director has authorized the proposal.
+fact approval_used | The proposal has been used.
+fact terms_match | The sale complies with the terms of the proposal.
+fact tool_permitted | The operating parameters permit the tool.
+fact manager_replaced | The Director has replaced the manager.
+amount price cents | The price of the sale is $1.
+amount max_price cents | The highest price that the Director has set is $1.
+amount new_limit cents | The new limit is $1.
+amount highest_limit cents | The highest limit that the Director has set is $1.

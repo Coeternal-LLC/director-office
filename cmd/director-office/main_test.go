@@ -412,3 +412,13 @@ func TestChatPrivacy(t *testing.T) {
 	s.startupErr = "synthetic internal error"
 	post(`{"question":"hello"}`, 503)
 }
+
+func TestDecideRefusesUnusableRules(t *testing.T) {
+	socket, _ := fakeDstack(t)
+	s, srv := start(t, testConfig(t, t.TempDir(), socket, fakeModel(t)))
+	n := s.office.Store.Len()
+	code, out := decide(t, srv.URL, "secret", `{"question":"?","context":{"proposal":{"kind":"office_rules","paper":"x"}}}`)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(out["detail"]), "rules cannot be used") || s.office.Store.Len() != n {
+		t.Fatalf("%d %v", code, out)
+	}
+}

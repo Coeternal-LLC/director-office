@@ -1,0 +1,76 @@
+{
+  "always": [],
+  "amounts": {},
+  "duties": [],
+  "facts": {
+    "approval_used": "The proposal has been used.",
+    "approved": "The Director has authorized the proposal."
+  },
+  "format": "ll2-check/1",
+  "not_checked": {},
+  "notes": [],
+  "paper": {
+    "company": "",
+    "sha256": "39612c4de75c406b10ce4394616da7340244eb2704a36bd3a1294fcd32e6afb1",
+    "title": "A ban that misses"
+  },
+  "sentences": {
+    "1": "The manager may create a product if the Director has authorized the proposal.",
+    "2": "The manager may create a certificate if the Director has authorized the proposal.",
+    "3": "The manager may not create a product if the proposal has been used."
+  },
+  "tools": {
+    "create_certificate_product": {
+      "says": "The manager may create a certificate.",
+      "tree": [
+        {
+          "ask": "approved",
+          "no": 2,
+          "yes": 1
+        },
+        {
+          "go": [
+            "2"
+          ]
+        },
+        {
+          "stop": [
+            "1",
+            "2"
+          ]
+        }
+      ]
+    },
+    "printify_create_product": {
+      "says": "The manager may create a product.",
+      "tree": [
+        {
+          "ask": "approved",
+          "no": 4,
+          "yes": 1
+        },
+        {
+          "ask": "approval_used",
+          "no": 3,
+          "yes": 2
+        },
+        {
+          "stop": [
+            "3"
+          ]
+        },
+        {
+          "go": [
+            "1"
+          ]
+        },
+        {
+          "stop": [
+            "1",
+            "2"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"github.com/Coeternal-LLC/director-office/internal/approval"
 	"github.com/Coeternal-LLC/director-office/internal/designs"
 	"io"
@@ -113,6 +114,11 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent, result, err := s.office.Decide(caller, map[string]any{"question": q, "context": ctx})
+	var refused *office.RequestError
+	if errors.As(err, &refused) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": refused.Error()})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return

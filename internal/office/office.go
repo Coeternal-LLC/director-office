@@ -23,6 +23,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/internal/model"
 	"github.com/Coeternal-LLC/director-office/internal/private"
+	"github.com/Coeternal-LLC/director-office/internal/rules"
 	"github.com/Coeternal-LLC/director-office/internal/signing"
 	"github.com/Coeternal-LLC/director-office/internal/store"
 )
@@ -206,10 +207,22 @@ func Messages(bundle map[string]any) ([]map[string]any, error) {
 	}, nil
 }
 
+// RequestError is a request refused before anything was logged or asked, because of what it holds.
+type RequestError struct{ Problem string }
+
+func (e *RequestError) Error() string { return e.Problem }
+
 // Decide records an intent, calls the Director, and records the result. The result is written
 // even when the call fails, so no intent is left open unless the process dies mid-call. caller is
 // the authenticated caller's name; it is recorded in the intent's input but not shown to the model.
 func (o *Office) Decide(caller string, request map[string]any) (intent, result entry.Entry, err error) {
+	// Rules the office could not follow are refused before the Director is asked, so that a slip in them can
+	// never replace the rules in force with none.
+	if prop := proposalOf(request); prop != nil && prop["kind"] == rules.Kind {
+		if _, err := rules.Read(prop); err != nil {
+			return nil, nil, &RequestError{"the proposed rules cannot be used: " + err.Error()}
+		}
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	ch, err := o.charter()

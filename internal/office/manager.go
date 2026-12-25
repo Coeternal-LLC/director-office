@@ -267,12 +267,20 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			if i == 0 {
 				mc = call // the model call that asked for these tool calls
 			}
-			tref, _ := jcs.Hash(in)
 			ts, spec, known := m.tool(name)
 			system, via, op := "none", "", "read"
 			if known {
 				system, via, op = ts.System(), ts.Host(), spec.Operation
 			}
+			// What the rules in force say, for the record; the checks below decide.
+			if known && op != "read" && argErr == nil {
+				all := o.Store.All()
+				if rc := rulesCheck(all, ts, tools.Call{Name: name, Args: args, Limits: limits},
+					map[string]bool{"tool_permitted": paramErr == nil, "manager_replaced": o.Standing(id).Replaced}); rc != nil {
+					in["rules_check"] = rc
+				}
+			}
+			tref, _ := jcs.Hash(in)
 			ti, err := o.append(map[string]any{"kind": "intent", "operation": op,
 				"action": managerToolPrefix + name, "role": "manager", "system": system,
 				"via": via, "outcome": "pending", "input": in, "reference": tref, "model_call": mc})

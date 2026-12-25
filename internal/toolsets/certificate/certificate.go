@@ -73,6 +73,51 @@ func (t *Toolset) Specs() []tools.Spec {
 	}
 }
 
+// Facts is what the office can vouch for about a create_certificate_product call (tools.KnowsFacts), found
+// the way the call itself finds it. About its other tools it knows nothing.
+func (t *Toolset) Facts(c tools.Call) tools.Known {
+	k := tools.Known{Facts: map[string]bool{}, Amounts: map[string]int64{}}
+	if c.Name != "create_certificate_product" || t.log == nil {
+		return k
+	}
+	all := t.log.All()
+	if n, ok := tools.Int(c.Args, "price_cents"); ok && n >= 0 {
+		k.Amounts["price"] = n
+	}
+	if n := certMaxPrice(all); n >= 0 {
+		k.Amounts["max_price"] = n
+	}
+	seq, ok := tools.Int(c.Args, "authorization_seq")
+	if !ok {
+		k.Facts["approved"] = false // it cites none
+		return k
+	}
+	prop, err := shop.Approved(all, int(seq))
+	k.Facts["approved"] = err == nil
+	if err == nil { // with no approval there is nothing to be spent or kept to
+		k.Facts["approval_used"] = shop.MadeFrom(all, int(seq)) != ""
+		k.Facts["terms_match"] = len(mismatches(c.Args, prop)) == 0
+	}
+	return k
+}
+
+// mismatches lists where a call's terms differ from the authorized proposal's.
+func mismatches(args, prop map[string]any) []string {
+	price, _ := tools.Int(prop, "price_cents")
+	supply, _ := tools.Int(prop, "max_supply")
+	var out []string
+	if tools.Str(args, "title") != tools.Str(prop, "title") {
+		out = append(out, fmt.Sprintf("title %q (authorized %q)", tools.Str(args, "title"), tools.Str(prop, "title")))
+	}
+	if n, ok := tools.Int(args, "price_cents"); !ok || n != price {
+		out = append(out, fmt.Sprintf("price_cents %v (authorized %d)", args["price_cents"], price))
+	}
+	if n, ok := tools.Int(args, "max_supply"); !ok || n != supply {
+		out = append(out, fmt.Sprintf("max_supply %v (authorized %d)", args["max_supply"], supply))
+	}
+	return out
+}
+
 func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 	if t.log == nil {
 		return tools.Result{}, fmt.Errorf("certificate: the company log is not available")
@@ -135,17 +180,7 @@ func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
 		}
 		price, _ := tools.Int(prop, "price_cents")
 		supply, _ := tools.Int(prop, "max_supply")
-		var mismatch []string
-		if tools.Str(c.Args, "title") != tools.Str(prop, "title") {
-			mismatch = append(mismatch, fmt.Sprintf("title %q (authorized %q)", tools.Str(c.Args, "title"), tools.Str(prop, "title")))
-		}
-		if n, ok := tools.Int(c.Args, "price_cents"); !ok || n != price {
-			mismatch = append(mismatch, fmt.Sprintf("price_cents %v (authorized %d)", c.Args["price_cents"], price))
-		}
-		if n, ok := tools.Int(c.Args, "max_supply"); !ok || n != supply {
-			mismatch = append(mismatch, fmt.Sprintf("max_supply %v (authorized %d)", c.Args["max_supply"], supply))
-		}
-		if len(mismatch) > 0 {
+		if mismatch := mismatches(c.Args, prop); len(mismatch) > 0 {
 			return tools.Result{}, fmt.Errorf("does not match the authorization at seq %d: %s", seq, strings.Join(mismatch, "; "))
 		}
 		if len(c.IdempotencyKey) < 12 {
