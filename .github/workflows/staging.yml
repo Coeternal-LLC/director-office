@@ -7,8 +7,8 @@
 # it, and its signing keys differ from production's, so its entries cannot pass as company
 # entries.
 #
-# Staging costs about $0.058/hour while running. Stop it from the Phala dashboard or with
-# `phala cvms stop director-office-staging`; the next run here starts it again.
+# Staging costs about $0.058/hour while running, so staging-idle.yml shuts it down after two hours
+# without use. A run here starts it again, and so does staging-wake.yml.
 #
 # Secrets: PHALA_CLOUD_API_KEY (shared with ship.yml) and STAGING_MODEL_API_KEY (a separate
 # inference key, so staging spend can be told apart and revoked). Without the latter, staging
@@ -35,7 +35,7 @@ jobs:
   ship:
     environment: staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -160,8 +160,9 @@ jobs:
             if grep -qi "$PRODUCTION_APP_ID" before.json; then echo "::error::lookup returned the production app"; exit 1; fi
             status=$(jq -r '.. | objects | .status? // empty' before.json | head -1)
             echo "updating $CVM (status: ${status:-unknown})"
+            # Asleep (staging-idle.yml): start it first, so the update below has a running CVM to wait on.
+            if [ "$status" != running ]; then PHALA=$phala ops/staging-power/staging.sh start; fi
             $phala deploy --cvm-id "$CVM" -c staging-compose.yml -e staging.env --wait --timeout 600 --json | tee deploy.json
-            if [ "$status" = stopped ]; then $phala cvms start "$CVM"; fi
           else
             echo "creating $CVM with Phala's KMS"
             $phala deploy -n "$CVM" --kms phala --instance-type tdx.small -c staging-compose.yml -e staging.env \

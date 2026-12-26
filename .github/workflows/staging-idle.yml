@@ -1,0 +1,38 @@
+# Shuts the staging office down once nobody has used it for a while (ops/staging-power/staging.sh
+# says what counts as use). A stopped CVM bills only for its disk, about $4 a month against about
+# $46 running.
+#
+# GitHub starts scheduled runs late, sometimes by hours, so staging can stay up longer than the
+# window. That costs cents, and avoids giving the outside scheduler access to this repo.
+# The run fails if staging is running but broken; that failure is staging's only down alert.
+name: staging-idle
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: Hours without use before it stops (0 stops it now)
+        required: false
+        default: "2"
+        type: string
+# Shared with staging.yml, so it never shuts staging down in the middle of a deploy.
+concurrency:
+  group: staging
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  idle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - run: npm install --prefix deploy/ci --no-audit --no-fund --silent
+      - run: ops/staging-power/staging.sh idle
+        env:
+          PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
+          IDLE_HOURS: ${{ inputs.hours || '2' }}
