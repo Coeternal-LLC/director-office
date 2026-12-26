@@ -157,6 +157,26 @@ func ReadSheetReview(r io.Reader) (map[int]SheetReview, error) {
 	return out, nil
 }
 
+// SheetProgress reads what an operator's chain already holds of the Sheet: known maps the Sheet seqs
+// in it, the operator log's included (they are the same rows), to their chain seqs, so later rows
+// can refer to them; last is the highest of them. A later batch starts after it.
+func SheetProgress(ch []entry.Entry) (known map[int]int, last int) {
+	known, last = map[int]int{}, -1
+	for _, e := range ch {
+		im, _ := e["imported"].(map[string]any)
+		if im["from"] != SheetSource && im["from"] != "operator-log" {
+			continue
+		}
+		o, _ := entry.Int(im["original_seq"])
+		s, _ := entry.Int(e["seq"])
+		known[o] = s
+		if o > last {
+			last = o
+		}
+	}
+	return known, last
+}
+
 // ImportSheet turns Sheet rows with from <= seq <= through into unsigned operator reports,
 // appended to the operator's chain at seq start after prev. known maps Sheet seqs already in the
 // chain (the operator log's, which are the same rows) to their chain seqs, so references to them

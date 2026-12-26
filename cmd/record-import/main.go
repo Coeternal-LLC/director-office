@@ -7,7 +7,8 @@
 // Operator log v1 entries become unsigned operator v2 reports, re-hashed with RFC 8785 and marked
 // imported, at the end of that operator's chain; a signed attestation by the operator covers
 // them afterwards. Rows of the Drive Sheet after the operator log's last entry come in the same
-// way, after review (internal/record/sheet.go), once the operator log is in. The sources are only read. The record is checked before anything is written,
+// way, after review (internal/record/sheet.go), once the operator log is in, in as many batches as
+// it takes. The sources are only read. The record is checked before anything is written,
 // and nothing is written if the result fails the check.
 package main
 
@@ -27,7 +28,7 @@ func main() {
 	oplog := flag.String("operator-log", "", "operator log v1 entries.jsonl")
 	sheet := flag.String("sheet", "", "the Drive Sheet's Log tab as CSV")
 	review := flag.String("sheet-review", "", "review decisions CSV: Seq, Call, Action, Kind, Operation")
-	from := flag.Int("sheet-from", 69, "first Sheet seq to import (the operator log ends at 68)")
+	from := flag.Int("sheet-from", 69, "first Sheet seq to import: 69 for the first batch (the operator log ends at 68), then the seq after the last batch's -sheet-through")
 	through := flag.Int("sheet-through", -1, "last Sheet seq to import")
 	flag.Parse()
 	if *out == "" || (*company == "" && *oplog == "" && *sheet == "") || (*sheet != "" && (*review == "" || *through < *from)) {
@@ -144,20 +145,12 @@ func importSheet(have []entry.Entry, sh sheetArgs) ([]entry.Entry, []int, error)
 	}
 	w := record.OperatorPrefix + name
 	ch := record.Chains(have)[w]
-	known := map[int]int{}
-	for _, e := range ch {
-		im, _ := e["imported"].(map[string]any)
-		if im["from"] == record.SheetSource {
-			return nil, nil, fmt.Errorf("the record already holds Sheet imports; nothing done")
-		}
-		if im["from"] == "operator-log" {
-			o, _ := entry.Int(im["original_seq"])
-			s, _ := entry.Int(e["seq"])
-			known[o] = s
-		}
-	}
+	known, last := record.SheetProgress(ch)
 	if len(known) == 0 {
 		return nil, nil, fmt.Errorf("import the operator log first: the Sheet continues its chain")
+	}
+	if sh.from <= last {
+		return nil, nil, fmt.Errorf("the record already holds this Sheet's rows up to seq %d; use -sheet-from %d or later", last, last+1)
 	}
 	var prev any
 	if len(ch) > 0 {
