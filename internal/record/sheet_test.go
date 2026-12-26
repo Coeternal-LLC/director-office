@@ -108,3 +108,48 @@ func TestSheetEntityCapacity(t *testing.T) {
 		t.Fatal("an unknown entity must be refused")
 	}
 }
+
+// A second batch continues the chain after the first, and its rows can refer to the first's.
+func TestSheetBatches(t *testing.T) {
+	rows, err := ReadSheet(strings.NewReader(sheetCSV + `80,2026-12-05T05:00:00-05:00,minute,2026-12-05T06:00:00-05:00,action,update,fixed it again,Rachel,,repo,git push,,success,observed,corrects 72,,email,
+81,2026-12-05T05:01:00-05:00,minute,2026-12-05T06:00:00-05:00,action,update,about a left-out row,Rachel,,repo,git push,,success,observed,refers to 70,,email,
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := ReadSheetReview(strings.NewReader(reviewCSV))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := ImportOperatorV1([]entry.Entry{v1(0, nil), v1(1, nil)}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if known, last := SheetProgress(ch); last != 1 || len(known) != 2 {
+		t.Fatalf("before the Sheet: last %d, known %v", last, known)
+	}
+	for _, batch := range [][2]int{{69, 72}, {73, 81}} {
+		known, _ := SheetProgress(ch)
+		es, _, err := ImportSheet(rows, review, batch[0], batch[1], len(ch), ch[len(ch)-1]["entry_sha256"], known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch = append(ch, es...)
+	}
+	if p := Verify(ch, false); len(p) != 0 {
+		t.Fatal(p)
+	}
+	known, last := SheetProgress(ch)
+	if last != 81 || len(ch) != 7 {
+		t.Fatalf("last %d, %d entries", last, len(ch))
+	}
+	if _, in := known[70]; in {
+		t.Fatal("the left-out row 70 counts as imported")
+	}
+	if r := ch[known[80]]["refers_to"].(map[string]any); r["seq"] != float64(known[72]) || r["relation"] != "corrects" {
+		t.Fatal(r)
+	}
+	if ch[known[81]]["refers_to"] != nil {
+		t.Fatal("kept a reference to a left-out row")
+	}
+}

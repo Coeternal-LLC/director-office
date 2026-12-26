@@ -84,6 +84,7 @@ go run ./cmd/record-import -out <record dir> -company <company-log clone> -opera
 go run ./cmd/record-import -out <record dir> -operator-log <entries.jsonl> \
     -sheet <Log tab.csv> -sheet-review <review.csv> -sheet-through <last seq>
 ```
+- it runs again for each later batch of rows, with `-sheet-from` set to the seq after the last batch's `-sheet-through`; the operator then signs a new `cover`
 - the review CSV is `Seq, Call, Action, Kind, Operation`; Call is `Attest`, `Edit, then attest` or `Leave out`, and a non-empty Action, Kind or Operation replaces the row's own
 - rows a person reviewed come in only as reviewed; rows not in the review were recorded by a machine (GitHub, Phala, Cloudflare, the chain, the office) and come in as they are
 - `Leave out` rows are not imported; a reference to one is dropped. Outside events (what a state office or a card processor did) are left out here: they belong in observations, not an operator's chain
