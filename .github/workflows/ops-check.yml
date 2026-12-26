@@ -1,5 +1,5 @@
-# Typecheck and test the Workers under ops/ that have a package.json. Deploying them stays a
-# deliberate, separate step (see each Worker's README).
+# Typecheck and test the Workers under ops/ that have a package.json, and test staging's sleep and
+# wake script. Deploying the Workers stays a deliberate, separate step (see each one's README).
 name: ops-check
 on:
   pull_request:
@@ -25,3 +25,4 @@ jobs:
             (cd "$dir" && npm ci --no-audit --no-fund && npm run check)
             echo "::endgroup::"
           done
+      - run: ops/staging-power/test.sh
