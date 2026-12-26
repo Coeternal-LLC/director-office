@@ -42,5 +42,12 @@ instead (see that repo's `.github/workflows/mirror.yml`).
 `director-office-staging`, in a few minutes. It uses Phala's own KMS instead of the app contract,
 so there is no on-chain approval: good for iterating, worthless as evidence. Its log is separate,
 unmirrored and signed by different keys. Production deploys only from main, through the contract.
-Stop staging when nobody is iterating; it costs about $0.058/hour while running. Staging anchors to
-Base Sepolia; fund its anchor address (see its `/identity`) from a Base Sepolia faucet.
+Staging anchors to Base Sepolia; fund its anchor address (see its `/identity`) from a Base Sepolia faucet.
+
+Staging sleeps when idle, because it costs about $0.058/hour while running:
+- `staging-idle.yml` checks hourly (GitHub often runs it late) and shuts staging down after 2 hours without a log entry that somebody caused
+- `staging-wake.yml` starts it, in a few minutes; run it by hand before using staging in a browser
+- `decide`, `manager`, `audit` and `collect` wake it themselves, and so does a push to `staging`
+- asleep, its web addresses do not answer: the public chat, the testnet shop, card checkout and Stripe's sandbox webhook
+- its log, keys and address survive; each start adds one attestation entry
+- company-log's health check does not watch it; a failed `staging-idle` run is its down alert

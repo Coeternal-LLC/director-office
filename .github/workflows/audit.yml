@@ -16,7 +16,16 @@ permissions: {}
 env:
   OFFICE_URL: ${{ inputs.office == 'production' && 'https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network' || 'https://deefd97fe8236f7f3f67b8e239aef8c36af8b494-8080.dstack-pha1-prod5.phala.network' }}
 jobs:
+  wake: # staging sleeps when idle (staging-idle.yml)
+    if: inputs.office == 'staging'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/staging-wake.yml
+    secrets:
+      PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
   run:
+    needs: wake
+    if: ${{ !cancelled() && needs.wake.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
