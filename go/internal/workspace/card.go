@@ -136,10 +136,15 @@ func (v vendor) purchaseCard(auth string, body url.Values) (any, error) {
 	if opened {
 		reply, e = v.exchange("POST", v.Submit, auth, "application/x-www-form-urlencoded", []byte(body.Encode()))
 	}
-	cleanup, cancel := v.session.cleanup()
+	cleanup, cancel := v.session.cleanup("https://api.lithic.com/v1/"+path, v.Secrets[c.Token])
 	defer cancel()
 	v.session = cleanup
-	if !v.closeCard() {
+	// The exact paused instrument was verified immediately before OPEN.
+	// Do not let a fresh preflight read block the closing write. Only the
+	// independent readback confirms closure, including after a lost reply.
+	_, _ = v.issuer("PATCH", path, object{"state": "CLOSED"})
+	observed, readErr := v.issuer("GET", path, nil)
+	if readErr != nil || !v.instrument(observed, "CLOSED") {
 		// Archive receives the outstanding obligation even though the public
 		// result must stay unknown. Do not include card data or the issuer key.
 		return v.unconfirmedClosure()

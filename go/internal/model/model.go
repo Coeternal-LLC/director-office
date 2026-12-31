@@ -179,6 +179,9 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 	// Keep the HTTP status, never an error body or arbitrary header value.
 	if r.StatusCode != http.StatusOK {
 		call["error"] = fmt.Sprintf("HTTP %d", r.StatusCode)
+		if c.restricted && availabilityRefusal(r, raw) {
+			call["availability_refusal"] = true
+		}
 	} else if len(r.Header.Values("x-receipt-id")) > 1 || len(r.Header.Values("x-aci-version")) > 1 {
 		call["error"] = "ambiguous receipt headers"
 	} else if v, e := jcs.Decode(raw); e != nil {
@@ -305,4 +308,43 @@ func ExtractOutput(response any) map[string]any {
 		content = strings.TrimSpace(tail)
 	}
 	return map[string]any{"content": content, "reasoning": reasoning}
+}
+
+// Classify while we still have the private body. A possible answer or
+// receipt makes even an availability error unsafe to retry via a relay.
+func availabilityRefusal(r *http.Response, raw []byte) bool {
+	if (r.StatusCode != 429 && r.StatusCode != 503) || len(r.Header.Values("x-receipt-id")) != 0 || len(r.Header.Values("x-aci-version")) != 0 {
+		return false
+	}
+	v, err := jcs.Decode(raw)
+	body, ok := v.(map[string]any)
+	if err != nil || !ok || len(body) > 1 {
+		return false
+	}
+	if len(body) == 0 {
+		return true
+	}
+	switch detail := body["error"].(type) {
+	case string:
+		return detail != ""
+	case map[string]any:
+		if entry.Str(detail["message"]) == "" {
+			return false
+		}
+		for k, v := range detail {
+			switch k {
+			case "message", "type", "param", "code":
+				switch v.(type) {
+				case nil, string, float64:
+				default:
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }

@@ -29,6 +29,8 @@ func testJob(op string, v any) job {
 }
 
 type control struct {
+	changed  bool
+	cleanups int
 	expires  int64
 	revoked  bool
 	reserved map[string]bool
@@ -59,7 +61,12 @@ func (c *control) call(_ string, a, out any) error {
 			until = time.Now().Unix() + 120
 		}
 		return json.Unmarshal(args(object{"permitted": true, "expires": until, "seq": 1, "id": key}), out)
-	case "check":
+	case "check", "cleanup":
+		if req["mode"] == "cleanup" {
+			c.cleanups++
+		} else if c.changed {
+			return invalid
+		}
 		if c.revoked || c.expires > 0 && c.expires <= time.Now().Unix() {
 			return invalid
 		}

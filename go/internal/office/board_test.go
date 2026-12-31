@@ -47,7 +47,14 @@ func TestBoardReviewsRecordedIdentityAndRequiresNewDelegation(t *testing.T) {
 	}
 	b, _ := o.Manager.ID()
 	task("success")
+	if o.Standing(b).SuspendedBySeq != -1 {
+		t.Fatal("no replacement yet")
+	}
 	rv, items := reviewPage(t, o, "replace")
+	first := o.Store.Len() - 1
+	if o.Standing(a).SuspendedBySeq != first || o.Standing(b).SuspendedBySeq != first || o.Standing(b).ReviewSeq != -1 {
+		t.Fatal("replacement must identify A and suspend B's delegation")
+	}
 	if rv["manager_id"] != a || rv["to_seq"] != 3.0 || len(items) != 2 || !o.Standing(a).Replaced || o.Standing(b).Replaced {
 		t.Fatal("misattributed page", rv)
 	}
@@ -61,16 +68,17 @@ func TestBoardReviewsRecordedIdentityAndRequiresNewDelegation(t *testing.T) {
 	if rv["manager_id"] != b || rv["from_seq"] != 4.0 || len(items) != 4 {
 		t.Fatal("missing manager config changed attribution", rv)
 	}
+	latest := o.Store.Len() - 1
 	o.Manager = m
 	task("failure")
 	reviewPage(t, o, "retain")
-	if !o.Standing(b).Replaced {
+	if !o.Standing(b).Replaced || o.Standing(b).SuspendedBySeq != latest || o.Standing(a).SuspendedBySeq != latest {
 		t.Fatal("retain reopened expired delegation")
 	}
 	task("failure")
 	permitAll(t, o)
 	task("success")
-	if len(*seen) != 3 || o.Standing(b).Replaced {
+	if len(*seen) != 3 || o.Standing(b).Replaced || o.Standing(b).SuspendedBySeq != -1 {
 		t.Fatal("redelegation not recognized")
 	}
 }
@@ -92,6 +100,9 @@ func TestBoardOversizedHistoryAndUnknownIdentity(t *testing.T) {
 	}
 	add(id, "last task")
 	add("", "unidentified")
+	if next, n, err := o.ReviewBacklog(); next != 0 || n != 5 || err == nil || !strings.Contains(err.Error(), "seq 4") {
+		t.Fatal("hidden unknown row", next, n, err)
+	}
 	reviewPage(t, o, "defer")
 	for i := range 4 {
 		rv, items := reviewPage(t, o, "retain")
@@ -107,6 +118,9 @@ func TestBoardOversizedHistoryAndUnknownIdentity(t *testing.T) {
 		}
 	}
 	n := o.Store.Len()
+	if next, count, err := o.ReviewBacklog(); next != 4 || count != 1 || err == nil {
+		t.Fatal("unknown row disappeared", next, count, err)
+	}
 	if _, _, _, err := o.Review("test"); err == nil || o.Store.Len() != n {
 		t.Fatal("unidentified range was closed")
 	}
@@ -145,7 +159,17 @@ func TestBoardSingleCheckedSnapshot(t *testing.T) {
 	if !o.managerDelegationCurrent(seq, input) || b.reads != 1 {
 		t.Fatal("expected one snapshot", b.reads)
 	}
+	b.reads = 0
+	if next, n, err := o.ReviewBacklog(); next != seq || n != 1 || err != nil || b.reads != 1 {
+		t.Fatal("backlog should read one snapshot", next, n, err, b.reads)
+	}
 	b.fail = true
+	if next, n, err := o.ReviewBacklog(); next != -1 || n != 0 || err == nil {
+		t.Fatal("unavailable journal appeared caught up")
+	}
+	if o.Standing("one").SuspendedBySeq != -1 {
+		t.Fatal("fabricated a suspension sequence")
+	}
 	if o.managerDelegationCurrent(seq, input) || o.Standing("one").Decision != "unavailable" {
 		t.Fatal("standing failed open")
 	}
@@ -179,10 +203,16 @@ func TestBoardLinkedToolsAndOmittedEvidence(t *testing.T) {
 	add("result", managerToolPrefix+"example", nil, map[string]any{"seq": 1, "relation": "completes"})
 	add("result", ManagerTaskAction, nil, map[string]any{"seq": 0, "relation": "completes"})
 	for i, last := range []int{0, 1, 3} {
+		if next, n, err := o.ReviewBacklog(); next != i || n != 4-i || err != nil {
+			t.Fatal("pending page", next, n, err)
+		}
 		rv, items := reviewPage(t, o, "retain")
 		if rv["to_seq"] != float64(last) || rv["manager_id"] != "first" || items[0].(map[string]any)["seq"] != float64(i) {
 			t.Fatal(rv)
 		}
+	}
+	if next, n, err := o.ReviewBacklog(); next != -1 || n != 0 || err != nil {
+		t.Fatal("completed pages", next, n, err)
 	}
 	rows := o.Store.All()
 	activity := boardContext(rows[6])["manager_activity"].([]any)

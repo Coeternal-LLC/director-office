@@ -260,3 +260,45 @@ func TestEffectiveMainRules(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubClassicProtectionAbsence(t *testing.T) {
+	const absent = `{"message":"Branch not protected","status":"404"}`
+	for _, tc := range []struct {
+		code   int
+		body   string
+		audit  int
+		want   string
+		issues int
+	}{
+		{404, absent, 200, "none", 0},
+		{404, absent, 403, "none", 1},
+		{404, `{"message":"Not Found"}`, 200, "unknown", 1},
+		{403, absent, 200, "unknown", 1},
+		{404, `{"message":"Branch not protected","status":"403"}`, 200, "unknown", 1},
+		{404, `{"message":"Branch not protected","message":"Not Found"}`, 200, "unknown", 1},
+		{200, absent, 200, "unknown", 1},
+	} {
+		g := GitHub{Base: "https://api.github.com", Org: "o", Repos: []string{"o/r"}, HTTP: &http.Client{Transport: trip(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/repos/o/r/branches/main/protection":
+				return reply(tc.code, tc.body), nil
+			case "/repos/o/r/rules/branches/main":
+				return reply(200, `[{"type":"pull_request"}]`), nil
+			case "/repos/o/r/actions/secrets":
+				return reply(200, `{"secrets":[]}`), nil
+			case "/repos/o/r/actions/runs":
+				return reply(200, `{"workflow_runs":[]}`), nil
+			case "/orgs/o/audit-log":
+				return reply(tc.audit, "[]"), nil
+			default:
+				return reply(200, "[]"), nil
+			}
+		})}}
+		rec, err := g.Collect(nil)
+		sum := object(rec.Summary["o/r"])
+		if err != nil || sum["protection"] != tc.want || object(sum["effective_rules"])["pull_request"] != true || len(rec.Issues) != tc.issues || len(rec.Responses) != 7 ||
+			tc.audit != 200 && !strings.Contains(rec.Issues[0], "organization audit") {
+			t.Fatal(tc, err, sum, rec.Issues)
+		}
+	}
+}

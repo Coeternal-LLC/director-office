@@ -149,9 +149,20 @@ func (g *GitHub) access(rec *Record, base string) map[string]any {
 		}
 	}
 	r, err := g.get(rec, base+"/branches/main/protection")
-	if err == nil && object(r.data()) != nil {
+	var protection map[string]any
+	if r != nil && r.Evidence["truncated"] == false {
+		protection = object(r.data())
+	}
+	status, reported := protection["status"]
+	switch {
+	case err == nil && protection != nil && protection["message"] == nil:
 		sum["protection"], sum["protection_observation"] = "set", "observed"
-	} else {
+	case protection["message"] == "Branch not protected" && r.Evidence["http_status"] == float64(http.StatusNotFound) &&
+		(!reported || status == "404") && protection["errors"] == nil:
+		// GitHub also uses 404 to conceal inaccessible resources. Only
+		// this explicit response establishes absence of classic protection.
+		sum["protection"], sum["protection_observation"] = "none", "observed"
+	default:
 		sum["protection"], sum["protection_observation"] = "unknown", "unknown"
 		if r != nil && r.Evidence["http_status"] == float64(http.StatusNotFound) {
 			sum["protection_observation"] = "unprotected_or_inaccessible"

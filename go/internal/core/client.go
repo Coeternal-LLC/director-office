@@ -150,6 +150,32 @@ func (c *Client) Close() {
 		<-c.stopped
 	}
 }
+
+// Scan the final marshaled frame, including wrappers added since input
+// validation. Leave room below the core parser's limit for journal metadata.
+// The input here is valid JSON by construction.
+func withinDepth(packet []byte) bool {
+	depth, quoted := 0, false
+	for i := 0; i < len(packet); i++ {
+		switch {
+		case quoted && packet[i] == '\\':
+			i++
+		case packet[i] == '"':
+			quoted = !quoted
+		case quoted:
+			continue
+		case packet[i] == '{' || packet[i] == '[':
+			depth++
+			if depth > 120 {
+				return false
+			}
+		case packet[i] == '}' || packet[i] == ']':
+			depth--
+		}
+	}
+	return true
+}
+
 func (c *Client) Call(op string, args any, out any) error {
 	if !c.Alive() {
 		return ErrLost
@@ -162,7 +188,7 @@ func (c *Client) Call(op string, args any, out any) error {
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
 	packet, err := json.Marshal(map[string]any{"v": 1, "id": id, "op": op, "args": args})
-	if err != nil || len(packet) >= maxFrame {
+	if err != nil || len(packet) >= maxFrame || !withinDepth(packet) {
 		return ErrDenied
 	}
 	timer := time.AfterFunc(3*time.Minute, func() { c.stop(); _ = c.child.Process.Kill() })

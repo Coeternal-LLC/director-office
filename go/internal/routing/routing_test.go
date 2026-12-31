@@ -240,7 +240,7 @@ func TestDirectorUsesPinnedRequestAndIndependentEvidence(t *testing.T) {
 					t.Fatal("different inputs on the second request")
 				}
 				prior := got.call["prior_attempt"].(object)
-				if prior["route"] != "direct" || prior["http_status"] != float64(tc.status) {
+				if prior["route"] != "direct" || prior["http_status"] != float64(tc.status) || prior["response"] != nil || prior["availability_refusal"] != true {
 					t.Fatal("prior attempt omitted")
 				}
 			}
@@ -281,6 +281,8 @@ func TestNoSecondAnswerOrDirectFallback(t *testing.T) {
 		{"malformed", "direct", 503, "unavailable"},
 		{"id", "direct", 429, `{"id":"reply"}`},
 		{"nested-id", "direct", 503, `{"error":{"id":"reply"}}`},
+		{"nested-answer", "direct", 503, `{"error":{"message":"busy","metadata":{"id":"reply"}}}`},
+		{"nested-code", "direct", 503, `{"error":{"message":"busy","code":{"choices":[]}}}`},
 		{"malformed-refusal", "direct", 503, `{"error":false}`},
 		{"receipt", "direct", 503, "{}"},
 		{"timeout", "direct", 200, answer},

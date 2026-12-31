@@ -24,6 +24,13 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 	for {
 		url := fmt.Sprintf("%s/entries?from=%d&limit=%d", base, from+len(out), page)
 		r, err := hc.Get(url)
+		// Retry this read only. A saturated Office releases stalled readers
+		// after ten seconds. Bound the total backoff at fifteen seconds.
+		for delay := time.Second; err == nil && r.StatusCode == http.StatusServiceUnavailable && delay <= 8*time.Second; delay *= 2 {
+			r.Body.Close()
+			time.Sleep(delay)
+			r, err = hc.Get(url)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -131,7 +131,7 @@ func (v siteHTTP) exchange(method, path, auth, content string, data []byte) (res
 	if method == "POST" {
 		req.Header.Set("Origin", v.base())
 	}
-	if e = v.check(); e != nil {
+	if e = v.checkHTTP(method, v.base()+path, auth, data); e != nil {
 		return response{}, e
 	}
 	v.dispatched = true

@@ -129,7 +129,7 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 	x := identity{origin: testOrigin, App: "app", Compose: "compose", Project: "sales", Address: a.Hex(), Chain: 8453, Nonce: "Demo1010"}
 	j := testJob("siwe", x)
 	j.Credential = ""
-	for _, scope := range []string{"sign_in_only", "pay", "short-lease", "halt", "expired", "lost-logout"} {
+	for _, scope := range []string{"sign_in_only", "pay", "short-lease", "halt", "expired", "lost-logout", "append-before-probe", "append-after-probe"} {
 		c := new(control)
 		if scope == "short-lease" {
 			c.expires = time.Now().Unix() + 60
@@ -142,6 +142,7 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 			switch r.URL.Path {
 			case "/siwe/verify":
 				verified = true
+				c.changed = scope == "append-before-probe"
 				var v map[string]string
 				if json.NewDecoder(r.Body).Decode(&v) != nil {
 					t.Fatal("malformed")
@@ -163,8 +164,19 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 				if revoked {
 					return reply(401, nil)
 				}
-				return reply(200, object{"address": a.Hex(), "scope": scope, "account": j.Account, "session_id": c.plan.Key, "chain_id": 8453, "expires_at": time.Now().Unix() + 60})
+				if scope == "append-before-probe" {
+					t.Fatal("new session inspection after append")
+				}
+				observed := scope
+				if scope == "append-after-probe" {
+					c.changed = true
+					observed = "sign_in_only"
+				}
+				return reply(200, object{"address": a.Hex(), "scope": observed, "account": j.Account, "session_id": c.plan.Key, "chain_id": 8453, "expires_at": time.Now().Unix() + 60})
 			case "/siwe/logout":
+				if r.Header.Get("Cookie") != "__Host-siwe=private-cookie" || r.Method != "POST" {
+					t.Fatal("different logout")
+				}
 				revoked = true
 				if scope == "lost-logout" {
 					return nil, uncertain
@@ -182,9 +194,12 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 		}
 		out, e := c.run(w, "reserve")
 		urgent := scope == "halt" || scope == "expired" || scope == "lost-logout"
-		if e != nil || verified != (scope != "short-lease") || revoked != (scope == "sign_in_only" || scope == "pay" || scope == "lost-logout") ||
+		if strings.HasPrefix(scope, "append-") && c.cleanups != 2 {
+			t.Fatal("expected logout and confirmation", scope, c.cleanups)
+		}
+		if e != nil || verified != (scope != "short-lease") || revoked != (scope == "sign_in_only" || scope == "pay" || scope == "lost-logout" || c.changed) ||
 			(out["urgent"] == true) != urgent || strings.Contains(string(args(out)), "private-cookie") ||
-			(scope == "sign_in_only") != (out["state"] == "recorded") {
+			(scope == "sign_in_only" || scope == "append-after-probe") != (out["state"] == "recorded") {
 			t.Fatal(scope, e, out)
 		}
 		if _, e = c.run(w, "reserve"); e == nil {
@@ -372,7 +387,7 @@ func TestChromiumAccountTermsKeyAndSubmit(t *testing.T) {
 // Simulate a disconnect immediately after opening, before the purchase can
 // be sent. Cleanup may outlive the HTTP request, never the actual authority.
 func TestInterruptedCardClosure(t *testing.T) {
-	for _, mode := range []string{"disconnect", "halt", "expired", "withdrawn", "lost", "short-job", "short-lease", "short-request", "halt-reply", "expired-reply", "slow-open"} {
+	for _, mode := range []string{"disconnect", "halt", "expired", "withdrawn", "lost", "short-job", "short-lease", "short-request", "halt-reply", "expired-reply", "slow-open", "append-open", "append-reply", "lost-close", "lost-readback"} {
 		t.Run(mode, func(t *testing.T) {
 			timeout := 2 * time.Minute
 			if mode == "short-request" {
@@ -398,6 +413,8 @@ func TestInterruptedCardClosure(t *testing.T) {
 				if r.URL.Host == testOrigin.Host && r.URL.Path == "/paid" {
 					sent++
 					switch mode {
+					case "append-reply":
+						ctl.changed = true
 					case "halt-reply":
 						ctl.revoked = true
 					case "expired-reply":
@@ -410,12 +427,20 @@ func TestInterruptedCardClosure(t *testing.T) {
 				if r.URL.Host != "api.lithic.com" || r.URL.Path != "/v1/cards/"+handle {
 					t.Fatal("unexpected purchase or other dispatch")
 				}
+				if r.Method == "GET" && state == "OPEN" {
+					t.Fatal("extra GET before emergency closure")
+				}
+				if r.Method == "GET" && state == "CLOSED" && mode == "lost-readback" {
+					return nil, uncertain
+				}
 				if r.Method == "PATCH" {
 					var p object
 					json.NewDecoder(r.Body).Decode(&p)
 					state = str(p["state"])
 					if state == "OPEN" {
 						switch mode {
+						case "append-open", "lost-close", "lost-readback":
+							ctl.changed = true
 						case "disconnect":
 							cancel()
 						case "slow-open":
@@ -431,6 +456,8 @@ func TestInterruptedCardClosure(t *testing.T) {
 						}
 					} else if state != "CLOSED" || r.Context().Err() != nil {
 						t.Fatal("bad closure")
+					} else if mode == "lost-close" {
+						return nil, uncertain
 					}
 				}
 				return reply(200, object{"state": state, "token": handle, "account_token": account, "card_program_token": account, "spend_limit": 100, "spend_limit_duration": "TRANSACTION", "cardholder_currency": "USD", "type": "SINGLE_USE", "pan": strings.Repeat("1", 16), "exp_year": "2099", "exp_month": "12", "cvv": "001"})
@@ -439,17 +466,20 @@ func TestInterruptedCardClosure(t *testing.T) {
 			w.Secrets["issuer"] = hash("issuer")
 			keep := action.Archive(func(record object) error { archived = obj(record["receipt"]); return nil })
 			handler := func(cx context.Context, _ json.RawMessage, run action.Run) (any, error) {
-				return run(action.Plan{Payload: object{}, Key: hash("unique")}, func(id string) (any, error) {
+				return run(action.Plan{Capability: "3.5", Operation: "checkout", Payload: object{}, Key: hash("unique")}, func(id string) (any, error) {
 					s = &session{broker: w, job: j, ctx: cx, id: id}
 					v := vendor{siteHTTP{s, testOrigin}, flow{Card: c, Submit: "/paid"}}
 					return v.purchaseCard("", url.Values{})
 				})
 			}
 			result, err := keep.Execute(ctx, args(object{"mode": "reserve", "adapter": "workspace", "input": object{}, "proof": object{}}), map[string]action.Handler{"workspace": handler}, ctl.call, func(string) bool { return true })
-			closed := mode == "disconnect" || mode == "lost" || mode == "slow-open"
+			closed := mode == "disconnect" || mode == "lost" || mode == "slow-open" || ctl.changed
+			if closed && ctl.cleanups != 2 {
+				t.Fatal("expected CLOSED then readback", ctl.cleanups)
+			}
 			paused := strings.HasPrefix(mode, "short-")
 			if err != nil || obj(result)["state"] != "unknown" || (state == "CLOSED") != closed || (state == "PAUSED") != paused ||
-				(archived["urgent"] != nil) != (state == "OPEN") || sent > 1 || (sent == 1) != strings.HasSuffix(mode, "-reply") || strings.Contains(string(args(result)), handle) {
+				(archived["urgent"] != nil) != (state == "OPEN" || mode == "lost-readback") || sent > 1 || (sent == 1) != strings.HasSuffix(mode, "-reply") || strings.Contains(string(args(result)), handle) {
 				t.Fatal(err, result, state, archived)
 			}
 		})
@@ -470,5 +500,47 @@ func TestUrgentClosureStatusIsPrivate(t *testing.T) {
 	out, e := new(control).run(w, "reserve")
 	if e != nil || out["state"] != "unknown" || out["urgent"] != true || strings.Contains(string(args(out)), handle) || out["receipt"] != nil {
 		t.Fatal(e, out)
+	}
+}
+
+func TestCleanupCannotChangeTargetOrRepeat(t *testing.T) {
+	for _, kind := range []string{"siwe", "checkout"} {
+		t.Run(kind, func(t *testing.T) {
+			ctl := new(control)
+			handler := func(ctx context.Context, _ json.RawMessage, run action.Run) (any, error) {
+				cap, endpoint, auth, verb := "3.5", "https://api.lithic.com/v1/cards/"+handle, hash("issuer"), "PATCH"
+				write, read, body := endpoint, endpoint, `{"state":"CLOSED"}`
+				if kind == "siwe" {
+					cap, endpoint, auth, verb = "6.4", testOrigin.base(), "__Host-siwe=fixture", "POST"
+					write, read, body = endpoint+"/siwe/logout", endpoint+"/siwe/session", ""
+				}
+				return run(action.Plan{Capability: cap, Operation: kind, Payload: object{}, Key: hash(kind)}, func(id string) (any, error) {
+					j := testJob(kind, object{})
+					s := session{broker: fixture(j, nil), job: j, ctx: ctx, id: id, dispatched: true}
+					bound, cancel := s.cleanup(endpoint, auth)
+					defer cancel()
+					ctl.changed = true
+					if bound.checkHTTP("GET", read, auth, nil) == nil ||
+						bound.checkHTTP(verb, write+"/other", auth, []byte(body)) == nil ||
+						bound.checkHTTP(verb, write, auth+"other", []byte(body)) == nil ||
+						bound.checkHTTP(verb, write, auth, []byte(`{"state":"OPEN"}`)) == nil ||
+						bound.checkHTTP("POST", testOrigin.base()+"/paid", auth, nil) == nil || ctl.cleanups != 0 {
+						t.Fatal("cleanup allowed another operation")
+					}
+					if bound.checkHTTP(verb, write, auth, []byte(body)) != nil ||
+						bound.checkHTTP(verb, write, auth, []byte(body)) == nil ||
+						bound.checkHTTP("GET", read+"/other", auth, nil) == nil ||
+						bound.checkHTTP("GET", read, auth, nil) != nil ||
+						bound.checkHTTP("GET", read, auth, nil) == nil || ctl.cleanups != 2 {
+						t.Fatal("expected only one exact closure and readback")
+					}
+					return object{"confirmed": true}, nil
+				})
+			}
+			_, err := action.Execute(context.Background(), args(object{"mode": "reserve", "adapter": "workspace", "input": object{}, "proof": object{}}), map[string]action.Handler{"workspace": handler}, ctl.call, func(string) bool { return true })
+			if err != nil || ctl.cleanups != 2 {
+				t.Fatal(err, ctl.cleanups)
+			}
+		})
 	}
 }

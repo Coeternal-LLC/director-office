@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/office"
@@ -65,6 +66,7 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 	case s.pages <- struct{}{}:
 		defer func() { <-s.pages }()
 	default:
+		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -90,6 +92,8 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 		unavailable(w)
 		return
 	}
+	// Bound the time a stalled reader can occupy one of the page slots.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Second))
 	w.Header().Set("Content-Type", "application/jsonl")
 	w.Header().Set("X-Entry-Count", strconv.Itoa(count))
 	for _, line := range lines {
@@ -208,7 +212,7 @@ func (s *server) managerInfo() any {
 	out["enabled"], out["toolsets_off"] = true, s.toolsetsOff
 	if id, err := m.ID(); err == nil {
 		st := s.office.Standing(id)
-		out["id"], out["standing"] = id, map[string]any{"replaced": st.Replaced, "last_review_seq": st.ReviewSeq,
+		out["id"], out["standing"] = id, map[string]any{"replaced": st.Replaced, "last_review_seq": st.ReviewSeq, "suspended_by_seq": st.SuspendedBySeq,
 			"last_decision": st.Decision}
 	}
 	return out
@@ -303,16 +307,24 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent, result, why, err := s.office.Review(caller)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
-		return
+	next, remaining, problem := s.office.ReviewBacklog()
+	out := map[string]any{"next": next, "remaining": remaining, "backlog_unknown": problem != nil && next < 0}
+	if problem != nil {
+		// ReviewBacklog returns only fixed messages and a log sequence.
+		out["backlog_problem"] = problem.Error()
 	}
-	if why != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
-		return
+	status := http.StatusOK
+	switch {
+	case err != nil:
+		status = http.StatusInternalServerError
+		out["detail"] = "operation unconfirmed, check the record before retrying"
+	case why != "":
+		out["skipped"] = why
+	default:
+		out["intent_seq"], out["result_seq"] = intent["seq"], result["seq"]
+		out["outcome"], out["decision"], out["output"] = result["outcome"], office.Decision(result), result["output"]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "decision": office.Decision(result), "output": result["output"]})
+	writeJSON(w, status, out)
 }
 
 // authenticate returns the caller whose token hash matches. Every configured hash is compared, in

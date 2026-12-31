@@ -89,7 +89,7 @@ func walletPlan(j job, p action.Plan, w *broker) (action.Plan, execute, error) {
 		a := r.object()
 		end, _ := a["expires_at"].(float64)
 		ok := e == nil && r.status == 200 && len(r.headers.Values("Set-Cookie")) == 0 && len(a) == 6 && a["account"] == j.Account && a["address"] == x.Address && a["chain_id"] == float64(x.Chain) && a["session_id"] == s.id && a["scope"] == "sign_in_only" && end > float64(time.Now().Unix()) && end <= float64(min(expires, until))
-		cleanup, cancel := s.cleanup()
+		cleanup, cancel := s.cleanup(x.base(), c)
 		defer cancel()
 		v.session = cleanup
 		r, e = v.exchange("POST", "/siwe/logout", c, "", nil)

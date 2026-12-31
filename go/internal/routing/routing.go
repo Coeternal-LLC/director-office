@@ -241,7 +241,7 @@ func (r *routes) CompleteWith(messages []map[string]any, extra map[string]any) (
 			// A restricted relay attempt never falls through to a direct call.
 			// A direct attempt can use the named relay once after an explicit
 			// availability refusal, never after ambiguity or a possible answer.
-			retry := route == "direct" && availabilityRefusal(call)
+			retry := route == "direct" && call["availability_refusal"] == true
 			if call["response"] != nil {
 				call["withheld_sha256"], _ = jcs.Hash(call["response"])
 				call["response"] = nil
@@ -260,31 +260,6 @@ func (r *routes) CompleteWith(messages []map[string]any, extra map[string]any) (
 		call["withheld_sha256"], _ = jcs.Hash(call["response"])
 		call["response"], call["error"] = nil, msg
 		return call, &model.CallError{Msg: msg, Call: call}
-	}
-}
-
-func availabilityRefusal(call model.Call) bool {
-	status := call["http_status"]
-	if !((status == 429.0 && call["error"] == "HTTP 429") || (status == 503.0 && call["error"] == "HTTP 503")) ||
-		call["receipt_id"] != nil {
-		return false
-	}
-	body, ok := call["response"].(map[string]any)
-	if !ok || len(body) > 1 {
-		return false
-	}
-	if len(body) == 0 {
-		return true
-	}
-	switch detail := body["error"].(type) {
-	case string:
-		return detail != ""
-	case map[string]any:
-		_, id := detail["id"]
-		_, choices := detail["choices"]
-		return !id && !choices && len(detail) > 0
-	default:
-		return false
 	}
 }
 

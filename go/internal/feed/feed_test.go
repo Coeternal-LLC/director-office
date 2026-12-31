@@ -26,3 +26,21 @@ func TestShortPagesStopAtFirstHead(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryBusyPage(t *testing.T) {
+	calls := 0
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("X-Entry-Count", "3")
+		fmt.Fprintln(w, "{\"seq\":2}")
+	}))
+	defer peer.Close()
+	got, err := Fetch(peer.URL, 2)
+	if err != nil || len(got) != 1 || calls != 2 {
+		t.Fatal(got, err, calls)
+	}
+}

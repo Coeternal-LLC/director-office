@@ -53,11 +53,21 @@ func Expiry(ctx context.Context) int64 {
 // Check is valid only inside the admitted callback. Repeat immediately
 // before dispatch after slow reads or a remote challenge.
 func Check(ctx context.Context, id string) error {
+	return check(ctx, id, "check")
+}
+
+// CheckCleanup is for the bound card closure or logout and its readback only.
+// The trusted adapter must restrict the target and method to that cleanup.
+func CheckCleanup(ctx context.Context, id string) error {
+	return check(ctx, id, "cleanup")
+}
+
+func check(ctx context.Context, id, mode string) error {
 	t, _ := ctx.Value(key{}).(*ticket)
 	if t == nil || !t.active.Load() || !t.current() || id != t.id || ctx.Err() != nil {
 		return denied
 	}
-	if err := t.call("operation", object{"mode": "check", "id": id, "seq": t.seq}, nil); err != nil {
+	if err := t.call("operation", object{"mode": mode, "id": id, "seq": t.seq}, nil); err != nil {
 		return err
 	}
 	if !t.active.Load() || ctx.Err() != nil || !t.current() {

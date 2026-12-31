@@ -13,6 +13,8 @@ import (
 // A replacement suspends the delegation, including after a change of
 // brief or tools. Only a new parameter edition can reopen it.
 const ReviewQuestion = "Board review of one page for the manager in review_of. Other activity may remain. " +
+	"Replacing the reviewed manager also suspends the current delegation, even when a different manager now serves. " +
+	"The Director must approve new operating parameters before any manager may resume. Retaining a manager cannot lift a suspension. " +
 	"An entry marked summary_only identifies the original by sequence and hash. Its full contents have not been presented. " +
 	"Consider any omitted auditor findings. If evidence is insufficient, explain what is needed and defer without a decision. " +
 	"Otherwise under the charter, start with `DECISION: retain` or `DECISION: replace`, then give reasons citing log sequence numbers."
@@ -80,22 +82,23 @@ func replacementSince(rows []entry.Entry, edition int) int {
 // Standing distinguishes the named manager's record from the suspension of
 // the whole parameter edition, which applies even to a different identity.
 type Standing struct {
-	Replaced  bool
-	ReviewSeq int // most recent decision naming this manager, or -1
-	Decision  string
+	Replaced       bool
+	SuspendedBySeq int // latest replacement suspending the current delegation, or -1
+	ReviewSeq      int // most recent decision naming this manager, or -1
+	Decision       string
 }
 
 func (o *Office) Standing(id string) Standing {
 	rows, err := o.Store.CheckedAll()
 	if err != nil {
-		return Standing{Replaced: true, ReviewSeq: -1, Decision: "unavailable"}
+		return Standing{Replaced: true, SuspendedBySeq: -1, ReviewSeq: -1, Decision: "unavailable"}
 	}
 	p, active, err := approval.InForce(rows)
 	edition := -1
 	if active && err == nil {
 		edition = p.Seq
 	}
-	st := Standing{ReviewSeq: -1}
+	st := Standing{ReviewSeq: -1, SuspendedBySeq: replacementSince(rows, edition)}
 	for i := range rows {
 		rv, d := boardDecision(rows, i)
 		if id != "" && rv["manager_id"] == id && (d == "retain" || d == "replace") {
@@ -181,6 +184,33 @@ func reviewStart(rows []entry.Entry) int {
 		}
 	}
 	return from
+}
+
+// ReviewBacklog counts individual manager entries, not tasks or pages.
+// next is the first unreviewed manager sequence, or -1 if none. A missing
+// identity anywhere in the backlog is reported even if an earlier page
+// can still be reviewed. The snapshot is read-only and never advances it.
+func (o *Office) ReviewBacklog() (next, remaining int, err error) {
+	rows, readErr := o.Store.CheckedAll()
+	if readErr != nil {
+		return -1, 0, fmt.Errorf("board review journal unavailable")
+	}
+	next = -1
+	for i := reviewStart(rows); i < len(rows); i++ {
+		if rows[i]["role"] != "manager" {
+			continue
+		}
+		if next < 0 {
+			next = i
+		}
+		remaining++
+		if err == nil {
+			if _, id := managerTaskOf(rows, i); id == "" {
+				err = fmt.Errorf("cannot identify manager for activity at seq %d", i)
+			}
+		}
+	}
+	return next, remaining, err
 }
 
 func reviewItem(e entry.Entry) map[string]any {

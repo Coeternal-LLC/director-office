@@ -278,13 +278,16 @@ impl Settings {
         };
         let digest = &a["receipt_sha256"];
         let (kind, action, relation, outcome) = match cmd {
-            "check" => {
+            "check" | "cleanup" => {
                 core.permit(str(&intent["input"]["capability"]))?;
                 ensure!(
-                    seq + 1 == rows.len()
-                        && (intent["evidence"]["cutoff"].as_i64().context("cutoff")?
-                            ..intent["evidence"]["expires"].as_i64().context("expiry")?)
-                            .contains(&Utc::now().timestamp())
+                    (if cmd == "cleanup" {
+                        cleanup_allowed(&intent["input"], follows().next().is_some())
+                    } else {
+                        seq + 1 == rows.len()
+                    }) && (intent["evidence"]["cutoff"].as_i64().context("cutoff")?
+                        ..intent["evidence"]["expires"].as_i64().context("expiry")?)
+                        .contains(&Utc::now().timestamp())
                         && intent["evidence"]["policy"] == jcs::hash(&json!(self))?
                         && intent["evidence"]["edition"] == jcs::sha256(&fs::read(&core.charter)?),
                     "changed authority"
@@ -330,4 +333,30 @@ impl Settings {
             "output":{"id":a["id"],"receipt_sha256":digest,"stage":stage,"proof_sha256":proof}}))?;
         Ok(json!({"seq":row["seq"]}))
     }
+}
+
+// A still-open reservation can shed the specific access it just acquired
+// despite unrelated appends. Go binds the method, target and readback.
+fn cleanup_allowed(input: &Value, completed: bool) -> bool {
+    !completed
+        && input["company"] == "spirit"
+        && matches!(
+            (str(&input["capability"]), str(&input["operation"])),
+            ("3.5", "checkout") | ("6.4", "siwe")
+        )
+}
+
+#[test]
+fn cleanup_scope() {
+    for (cap, op) in [("3.5", "checkout"), ("6.4", "siwe")] {
+        let mut input = json!({"company":"spirit","capability":cap,"operation":op});
+        assert!(cleanup_allowed(&input, false));
+        assert!(!cleanup_allowed(&input, true));
+        input["operation"] = json!("issue-card");
+        assert!(!cleanup_allowed(&input, false));
+    }
+    assert!(!cleanup_allowed(
+        &json!({"company":"spirit","capability":"6.4","operation":"checkout"}),
+        false
+    ));
 }

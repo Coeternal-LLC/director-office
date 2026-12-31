@@ -101,6 +101,7 @@ type session struct {
 	id, secret string
 	minimum    time.Duration
 	dispatched bool
+	closing    *cleanupTarget
 }
 
 func readConfig(path string) ([]byte, error) {
@@ -247,11 +248,53 @@ const (
 
 // A disconnected caller need not strand a card or session. The ticket,
 // expiry, installed config and live stop still apply to each cleanup request.
-func (s session) cleanup() (*session, context.CancelFunc) {
+type cleanupTarget struct {
+	endpoint, credential string
+	written, done        bool
+}
+
+func (s session) cleanup(endpoint, credential string) (*session, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), cleanupTimeout)
 	s.ctx = ctx
 	s.minimum = 0
+	s.closing = &cleanupTarget{endpoint: endpoint, credential: credential}
+	// Preserve time for readback even when the closing write times out.
+	b, client := *s.broker, *s.client
+	client.Timeout = cleanupTimeout / 2
+	b.client = &client
+	s.broker = &b
 	return &s, cancel
+}
+
+// Only this callback's activated instrument or issued session can use the
+// original reservation after an unrelated append. One closing write, then
+// one readback even if the provider lost the write response.
+func (s *session) checkHTTP(method, address, auth string, data []byte) error {
+	t := s.closing
+	if t == nil {
+		return s.check()
+	}
+	if !s.dispatched || auth == "" || auth != t.credential || t.done || t.written != (method == "GET") ||
+		time.Now().Unix() >= s.Expires || s.current != nil && !s.current() {
+		return invalid
+	}
+	var allowed bool
+	switch s.Operation {
+	case "checkout":
+		allowed = address == t.endpoint && strings.HasPrefix(address, "https://api.lithic.com/v1/cards/") &&
+			(method == "PATCH" && string(data) == `{"state":"CLOSED"}` || method == "GET" && len(data) == 0)
+	case "siwe":
+		allowed = len(data) == 0 && strings.HasPrefix(auth, "__Host-siwe=") &&
+			(method == "POST" && address == t.endpoint+"/siwe/logout" || method == "GET" && address == t.endpoint+"/siwe/session")
+	}
+	if !allowed {
+		return invalid
+	}
+	if err := action.CheckCleanup(s.ctx, s.id); err != nil {
+		return err
+	}
+	t.done, t.written = t.written, true
+	return nil
 }
 
 func (s *session) check() error {
@@ -300,7 +343,7 @@ func (s *session) request(method, address, credential, content string, data []by
 	if content != "" {
 		r.Header.Set("Content-Type", content)
 	}
-	if err = s.check(); err != nil {
+	if err = s.checkHTTP(method, address, credential, data); err != nil {
 		return nil, err
 	}
 	s.dispatched = true

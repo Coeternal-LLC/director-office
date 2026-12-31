@@ -84,6 +84,14 @@ func TestOperatorJournal(t *testing.T) {
 	}
 	start()
 	defer func() { s.authority.Close() }()
+	// Depth errors must be local to the call, never close the authority pipe.
+	for _, n := range []int{119, 118} {
+		deep := json.RawMessage(strings.Repeat("[", n) + "0" + strings.Repeat("]", n))
+		e := s.authority.Call("read", doc{"seq": 0, "deep": deep, "escaped": strings.Repeat("\"[", 200)}, nil)
+		if n == 119 && e != core.ErrDenied || n == 118 && e != nil {
+			t.Fatalf("depth %d: %v", n, e)
+		}
+	}
 	sends := 0
 	var later context.Context
 	s.ops.adapters["mail"] = func(ctx context.Context, in json.RawMessage, run action.Run) (any, error) {
@@ -180,4 +188,61 @@ func TestOperatorJournal(t *testing.T) {
 	call(token, 409)
 	req = doc{"adapter": "mail", "mode": "prepare", "input": doc{"case": "another"}}
 	call(token, 409) // spent capacity survives a restart
+}
+
+type pageWriter struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *pageWriter) SetWriteDeadline(t time.Time) error { w.deadline = t; return nil }
+
+func TestPageSlots(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := server{office: &office.Office{Store: st}, pages: make(chan struct{}, 1)}
+	r := httptest.NewRequest("GET", "/entries", nil)
+	s.pages <- struct{}{}
+	busy := httptest.NewRecorder()
+	s.entries(busy, r)
+	if busy.Code != 503 || busy.Header().Get("Retry-After") != "1" {
+		t.Fatal(busy.Code)
+	}
+	<-s.pages
+	w := &pageWriter{ResponseRecorder: httptest.NewRecorder()}
+	s.entries(w, r)
+	if w.Code != 200 || time.Until(w.deadline) <= 0 || time.Until(w.deadline) > 10*time.Second || len(s.pages) != 0 {
+		t.Fatal(w.Code, w.deadline)
+	}
+}
+
+func TestReviewReportsBacklog(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := server{office: &office.Office{Store: st}}
+	s.cfg.Callers = map[string][32]byte{"reviewer": sha256.Sum256([]byte("token"))}
+	for _, code := range []int{200, 500} {
+		r := httptest.NewRequest("POST", "/review", nil)
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		s.review(w, r)
+		var out map[string]any
+		if w.Code != code || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["backlog_unknown"] != false {
+			t.Fatal(w.Code, w.Body)
+		}
+		if code == 200 {
+			if out["remaining"] != 0.0 || out["next"] != -1.0 {
+				t.Fatal(out)
+			}
+			if err := st.Append(map[string]any{"seq": 0.0, "role": "manager"}); err != nil {
+				t.Fatal(err)
+			}
+		} else if out["remaining"] != 1.0 || out["next"] != 0.0 || out["backlog_problem"] != "cannot identify manager for activity at seq 0" {
+			t.Fatal(out)
+		}
+	}
 }
