@@ -92,15 +92,14 @@ func walletPlan(j job, p action.Plan, w *broker) (action.Plan, execute, error) {
 		cleanup, cancel := s.cleanup(x.base(), c)
 		defer cancel()
 		v.session = cleanup
-		r, e = v.exchange("POST", "/siwe/logout", c, "", nil)
-		if e != nil || r.status != 204 {
-			return outstanding, uncertain
-		}
+		logout, logoutErr := v.exchange("POST", "/siwe/logout", c, "", nil)
+		// A lost reply must not consume the readback opportunity. A 401
+		// confirms rejection of this cookie, not how access ended.
 		r, e = v.exchange("GET", "/siwe/session", c, "", nil)
 		if e != nil || r.status != 401 || len(r.headers.Values("Set-Cookie")) > 0 {
 			return outstanding, uncertain
 		}
-		if !ok {
+		if !ok || logoutErr != nil || logout.status != 204 {
 			return nil, uncertain
 		}
 		return object{"id": s.id, "message_sha256": hash(wire), "scope": "sign_in_only", "logged_out": true}, nil

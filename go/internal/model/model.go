@@ -9,6 +9,9 @@ package model
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +26,7 @@ import (
 // Call is the full record of one model call, as it goes into the company log's model_call.
 type Call = map[string]any
 
-// CallError is a failed call; Call still holds everything known about it.
+// CallError retains bounded evidence, omitting private provider errors.
 type CallError struct {
 	Msg  string
 	Call Call
@@ -73,7 +76,55 @@ func (c *Client) Describe() map[string]any {
 
 func (c *Client) url(path string) string { return strings.TrimRight(c.ep.BaseURL, "/") + path }
 
-func (c *Client) do(method, url string, body []byte) (*http.Response, []byte, error) {
+// Leave space in the 8 MiB journal row for a prior refusal, copies of
+// output, references, route and receipt fields, and the signed envelope.
+// Reserve depth for wrappers in both the journal and the IPC frame.
+const (
+	maxDescription = 64 << 10
+	maxRequest     = 2 << 20
+	maxResponse    = 512 << 10
+	maxReceipt     = 256 << 10
+	maxDepth       = 48
+)
+
+var errSize = errors.New("model document exceeds byte limit")
+
+// Check the normalized representation too. Compact wire numbers may
+// expand in canonical JSON, and Go escapes HTML in the IPC frame.
+func fits(v any, limit int) bool {
+	b, err := json.Marshal(v)
+	return err == nil && len(b) <= limit && shallow(v, maxDepth)
+}
+
+func shallow(v any, left int) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		if left == 0 {
+			return false
+		}
+		for _, child := range x {
+			if !shallow(child, left-1) {
+				return false
+			}
+		}
+	case []any:
+		if left == 0 {
+			return false
+		}
+		for _, child := range x {
+			if !shallow(child, left-1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validReceiptID(id string) bool {
+	return receiptSegment.MatchString(id) && id != "." && id != ".."
+}
+
+func (c *Client) do(method, url string, body []byte, max int64) (*http.Response, []byte, error) {
 	req, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, err
@@ -87,36 +138,39 @@ func (c *Client) do(method, url string, body []byte) (*http.Response, []byte, er
 		return nil, nil, err
 	}
 	defer r.Body.Close()
-	const max = 64 << 20
 	raw, err := io.ReadAll(io.LimitReader(r.Body, max+1))
-	if len(raw) > max {
-		return nil, nil, fmt.Errorf("oversized model response")
+	if int64(len(raw)) > max {
+		return r, nil, errSize
 	}
 	return r, raw, err
 }
 
 // receipt fetches the signed receipt. It can lag the response briefly, so retry a few times.
 func (c *Client) receipt(id string) (any, any) {
-	if !receiptSegment.MatchString(id) || id == "." || id == ".." {
+	if !validReceiptID(id) {
 		return nil, "invalid receipt identifier"
 	}
 	var lastErr string
 	for _, wait := range c.receiptWaits {
 		time.Sleep(wait)
-		r, raw, err := c.do(http.MethodGet, c.url("/aci/receipts/"+id), nil)
+		r, raw, err := c.do(http.MethodGet, c.url("/aci/receipts/"+id), nil, maxReceipt)
+		if err == errSize {
+			return nil, "oversized receipt"
+		}
 		if err != nil {
-			lastErr = "receipt request failed"
-			continue
+			return nil, "receipt request failed"
 		}
 		if r.StatusCode == http.StatusOK {
-			if v, err := jcs.Decode(raw); err == nil {
-				return v, nil
-			} else {
-				lastErr = "invalid receipt document"
-				continue
+			v, err := jcs.Decode(raw)
+			if err != nil || v == nil || !fits(v, maxReceipt) {
+				return nil, "invalid or excessive receipt document"
 			}
+			return v, nil
 		}
 		lastErr = fmt.Sprintf("HTTP %d", r.StatusCode)
+		if r.StatusCode != http.StatusAccepted && r.StatusCode != http.StatusNotFound {
+			break
+		}
 	}
 	if c.restricted {
 		return nil, "receipt unavailable"
@@ -131,7 +185,16 @@ func (c *Client) Complete(messages []map[string]any) (Call, error) {
 
 // CompleteWith also sends extra request fields, such as tools.
 func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (Call, error) {
-	d := c.Describe()
+	call := Call{"started_at": entry.Now(), "not_dispatched": true}
+	fail := func(msg string) (Call, error) {
+		call["error"], call["finished_at"] = msg, entry.Now()
+		return call, &CallError{msg, call}
+	}
+	desc, err := jcs.Plain(c.Describe())
+	if err != nil || !fits(desc, maxDescription) {
+		return fail("invalid or excessive model configuration")
+	}
+	d := desc.(map[string]any)
 	body := map[string]any{"model": d["model"], "messages": messages}
 	for k, v := range d["params"].(map[string]any) {
 		body[k] = v
@@ -144,57 +207,66 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 	}
 	plainBody, err := jcs.Plain(body)
 	if err != nil {
-		return nil, err
+		return fail("invalid model request")
 	}
-	reqHash, err := jcs.Hash(plainBody)
-	if err != nil {
-		return nil, err
-	}
-	call := Call{}
-	for k, v := range d {
-		call[k] = v
-	}
-	for _, k := range []string{"finished_at", "http_status", "response", "response_id", "receipt_id", "receipt",
-		"receipt_error", "upstream", "provider", "error"} {
-		call[k] = nil
-	}
-	call["request_body"], call["request_sha256"], call["started_at"] = plainBody, reqHash, entry.Now()
-
 	wire, err := jcs.Encode(plainBody)
 	if err != nil {
-		return nil, err
+		return fail("invalid model request")
 	}
-	r, raw, err := c.do(http.MethodPost, c.url("/chat/completions"), wire)
-	call["finished_at"] = entry.Now()
-	if err != nil {
-		msg := "model request failed"
-		if c.restricted {
-			msg = "restricted model request failed"
+	call["request_sha256"] = fmt.Sprintf("%x", sha256.Sum256(wire))
+	if len(wire) > maxRequest || !fits(plainBody, maxRequest) {
+		return fail("model request exceeds record limits")
+	}
+
+	// Every dispatched attempt retains the exact in-budget request, even
+	// if the answer is lost or too large to record.
+	delete(call, "not_dispatched")
+	for k, value := range d {
+		call[k] = value
+	}
+	for _, k := range []string{"http_status", "response", "response_id", "receipt_id", "receipt", "receipt_error", "upstream", "provider", "error"} {
+		call[k] = nil
+	}
+	call["request_body"] = plainBody
+	r, raw, err := c.do(http.MethodPost, c.url("/chat/completions"), wire, maxResponse)
+	if r != nil {
+		call["http_status"] = float64(r.StatusCode)
+		// A failure may echo private data even in a plausible receipt ID.
+		if ids := r.Header.Values("x-receipt-id"); len(ids) == 1 && validReceiptID(ids[0]) {
+			call["receipt_id_sha256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(ids[0])))
+			call["receipt_error"] = "not fetched after failed completion"
 		}
-		call["error"] = msg
-		return call, &CallError{msg, call}
 	}
-	call["http_status"] = float64(r.StatusCode)
-	// Failed responses may reflect private prompts or provider credentials.
-	// Keep the HTTP status, never an error body or arbitrary header value.
+	if err == errSize {
+		return fail("oversized model response")
+	}
+	if err != nil {
+		if c.restricted {
+			return fail("restricted model request failed")
+		}
+		return fail("model request failed")
+	}
+	v, decodeErr := jcs.Decode(raw)
+	if decodeErr == nil && !fits(v, maxResponse) {
+		return fail("model response exceeds record limits")
+	}
 	if r.StatusCode != http.StatusOK {
-		call["error"] = fmt.Sprintf("HTTP %d", r.StatusCode)
-		if c.restricted && availabilityRefusal(r, raw) {
+		if c.restricted && decodeErr == nil && availabilityRefusal(r, v) {
 			call["availability_refusal"] = true
 		}
-	} else if len(r.Header.Values("x-receipt-id")) > 1 || len(r.Header.Values("x-aci-version")) > 1 {
-		call["error"] = "ambiguous receipt headers"
-	} else if v, e := jcs.Decode(raw); e != nil {
-		call["error"] = "invalid model response"
-	} else {
-		call["response"] = v
+		return fail(fmt.Sprintf("HTTP %d", r.StatusCode))
 	}
-	if msg, failed := call["error"].(string); failed {
-		return call, &CallError{msg, call}
+	if len(r.Header.Values("x-receipt-id")) > 1 || len(r.Header.Values("x-aci-version")) > 1 {
+		return fail("ambiguous receipt headers")
 	}
+	if decodeErr != nil || v == nil {
+		return fail("invalid model response")
+	}
+	delete(call, "receipt_id_sha256")
+	call["receipt_error"], call["response"], call["finished_at"] = nil, v, entry.Now()
 	resp, _ := call["response"].(map[string]any)
 	call["response_id"] = nilIfEmpty(entry.Str(resp["id"]))
-	if id := r.Header.Get("x-receipt-id"); receiptSegment.MatchString(id) && id != "." && id != ".." {
+	if id := r.Header.Get("x-receipt-id"); validReceiptID(id) {
 		call["receipt_id"] = id
 	}
 	lookup := r.Header.Get("x-receipt-id")
@@ -312,13 +384,12 @@ func ExtractOutput(response any) map[string]any {
 
 // Classify while we still have the private body. A possible answer or
 // receipt makes even an availability error unsafe to retry via a relay.
-func availabilityRefusal(r *http.Response, raw []byte) bool {
+func availabilityRefusal(r *http.Response, v any) bool {
 	if (r.StatusCode != 429 && r.StatusCode != 503) || len(r.Header.Values("x-receipt-id")) != 0 || len(r.Header.Values("x-aci-version")) != 0 {
 		return false
 	}
-	v, err := jcs.Decode(raw)
 	body, ok := v.(map[string]any)
-	if err != nil || !ok || len(body) > 1 {
+	if !ok || len(body) > 1 {
 		return false
 	}
 	if len(body) == 0 {

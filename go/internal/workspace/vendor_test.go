@@ -129,12 +129,13 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 	x := identity{origin: testOrigin, App: "app", Compose: "compose", Project: "sales", Address: a.Hex(), Chain: 8453, Nonce: "Demo1010"}
 	j := testJob("siwe", x)
 	j.Credential = ""
-	for _, scope := range []string{"sign_in_only", "pay", "short-lease", "halt", "expired", "lost-logout", "append-before-probe", "append-after-probe"} {
+	for _, scope := range []string{"sign_in_only", "pay", "short-lease", "halt", "expired", "lost-logout", "lost-still-active", "lost-no-readback", "lost-new-cookie", "append-before-probe", "append-after-probe"} {
 		c := new(control)
 		if scope == "short-lease" {
 			c.expires = time.Now().Unix() + 60
 		}
 		revoked, verified := false, false
+		lost, readbacks := strings.HasPrefix(scope, "lost-"), 0
 		w := fixture(j, func(r *http.Request) (*http.Response, error) {
 			if r.Host != testOrigin.Host {
 				t.Fatal("origin")
@@ -162,12 +163,29 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 					c.expires = 1
 				}
 				if revoked {
+					readbacks++
+					if r.Method != "GET" || r.Header.Get("Cookie") != "__Host-siwe=private-cookie" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+						t.Fatal("wrong SIWE readback")
+					}
+					switch scope {
+					case "lost-still-active":
+						return reply(200, object{"session_id": c.plan.Key})
+					case "lost-no-readback":
+						return nil, uncertain
+					case "lost-new-cookie":
+						res, _ := reply(401, nil)
+						res.Header.Set("Set-Cookie", "__Host-siwe=other; Secure; HttpOnly; Path=/")
+						return res, nil
+					}
 					return reply(401, nil)
 				}
 				if scope == "append-before-probe" {
 					t.Fatal("new session inspection after append")
 				}
 				observed := scope
+				if lost {
+					observed = "sign_in_only"
+				}
 				if scope == "append-after-probe" {
 					c.changed = true
 					observed = "sign_in_only"
@@ -178,7 +196,7 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 					t.Fatal("different logout")
 				}
 				revoked = true
-				if scope == "lost-logout" {
+				if lost {
 					return nil, uncertain
 				}
 				return reply(204, nil)
@@ -193,11 +211,14 @@ func TestSIWESignedLoginAndNoValueScope(t *testing.T) {
 			return bytes.Clone(seed), nil
 		}
 		out, e := c.run(w, "reserve")
-		urgent := scope == "halt" || scope == "expired" || scope == "lost-logout"
-		if strings.HasPrefix(scope, "append-") && c.cleanups != 2 {
+		urgent := scope == "halt" || scope == "expired" || lost && scope != "lost-logout"
+		if lost && (readbacks != 1 || out["state"] != "unknown") {
+			t.Fatal("lost logout needs exactly one readback and an unresolved outcome", scope, readbacks, out)
+		}
+		if (lost || strings.HasPrefix(scope, "append-")) && c.cleanups != 2 {
 			t.Fatal("expected logout and confirmation", scope, c.cleanups)
 		}
-		if e != nil || verified != (scope != "short-lease") || revoked != (scope == "sign_in_only" || scope == "pay" || scope == "lost-logout" || c.changed) ||
+		if e != nil || verified != (scope != "short-lease") || revoked != (scope == "sign_in_only" || scope == "pay" || lost || c.changed) ||
 			(out["urgent"] == true) != urgent || strings.Contains(string(args(out)), "private-cookie") ||
 			(scope == "sign_in_only" || scope == "append-after-probe") != (out["state"] == "recorded") {
 			t.Fatal(scope, e, out)

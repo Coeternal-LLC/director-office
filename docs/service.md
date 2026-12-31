@@ -9,7 +9,7 @@ These are the compatibility routes. Check [controlled operations](operations.md)
   - `.github/workflows/decide.yml` calls as `claude`, with the environment’s own `CLAUDE_TRIGGER_TOKEN` or `STAGING_CLAUDE_TRIGGER_TOKEN`
 - The Director uses the model, routing constraints and inference endpoint in the reviewed configuration. Verify the actual serving environment independently.
 - Writes the company log (below) to `/data/entries.jsonl` on the CVM's encrypted disk
-- `GET /entries?from=<seq>&limit=<n>` serves a JSONL page of up to 8 MiB or one larger legacy row. Follow `X-Entry-Count` to the initial observed cutoff even after a short page. Four requests can hold pages concurrently. Each response has a ten-second write deadline. A full queue returns 503 with `Retry-After: 1`. The Go reader retries that page after 1, 2, 4 and 8 seconds, then reports failure. Upgrade old mirrors that stop at the first short page. `GET /entries/latest` returns the current last entry.
+- `GET /entries?from=<seq>&limit=<n>` serves a JSONL page of up to 8 MiB or one larger legacy row. Follow `X-Entry-Count` to the initial observed cutoff even after a short page. Four requests can hold pages concurrently. The server allows ten seconds to write each 128 KiB chunk and up to 90 seconds for a page. With all slots busy it returns 503 and `Retry-After: 1`. The Go reader retries that page after 1, 2, 4 and 8 seconds. An interrupted body restarts at the same sequence with a quarter as many rows, down to one. Upgrade old mirrors that stop at the first short page. `GET /entries/latest` returns the current last entry.
 - Sells certificate products for testnet USDC when `SHOP=testnet` (staging only): `GET /shop/products`, `POST /shop/orders`, `GET /shop/orders/{id}`; see `docs/toolsets/certificate.md`
 - `GET /health`, `GET /identity` (TEE identity, signing keys, anchor account and its status, whether private files are on and to whom)
 - `GET /private` lists the seqs that have a private file; `GET /private/<seq>` serves it, encrypted
@@ -20,7 +20,7 @@ These are the compatibility routes. Check [controlled operations](operations.md)
 ## Company log v1
 One entry per thing the company does or attests to; schema `coeternal.company.entry/v1`.
 Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/operator-log) where they overlap.
-- `seq`, `prev_entry_sha256`, `entry_sha256`: hash chain; `entry_sha256` is sha256 over the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON of every field except `entry_sha256` and `signatures`. Every other hash in the log is sha256 over RFC 8785 JSON too, so any language with an RFC 8785 library can recompute them
+- `seq`, `prev_entry_sha256`, `entry_sha256`: hash chain; `entry_sha256` is sha256 over the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON of every field except `entry_sha256` and `signatures`. Other commitments may cover raw bytes, including a file or credential identifier. Check the specified encoding at the producer.
 - `time`: when it happened; `recorded_at`: when the entry was written
 - `kind`: `intent` (written before acting), `result` (written after; `refers_to` the intent with `completes`), `attestation`
 - `operation`: same verbs as the operator log; `action`: short fixed description
@@ -28,13 +28,13 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - `system`, `via`, `amount`, `outcome`, `refers_to`, `reference`: as in the operator log. For a model call, `reference` is the provider's receipt id; for a Director intent, the hash of its `input`
 - `input`: what an intent acts on (for the Director: charter text and hash, the request, the office's own context, and the caller's name)
 - `output`: what a result produced (answer and reasoning text)
-- `model_call`: the full request body and `request_sha256` (the hash of the exact bytes sent), the response, timing, the provider's signed receipt with the serving route it names, and `provider`: who served the call (`name`, `model`, `verified`) and how that is known (`from`: `receipt`, the response's own `provider` field, or only the `endpoint` called)
+- `model_call` can include the request and its digest, timing, response and receipt. Verify the source of the `provider` attribution. A self-reported response and an endpoint label are weaker evidence than a separately verified receipt. Private requests can have a public redaction and a separate encrypted opening. Failures can retain only a digest or a short diagnostic. A refused or missing receipt leaves the serving environment unverified.
 - `evidence`: for attestations: the signing keys (`signing_keys`, one per algorithm), the accounts the office holds (`accounts`), the TEE app identity, and a dstack attestation whose report data is sha256 of the canonical `{"accounts": [...], "signing_keys": [...]}` (of the signing key list alone in attestations without accounts)
 - `service`: service version, app id, compose hash
 - attestations: one on every boot, each with a fresh quote. `action` is `service identity` when the keys, accounts, app or service changed since the last one, otherwise `boot`, with `evidence.unchanged_since_seq` naming that last one
 - `signatures`: one signature per algorithm over the `entry_sha256` hex string, each `{alg, public_key, sig}`; empty outside a TEE
   - `ssh-ed25519`: SSH signature, namespace `coeternal-company`; key derived inside the TEE from the dstack key service
-  - `slh-dsa-sha2-128s`: FIPS 205 hash-based signature, context `coeternal-company`; relies only on SHA-256, so it survives a break of elliptic curves or lattices; key generated inside the TEE and kept on its encrypted disk
+  - `slh-dsa-sha2-128s` uses the context `coeternal-company`. The service generates the key in the TEE and keeps it on the encrypted volume.
   - a verifier requires a valid signature for every algorithm, each by a key an attestation entry names
   - more algorithms can be added to the list without changing the format
 - Entry time records the Office’s observation. It need not be the time of the underlying event. A later correction supplements the history.
@@ -48,6 +48,9 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - Each source's run is one `attestation` (`operation` `read`, `action` `vendor record: <source>`): for every fetch the endpoint, time, status, the server's TLS certificate chain and the response's sha256 and size; a summary that names no one; the cursor the next run resumes from; and `gaps`, what that API cannot show. The response bodies go into the entry's private file
 - This binds each response to the vendor's certificate as far as a client can: attested code made the request over TLS to that server. TLS does not sign responses, so it is not the vendor's signature
 ### Collection limits
+
+The vendor check reports separate sequence lists for GitHub organization audit gaps, unspecified organization coverage and other failures. A full first page cannot prove coverage. A legacy success with only a status code leaves that question open. A run with multiple problems contributes once to the total. An omitted organization check alone does not establish an incident or supply evidence.
+
 
 Check enabled sources via `/identity` and inspect each run’s outcome, cursor, coverage and private files. A failed read retains its prior cursor. A partial read can advance while preserving unresolved evidence. Do not equate silence with absence.
 
@@ -85,13 +88,16 @@ Each source has its own limits. A last response may take the total beyond a byte
 - `.github/workflows/manager.yml` runs a task or a review as `claude`
 
 ## Availability
+
+On SIGTERM or interrupt, the HTTP service closes intake and allows up to 195 seconds for active handlers to finish while the writer is available. The proposed Compose file requests 210 seconds before forced termination. Confirm that setting with the actual supervisor. The separate gateway closes, and scheduled shop and anchor loops stop starting new cycles. A process crash, forced shutdown or interrupted background job can leave unresolved effects. Inspect the signed history, actual accounts and sessions before resuming.
+
 - The mirror (in the log repo's Actions) records after each run whether it found the office up: `mirror -observe mirror` probes `/health` and appends the result and the run's outcome to `observations/mirror/YYYY-MM-DD.jsonl`
 - Each line carries a GitHub OIDC token whose audience is the sha256 of the observation: GitHub's signature, naming the repository, workflow, commit and run, covers what was seen. No key of the company's or a person's is involved, which is the point: the office cannot report its own downtime
 - Each line also names the hash of the line before it, so lines cannot be dropped from the middle unnoticed; GitHub's token keys are saved in `observations/github-jwks/` when they change, so old tokens stay checkable
 - `verify -observations <log repo>` checks every token and the chain
 
 ## Keeping personal data out of the public record
-- Entries are written public-safe at the source (withheld markers, private files); `go/internal/leaks` checks that the source did its job
+- The Office withholds selected fields in private files. The leak scanner checks for known patterns. Inspect successful model output, free text and metadata independently before release.
 - It flags email addresses, card numbers or their last digits, private mailbox references, links to Claude sessions or chats, links to Drive or Docs files, and Ethereum addresses that are not the company's: those the office's own attestations name, or those listed in the log repo's `public-allowlist.json`. Private files are not scanned; they are meant to hold these
 - Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a public chain, so the record repeating that address reveals nothing new. Every address in the shop's own entries (`action` starting `shop `) is allowed; buyers' inscriptions stay withheld, and the other checks still apply to those entries
 - The mirror runs it on every new entry and refuses to publish one that leaks. A signed entry cannot be changed, so this stops the mirror until a person decides; `verify -leaks <log repo>` runs it on a whole repo

@@ -21,6 +21,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -120,15 +121,17 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	return sh, ""
 }
 
-func (s *server) shopLoop() {
-	for {
+func (s *server) shopLoop(ctx context.Context) {
+	for delay := time.Duration(0); waitFor(ctx, delay); delay = 15 * time.Second {
 		if err := s.shop.Watch(30); err != nil {
 			log.Print("shop: payment observation failed")
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		if err := s.shop.Sweep(); err != nil {
 			log.Print("shop: sweep unconfirmed")
 		}
-		time.Sleep(15 * time.Second)
 	}
 }
 

@@ -92,13 +92,28 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 		unavailable(w)
 		return
 	}
-	// Bound the time a stalled reader can occupy one of the page slots.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Second))
+	// Slow readers can retain a slot while making progress, up to 90s.
+	// Reset once per 128 KiB, including within a single large record.
+	control := http.NewResponseController(w)
+	end := time.Now().Add(90 * time.Second)
+	budget := 0
 	w.Header().Set("Content-Type", "application/jsonl")
 	w.Header().Set("X-Entry-Count", strconv.Itoa(count))
 	for _, line := range lines {
-		if _, err := w.Write(line); err != nil {
-			return
+		for len(line) > 0 {
+			if budget == 0 {
+				deadline := time.Now().Add(10 * time.Second)
+				if deadline.After(end) {
+					deadline = end
+				}
+				_ = control.SetWriteDeadline(deadline)
+				budget = 128 << 10
+			}
+			n := min(budget, len(line))
+			if _, err := w.Write(line[:n]); err != nil {
+				return
+			}
+			line, budget = line[n:], budget-n
 		}
 		if _, err := io.WriteString(w, "\n"); err != nil {
 			return

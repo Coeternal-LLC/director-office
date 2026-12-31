@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -475,5 +476,38 @@ func TestReadOnlyScheduleVerifiesSignedPrefix(t *testing.T) {
 	}
 	if s.office.Store.Len() != 1 || s.office.Store.Last()["entry_sha256"] != head {
 		t.Fatal("read-only inspection changed the Office")
+	}
+}
+
+func TestDrainActiveCallback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	draining := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stop()
+		select {
+		case <-draining:
+			if r.Context().Err() != nil {
+				t.Error("callback canceled early")
+			}
+			w.WriteHeader(204)
+		case <-time.After(3 * time.Second):
+			t.Error("intake still open")
+		}
+	})}
+	server.RegisterOnShutdown(func() { close(draining) })
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, server, listener) }()
+	resp, err := http.Get("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if err := <-done; err != nil || resp.StatusCode != 204 || waitFor(ctx, time.Second) {
+		t.Fatal(err, resp.StatusCode)
 	}
 }

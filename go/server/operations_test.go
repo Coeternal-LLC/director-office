@@ -193,13 +193,17 @@ func TestOperatorJournal(t *testing.T) {
 type pageWriter struct {
 	*httptest.ResponseRecorder
 	deadline time.Time
+	resets   int
 }
 
-func (w *pageWriter) SetWriteDeadline(t time.Time) error { w.deadline = t; return nil }
+func (w *pageWriter) SetWriteDeadline(t time.Time) error { w.resets++; w.deadline = t; return nil }
 
 func TestPageSlots(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(map[string]any{"seq": 0.0, "text": strings.Repeat("x", 256<<10)}); err != nil {
 		t.Fatal(err)
 	}
 	s := server{office: &office.Office{Store: st}, pages: make(chan struct{}, 1)}
@@ -213,7 +217,7 @@ func TestPageSlots(t *testing.T) {
 	<-s.pages
 	w := &pageWriter{ResponseRecorder: httptest.NewRecorder()}
 	s.entries(w, r)
-	if w.Code != 200 || time.Until(w.deadline) <= 0 || time.Until(w.deadline) > 10*time.Second || len(s.pages) != 0 {
+	if w.Code != 200 || w.resets != 3 || time.Until(w.deadline) <= 0 || time.Until(w.deadline) > 10*time.Second || len(s.pages) != 0 {
 		t.Fatal(w.Code, w.deadline)
 	}
 }

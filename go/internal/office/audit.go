@@ -272,21 +272,53 @@ func workspaceContinuity(period []entry.Entry) Check {
 func vendorCollection(period []entry.Entry) Check {
 	c := Check{Name: "vendor records collected", Passed: true}
 	ran := map[string]any{}
+	var org, unspecified, other []any
 	for _, e := range period {
 		a := entry.Str(e["action"])
 		if e["kind"] != "attestation" || !strings.HasPrefix(a, CollectPrefix) {
 			continue
 		}
 		src := strings.TrimPrefix(a, CollectPrefix)
+		switch src {
+		case "github", "openrouter", "phala", "cloudflare", "cloudflare-billing", "increase":
+		default:
+			src = "other"
+		}
 		n, _ := ran[src].(float64)
 		ran[src] = n + 1
-		if e["outcome"] != "success" {
-			s, _ := entry.Int(e["seq"])
+		s, _ := entry.Int(e["seq"])
+		ev, _ := e["evidence"].(map[string]any)
+		summary, _ := ev["summary"].(map[string]any)
+		raw, present := ev["issues"]
+		issues, recorded := raw.([]any)
+		// Legacy GitHub rows could report success for a 403 or a full
+		// first page. No status by itself says nothing about configuration.
+		status, requested := summary["org_audit_log"]
+		gap := src == "github" && requested && (status != "HTTP 200" || !recorded)
+		failed := summary == nil || present && !recorded ||
+			e["outcome"] != "success" && !(e["outcome"] == "unknown" && len(issues) > 0)
+		for _, issue := range issues {
+			if src == "github" && issue == "organization audit unavailable or first page only" {
+				gap = true
+			} else {
+				failed = true
+			}
+		}
+		if gap {
+			org = append(org, s)
+		} else if src == "github" && !requested {
+			unspecified = append(unspecified, s)
+		}
+		if failed {
+			other = append(other, s)
+		}
+		if gap || failed {
 			c.Seqs = append(c.Seqs, s)
 		}
 	}
 	c.Passed = len(c.Seqs) == 0
-	c.Detail = map[string]any{"runs_by_source": ran, "failed": len(c.Seqs)}
+	c.Detail = map[string]any{"runs_by_source": ran, "failed": len(c.Seqs),
+		"github_org_audit_gaps": nz(org), "github_org_audit_unspecified": nz(unspecified), "other_failures": nz(other)}
 	if len(ran) == 0 {
 		c.Detail["note"] = "no vendor records were collected in this period"
 	}

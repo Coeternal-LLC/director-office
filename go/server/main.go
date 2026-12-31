@@ -18,14 +18,18 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/approval"
@@ -386,25 +390,35 @@ func newAnchorer(dc *dstack.Client, cfg config.Config, guard *private.Guard) (*o
 		Heads: cfg.AnchorHeads, GitHub: cfg.GitHubAPI, Interval: cfg.AnchorInterval}, nil
 }
 
-// anchorLoop checks every few minutes and anchors when the heads changed and the interval passed.
-func (s *server) anchorLoop() {
+func waitFor(ctx context.Context, delay time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(delay):
+		return ctx.Err() == nil
+	}
+}
+
+// Check for changed heads until shutdown begins.
+func (s *server) anchorLoop(ctx context.Context) {
 	every := 10 * time.Minute
 	if s.office.Anchorer.Interval < every {
 		every = s.office.Anchorer.Interval
 	}
-	time.Sleep(time.Minute)
-	for {
+	for delay := time.Minute; waitFor(ctx, delay); delay = every {
 		if _, why, err := s.office.RecordHeads(); err != nil {
 			log.Print("repo head observation failed")
 		} else if why != "" && why != "heads unchanged" && !strings.HasPrefix(why, "heads recorded less") {
 			log.Printf("repo heads skipped: %s", why)
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		if _, _, why, err := s.office.Anchor(false); err != nil {
 			log.Print("anchor unconfirmed, check signed intent and chain receipt")
 		} else if why != "" {
 			log.Printf("anchor skipped: %s", why)
 		}
-		time.Sleep(every)
 	}
 }
 
@@ -430,27 +444,58 @@ func Main() {
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		// Parse errors can include the supplied value. Report only the
+		// setting name from the fixed prefix produced by config.Load.
+		field, _, _ := strings.Cut(err.Error(), ":")
+		log.Fatalf("invalid configuration for %s", field)
 	}
 	s, err := newServer(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	defer s.close()
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		s.close()
+		log.Fatal("cannot listen on the configured Office address")
+	}
 	if s.office.Anchorer != nil {
 		log.Printf("anchoring to %s from %s every %s", office.ChainName(cfg.AnchorChainID),
 			s.office.Anchorer.Account.Hex(), cfg.AnchorInterval)
-		go s.anchorLoop()
+		go s.anchorLoop(ctx)
 	}
 	if s.shop != nil {
 		log.Printf("shop open on %s", office.ChainName(s.shop.ChainID))
-		go s.shopLoop()
+		go s.shopLoop(ctx)
 	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: cfg.ModelTimeout + 2*time.Minute}
 	log.Printf("director-office %s listening on %s; %d entries; signed=%v", cfg.ServiceVersion, cfg.Listen,
 		s.office.Store.Len(), len(s.keys) > 0)
-	log.Fatal(srv.ListenAndServe())
+	if s.gate != nil {
+		srv.RegisterOnShutdown(func() { _ = s.gate.Close() })
+	}
+	if err := serve(ctx, srv, listener); err != nil {
+		s.close()
+		log.Fatal("service interrupted, reconcile pending operations")
+	}
+}
+
+// A planned stop closes intake first. Keep the writer and admitted HTTP
+// callbacks alive for the operation window plus the cleanup allowance.
+func serve(ctx context.Context, srv *http.Server, l net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		drain, cancel := context.WithTimeout(context.Background(), 195*time.Second)
+		defer cancel()
+		return srv.Shutdown(drain)
+	}
 }
 
 // collectSources are the vendor records the office can collect with keys it already holds, such

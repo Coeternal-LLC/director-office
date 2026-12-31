@@ -44,3 +44,29 @@ func TestRetryBusyPage(t *testing.T) {
 		t.Fatal(got, err, calls)
 	}
 }
+
+func TestInterruptedPageRestartsAtSameCursor(t *testing.T) {
+	calls := 0
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls > 2 {
+			t.Error("extra attempt")
+			w.WriteHeader(400)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("from") != "2" || q.Get("limit") != []string{"1000", "250"}[calls-1] {
+			t.Error(q)
+		}
+		if calls == 1 {
+			w.Header().Set("Content-Length", "100")
+		}
+		w.Header().Set("X-Entry-Count", "3")
+		fmt.Fprintln(w, "{\"seq\":2}")
+	}))
+	defer peer.Close()
+	got, err := Fetch(peer.URL, 2)
+	if err != nil || len(got) != 1 || calls != 2 {
+		t.Fatal(got, err, calls)
+	}
+}

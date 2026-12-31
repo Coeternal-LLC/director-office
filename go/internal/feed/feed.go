@@ -20,9 +20,9 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 	hc := &http.Client{Timeout: 2 * time.Minute}
 	base = strings.TrimRight(base, "/")
 	var out []entry.Entry
-	until := -1
+	until, limit := -1, page
 	for {
-		url := fmt.Sprintf("%s/entries?from=%d&limit=%d", base, from+len(out), page)
+		url := fmt.Sprintf("%s/entries?from=%d&limit=%d", base, from+len(out), limit)
 		r, err := hc.Get(url)
 		// Retry this read only. A saturated Office releases stalled readers
 		// after ten seconds. Bound the total backoff at fifteen seconds.
@@ -38,6 +38,12 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 		const maxPage = 64 << 20
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxPage+1))
 		r.Body.Close()
+		if err != nil && r.StatusCode == http.StatusOK && limit > 1 {
+			// Discard the entire interrupted response and retry the same
+			// cursor with fewer entries. Never advance over partial JSONL.
+			limit = max(1, limit/4)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -54,7 +60,7 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 		if hdr := r.Header.Get("X-Entry-Count"); hdr != "" || until >= 0 {
 			total, err := strconv.Atoi(hdr)
 			at := from + len(out)
-			if err != nil || total < until || len(got) > page || total < at+len(got) || len(got) == 0 && total > at {
+			if err != nil || total < until || len(got) > limit || total < at+len(got) || len(got) == 0 && total > at {
 				return nil, fmt.Errorf("inconsistent journal page")
 			}
 			if until < 0 {
@@ -67,7 +73,7 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 			continue
 		}
 		out = append(out, got...)
-		if len(got) < page {
+		if len(got) < limit {
 			return out, nil
 		}
 	}

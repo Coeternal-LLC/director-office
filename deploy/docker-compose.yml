@@ -2,6 +2,7 @@ services:
   director-office:
     image: ghcr.io/coeternal-llc/director-office@sha256:9612665543f91ea719f657b5d88fdbf85dc527a0c958094514de81d73b9c59a7
     restart: unless-stopped
+    stop_grace_period: 210s
     ports:
       - "8080:8080"
     volumes:
