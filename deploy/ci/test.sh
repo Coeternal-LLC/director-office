@@ -47,7 +47,7 @@ else
   [[ $6 == -e && -f $7 && $* != *"--kms "* ]]
   ! grep -q production "$5" || exit 1
   map=$(cut -d"'" -f2 < <(grep 'TRIGGER_TOKENS_SHA256:' "$5"))
-  jq -e --arg hash "$(printf staging-caller | shasum -a 256 | cut -d' ' -f1)" '. == {claude:$hash}' <<<"$map"
+  jq -e --arg hash "$(printf staging-caller | shasum -a 256 | cut -d' ' -f1)" '. == {claude:$hash}' <<<"$map" >/dev/null
   grep -qx 'MODEL_API_KEY=synthetic' "$7"
   grep -qx 'CARDS=sandbox' "$7"
   grep -qx "TEST_SHIP_TO='{}'" "$7"
@@ -62,6 +62,7 @@ printf '#!/bin/sh\ntest "$1" = start && touch started\n' >ops/staging-power/stag
 chmod +x deploy/ci/node_modules/.bin/phala ops/staging-power/staging.sh
 digest="sha256:$(printf %064d 1)"
 printf '    image: ghcr.io/coeternal-llc/director-office@%s\n' "$digest" > test
+unexpected() { echo "unexpected result for $mode ($result)" >&2; exit 1; }
 for mode in wronghash nohash old-yaml old-tcb nokey nocaller reused wrongpin nopin lookup malformed wrong renamed restarting multiline exit failed after running stopped production; do
   rm -f updated started
   cvm=director-office-staging
@@ -85,13 +86,13 @@ for mode in wronghash nohash old-yaml old-tcb nokey nocaller reused wrongpin nop
     GITHUB_OUTPUT="$PWD/output" GITHUB_STEP_SUMMARY="$PWD/summary" \
     PHALA_CLOUD_API_KEY="$api" STAGING_CLAUDE_TRIGGER_TOKEN="$caller" STAGING_DIGEST="$expected" DIGEST="$expected" \
     MODEL_API_KEY="$model" STRIPE_SECRET_KEY=synthetic TEST_SHIP_TO='{}' bash update.sh >log 2>&1 && result=ok
-  if grep -Eq 'sensitive|synthetic' log || [[ -n $(ls -A private) ]]; then exit 1; fi
+  if grep -Eq 'sensitive|synthetic' log || [[ -n $(ls -A private) ]]; then unexpected; fi
   case $mode in
-    running|production|stopped) [[ $result == ok && -f updated ]] ;;
-    exit|failed|after|wronghash|nohash|old-yaml|old-tcb) [[ $result == error && -f updated ]] ;;
-    *) [[ $result == error && ! -e updated ]] ;;
+    running|production|stopped) [[ $result == ok && -f updated ]] || unexpected ;;
+    exit|failed|after|wronghash|nohash|old-yaml|old-tcb) [[ $result == error && -f updated ]] || unexpected ;;
+    *) [[ $result == error && ! -e updated ]] || unexpected ;;
   esac
-  if [[ $mode == stopped ]]; then [[ -f started ]]; else [[ ! -e started ]]; fi
+  if [[ $mode == stopped ]]; then [[ -f started ]] || unexpected; else [[ ! -e started ]] || unexpected; fi
 done
 
 cat > curl <<'MOCK'
@@ -109,6 +110,6 @@ for mode in current old-config other-app untrusted; do
   result=error
   env -i PATH="$PWD:$PATH" MODE="$mode" HEALTH_URL="https://$app-8080.example.test/health" \
     EXPECTED_VERSION=same EXPECTED_APP="$app" EXPECTED_COMPOSE="$compose" bash health.sh && result=ok
-  if [[ $mode == current ]]; then [[ $result == ok ]]; else [[ $result == error ]]; fi
+  if [[ $mode == current ]]; then [[ $result == ok ]] || unexpected; else [[ $result == error ]] || unexpected; fi
 done
 echo "25 pinned deployment checks passed."
