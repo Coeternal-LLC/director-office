@@ -14,7 +14,7 @@ The office holds the private key of one GitHub App and hands out short-lived tok
 
 ## Limits, outermost first
 - **The App's own permissions**, enforced by GitHub: the ceiling below, set by the manifest
-- **The code's ceiling** (`internal/ghapp.Ceiling`): write access to code, pull requests, issues, workflows, Actions, packages, checks, statuses, deployments, Pages and discussions; read access to metadata. Never administration, secrets, environments, webhooks, custom properties, security events, or any organization or member scope
+- **The code's ceiling** (`go/internal/ghapp.Ceiling`): write access to code, pull requests, issues, workflows, Actions, packages, checks, statuses, deployments, Pages and discussions; read access to metadata. Never administration, secrets, environments, webhooks, custom properties, security events, or any organization or member scope
 - **Grants**, approved by the Director. Each names one requester, some repositories, permissions within the ceiling, a date at most 180 days away, and at most N tokens a day (N ≤ 100). Code checks a proposal against these limits before the Director sees it
 - **Tokens**: each lasts one hour, comes from one grant, and goes only to that grant's requester. Each issue is an intent and result in the company log, naming the requester, grant, repositories and permissions. The token itself is never written
 

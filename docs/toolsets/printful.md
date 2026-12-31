@@ -10,7 +10,7 @@ The manager can browse Printful's catalog, render mockups, quote shipping and co
 - `printful_get_order`, `printful_delete_draft_order` (refuses anything not still a draft)
 
 ## Designs
-- only the company's designs, built into the office (`internal/designs`), can be printed
+- only the company's designs, built into the office (`go/internal/designs`), can be printed
 - Printful fetches them by URL from the office's own route, `GET /designs/<name>.png`; its ETag and the tool output carry the file's SHA-256
 
 ## Addresses

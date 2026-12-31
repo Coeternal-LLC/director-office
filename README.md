@@ -69,11 +69,11 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 
 ## Manager
 - The hired operator: an outside model (default `google/gemini-4-carbon` through OpenRouter, providers barred from keeping data) that works one task at a time under `charter/MANAGER_BRIEF.md`, with tools
-- Tools come in toolsets, one per feature, each in `internal/toolsets/<name>`: it registers itself, reads its own settings, and is off until they are set. Each toolset's notes are appended to the brief. How to add one, and how feature branches stay out of each other's way: [docs/FEATURES.md](docs/FEATURES.md)
+- Tools come in toolsets, one per feature, each in `go/internal/toolsets/<name>`: it registers itself, reads its own settings, and is off until they are set. Each toolset's notes are appended to the brief. How to add one, and how feature branches stay out of each other's way: [docs/FEATURES.md](docs/FEATURES.md)
 - Toolsets now: `printify`, `printful`, `certificate` and `limits` (docs/toolsets, docs/operating-parameters.md)
 - Logged as it happens: the task (`intent`, role `manager`, with the brief, tools and caller), each tool call (`intent` before it runs, with the model call that asked for it; `result` after, with what the tool returned), and the outcome (`result`, with the manager's report). A call's idempotency key is its intent's `entry_sha256`, so a retry cannot pay twice
 - Toolsets mark customer details with `tools.Private`. Both the model and the public log receive only a salted commitment in place of each private value. The Manager can still use public fields such as order status. Earlier records may include `request_body_public` for calls that sent private values to the model.
-- Private files: what an entry withholds (each value with its salt, and any withheld request body) goes into that entry's private file, `<data>/private/<seq>.age`, encrypted with [age](https://age-encryption.org) to the post-quantum recipients in `charter/RECORD_RECIPIENTS`: the people who may read the private record. The office writes them but cannot read them back. The mirror copies them to `private/company/` in the log repo, beside the entries. A reader decrypts one and checks it against its entry (`internal/private.Check`); without a recipients file, private files are off and `/identity` says why
+- Private files: what an entry withholds (each value with its salt, and any withheld request body) goes into that entry's private file, `<data>/private/<seq>.age`, encrypted with [age](https://age-encryption.org) to the post-quantum recipients in `charter/RECORD_RECIPIENTS`: the people who may read the private record. The office writes them but cannot read them back. The mirror copies them to `private/company/` in the log repo, beside the entries. A reader decrypts one and checks it against its entry (`go/internal/private.Check`); without a recipients file, private files are off and `/identity` says why
 - Office secrets (API keys, tokens and key material: environment values whose names say they are secret, the TEE-derived signing and anchor keys) are replaced with `[office secret withheld]` in every entry and private file before it is written. A secret inside a logged model request would so break that call's `request_sha256` check: visibly, rather than leaking
 - Board review: `POST /review` gives the Director everything the manager did since the last decided review (from the log) and asks it to retain or replace the manager under the charter. The review is an ordinary Director call; its context names the reviewed range and the manager's id
   - a review counts only when the Director answers `DECISION: retain` or `DECISION: replace`; otherwise the next review covers the same range again
@@ -89,7 +89,7 @@ Same fields and meanings as the [operator log](https://github.com/Coeternal-LLC/
 - `verify -observations <log repo>` checks every token and the chain
 
 ## Keeping personal data out of the public record
-- Entries are written public-safe at the source (withheld markers, private files); `internal/leaks` checks that the source did its job
+- Entries are written public-safe at the source (withheld markers, private files); `go/internal/leaks` checks that the source did its job
 - It flags email addresses, card numbers or their last digits, private mailbox references, links to Claude sessions or chats, links to Drive or Docs files, and Ethereum addresses that are not the company's: those the office's own attestations name, or those listed in the log repo's `public-allowlist.json`. Private files are not scanned; they are meant to hold these
 - Buyer wallets are public by decision (Rachel, Dec 5 2026): a buyer pays from their wallet on a public chain, so the record repeating that address reveals nothing new. Every address in the shop's own entries (`action` starting `shop `) is allowed; buyers' inscriptions stay withheld, and the other checks still apply to those entries
 - The mirror runs it on every new entry and refuses to publish one that leaks. A signed entry cannot be changed, so this stops the mirror until a person decides; `verify -leaks <log repo>` runs it on a whole repo
@@ -103,22 +103,25 @@ Also checks a record repo (company and operator entries together, [docs/record.m
 - What it does not yet mean: that those keys are Coeternal's office. Neither checker verifies the hardware quote itself or matches it to the code approved on chain; until one does, compare the attested keys with a source you trust. The verifier prints this with every pass
 
 ## Layout
-- `cmd/director-office`: the HTTP service; `main.go` sets it up, `routes.go` holds the routes, `toolset_*.go` switch toolsets in
+
+The Go module stays at the repository root to preserve the published `go run` commands. Run `go test ./...` from here. The `cmd/` directories contain the six entry points. Their implementations live under [go/](go/), with shared packages in `go/internal/`. The [Rust workspace](rust/) has its own build and test commands. Charter inputs, deployment files, operational scripts and documentation stay at the root.
+
+- `go/server`: the HTTP service; `main.go` sets it up, `routes.go` holds the routes, `toolset_*.go` switch toolsets in
 - `cmd/verify`: check a log; `cmd/mirror`: copy new entries into a company-log clone after checking them
-- `internal/office`: the Director's decisions and log writing (`office.go`), what the Director sees and its read tools (`director.go`, [docs/director.md](docs/director.md)), the manager (`manager.go`), board reviews (`board.go`), anchoring (`anchor.go`)
-- `internal/tools`: the toolset interface and registry; `internal/toolsets/<name>`: one package per toolset
-- `internal/eth`: Base and Ethereum calls for anchoring
-- `internal/feed`, `internal/mirror`: reading a running office's log and copying it into the public repo
-- `internal/entry`: company log format, chain and signature checks
-- `internal/record`: the company record, company and operator entries in one repo ([docs/record.md](docs/record.md))
-- `internal/jcs`: RFC 8785 canonical JSON
-- `internal/signing`: entry signatures (Ed25519 SSH signatures and SLH-DSA)
-- `internal/dstack`: the three dstack guest agent calls the office uses
-- `internal/model`: OpenAI-compatible backend with Phala receipts
-- `internal/store`: the append-only log file
+- `go/internal/office`: the Director's decisions and log writing (`office.go`), what the Director sees and its read tools (`director.go`, [docs/director.md](docs/director.md)), the manager (`manager.go`), board reviews (`board.go`), anchoring (`anchor.go`)
+- `go/internal/tools`: the toolset interface and registry; `go/internal/toolsets/<name>`: one package per toolset
+- `go/internal/eth`: Base and Ethereum calls for anchoring
+- `go/internal/feed`, `go/internal/mirror`: reading a running office's log and copying it into the public repo
+- `go/internal/entry`: company log format, chain and signature checks
+- `go/internal/record`: the company record, company and operator entries in one repo ([docs/record.md](docs/record.md))
+- `go/internal/jcs`: RFC 8785 canonical JSON
+- `go/internal/signing`: entry signatures (Ed25519 SSH signatures and SLH-DSA)
+- `go/internal/dstack`: the three dstack guest agent calls the office uses
+- `go/internal/model`: OpenAI-compatible backend with Phala receipts
+- `go/internal/store`: the append-only log file
 - `charter/`: what the Director reads as its rules: `CHARTER.md`, built by `tools/charter_prompt.py` from the office protocol and the governing documents at a pinned commit
 - `deploy/`: Dockerfile and Phala compose
 - `tools/crosscheck.py`: independent check, run in CI
 
 ## Config
-All environment variables; see `internal/config/config.go`.
+All environment variables; see `go/internal/config/config.go`.

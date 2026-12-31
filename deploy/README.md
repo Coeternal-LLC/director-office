@@ -12,7 +12,7 @@ can rebuild and get the digest the compose file pins:
 
 ```
 git checkout <commit>
-rev=$(git log -1 --format=%H -- go.mod go.sum cmd internal charter deploy/Dockerfile .dockerignore)
+rev=$(git log -1 --format=%H -- go.mod go.sum cmd go charter deploy/Dockerfile .dockerignore)
 export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct $rev)
 docker buildx build --no-cache --provenance=false --sbom=false -f deploy/Dockerfile \
   --build-arg SERVICE_VERSION=$rev \

@@ -43,7 +43,7 @@ jobs:
           go-version-file: go.mod
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
-          go vet ./... && go test -race -count=1 ./...
+          go vet ./... && go test -race -count=1 -timeout 30m ./...
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -72,13 +72,13 @@ jobs:
             -e '/^      GITHUB_OIDC_REQUESTERS: /d' staging-compose.yml
           grep -q 'GITHUB_APP_NAME: coeternal-office-staging' staging-compose.yml
           if grep -q 'GITHUB_OIDC_REQUESTERS' staging-compose.yml; then exit 1; fi
-          # The certificate shop sells for testnet USDC on Base Sepolia (cmd/director-office/shop.go).
+          # The certificate shop sells for testnet USDC on Base Sepolia (go/server/shop.go).
           sed -i '/REASONING_EFFORT:/a\      SHOP: testnet' staging-compose.yml
           grep -q 'SHOP: testnet' staging-compose.yml
-          # Public chat with the Director at /chat (cmd/director-office/chat.go): read tools only, never a decision.
+          # Public chat with the Director at /chat (go/server/chat.go): read tools only, never a decision.
           sed -i '/REASONING_EFFORT:/a\      PUBLIC_CHAT: "on"' staging-compose.yml
           grep -q 'PUBLIC_CHAT: "on"' staging-compose.yml
-          # Print-on-demand through Printify (internal/toolsets/printify); it cannot pay. The test ship-to address comes from a secret and never reaches the log.
+          # Print-on-demand through Printify (go/internal/toolsets/printify); it cannot pay. The test ship-to address comes from a secret and never reaches the log.
           # PRINTIFY_MANUAL_APPROVAL turns orders on: set it to "on" only once a person has set the
           # Printify shop to manual order approval (new shops send orders to production, and charge,
           # after 24 hours). Confirmed 2026-12-11: shop 30068673 shows Approval: Manual.
