@@ -156,6 +156,29 @@ impl Session {
         }
     }
 }
+// Standalone inspection has no writer or private configuration. A supplied
+// log must be a signed prefix. A seed on its own is a preview only.
+fn inspect_calendar(args: Value) -> Result<Value> {
+    let seed = &args["seed"];
+    let date = str(&args["date"]);
+    let today: chrono::NaiveDate = date.parse()?;
+    ensure!(today.to_string() == date, "invalid calendar date");
+    let mut view = match args.get("history") {
+        Some(Value::Null) => calendar::preview(seed, today)?,
+        Some(Value::Array(rows)) if !rows.is_empty() => {
+            ensure!(
+                entry::verify_chain(rows, true).is_empty(),
+                "unverified calendar history"
+            );
+            let mut view = calendar::Calendar::replay(seed, rows)?.list_obligations(today)?;
+            view["log_head"] = rows.last().context("empty history")?["entry_sha256"].clone();
+            view
+        }
+        _ => anyhow::bail!("missing signed history"),
+    };
+    view["seed_hash"] = jcs::hash(seed)?.into();
+    Ok(view)
+}
 fn answer(id: u64, result: Result<Value>) -> io::Result<()> {
     // No error string may contain request data or credentials.
     let frame = match result {
@@ -184,6 +207,10 @@ pub fn serve() -> Result<()> {
         let id = m.id;
         ensure!(m.v == 1, "unsupported protocol");
         if current.is_none() {
+            if m.op == "calendar" {
+                answer(id, inspect_calendar(m.args))?;
+                return Ok(());
+            }
             ensure!(m.op == "open", "expected startup");
             let Ok(session) = Session::start(m.args) else {
                 answer(id, Err(anyhow::anyhow!("startup")))?;

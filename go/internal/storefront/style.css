@@ -1,0 +1,34 @@
+:root{color-scheme:light;--ink:#20271e;--accent:#185b47;--paper:#faf9f4;--line:#cbd1c4;--wash:#e7ede3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:76rem;padding:1.5rem clamp(1rem,5vw,4rem) 4rem;margin:auto}
+header,footer,.row{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+header{padding-bottom:1rem;border-bottom:1px solid var(--ink)}
+footer{border-top:1px solid var(--line);padding-top:1rem;margin-top:3rem}
+.brand{font:bold 1.5rem Georgia,serif;letter-spacing:-.03em}
+small,footer,.note{font-size:.9rem;color:#465549}
+h1,h2,h3{font:normal 2rem/1.15 Georgia,serif;letter-spacing:-.025em;margin:.4em 0}
+h1{font-size:clamp(2rem,5vw,3.7rem)}
+.intro{max-width:45rem;padding:2.5rem 0;font-size:1.18rem}
+.intro p{margin:.55em 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:2.7rem 1.6rem}
+.grid article{max-width:34rem;display:flex;flex-direction:column}
+article p,h2{white-space:pre-line}
+article img{object-fit:contain;background:var(--wash);width:100%;aspect-ratio:1;display:block;margin-bottom:1rem}
+article p{margin:.25rem 0 1.2rem}
+article .row{margin-top:auto;padding-top:1rem;border-top:1px solid var(--line)}
+.eyebrow{font-weight:700;color:var(--accent);text-transform:uppercase;font-size:.75rem;letter-spacing:.14em}
+button,.link{font:inherit;border:0;background:var(--accent);color:white;cursor:pointer;text-decoration:none;padding:.72rem 1.3rem;border-radius:.3rem}
+button:disabled{opacity:.55;cursor:wait}
+a{color:var(--accent);text-underline-offset:.2em}
+:focus-visible{outline:3px solid #c76430;outline-offset:4px}
+.link:hover,button:hover{background:#103f31}
+.panel{margin:2.5rem auto;max-width:43rem}
+.panel img{aspect-ratio:unset;max-height:22rem}
+label{display:block;font-size:.95rem;font-weight:550}
+input,textarea{display:block;width:100%;background:white;color:var(--ink);font:inherit;font-weight:400;border:1px solid #7b887e;border-radius:.25rem;margin:.2em 0 1rem;padding:.6em}
+input[type=checkbox]{display:inline-block;width:auto;vertical-align:middle;accent-color:var(--accent);margin:0 .55em 0 0}
+input[readonly]{font-family:monospace}
+pre,.terms{font:inherit;background:var(--wash);padding:1.3rem;white-space:pre-wrap}
+.terms{font-size:.95rem}
+#result{margin:1rem 0}

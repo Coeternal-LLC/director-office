@@ -50,34 +50,57 @@ type Config struct {
 	Bootstrap     string         `json:"bootstrap,omitempty"`
 }
 
-func Open(config Config) (*Client, []signing.Key, error) {
+func start() (*Client, error) {
 	path := os.Getenv("OFFICE_CORE")
 	if path == "" {
 		self, e := os.Executable()
 		if e != nil {
-			return nil, nil, e
+			return nil, e
 		}
 		path = filepath.Join(filepath.Dir(self), "office-core")
 	}
 	if !filepath.IsAbs(path) {
-		return nil, nil, errors.New("OFFICE_CORE must be absolute")
+		return nil, errors.New("OFFICE_CORE must be absolute")
 	}
 	cmd := exec.Command(path)
 	cmd.Env = []string{}
 	input, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		input.Close()
-		return nil, nil, err
+		return nil, err
 	}
 	if err = cmd.Start(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	c := &Client{child: cmd, in: input, pending: make(map[uint64]chan reply), done: make(chan struct{}), stopped: make(chan struct{})}
 	go c.listen(output)
+	return c, nil
+}
+
+// Calendar is a read-only request. This child has no journal, signer, service
+// settings or access to the live gateway. It exits after its single response.
+func Calendar(seed any, day string, rows []entry.Entry) (map[string]any, error) {
+	c, err := start()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	var result map[string]any
+	if err := c.Call("calendar", map[string]any{"seed": seed, "date": day, "history": rows}, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func Open(config Config) (*Client, []signing.Key, error) {
+	c, err := start()
+	if err != nil {
+		return nil, nil, err
+	}
 	var keys []signing.Key
 	if err = c.Call("open", config, &keys); err != nil {
 		c.Close()
@@ -148,19 +171,26 @@ func (c *Client) Call(op string, args any, out any) error {
 		c.stop()
 		return ErrLost
 	}
+	var r reply
 	select {
+	case r = <-ch:
 	case <-c.done:
-		return ErrLost
-	case r := <-ch:
-		if !r.OK {
-			return ErrDenied
-		}
-		if out != nil && json.Unmarshal(r.Value, out) != nil {
-			c.stop()
+		// A one-shot reader may exit immediately after replying. The receive
+		// loop delivers a complete correlated frame before reporting EOF.
+		select {
+		case r = <-ch:
+		default:
 			return ErrLost
 		}
-		return nil
 	}
+	if !r.OK {
+		return ErrDenied
+	}
+	if out != nil && json.Unmarshal(r.Value, out) != nil {
+		c.stop()
+		return ErrLost
+	}
+	return nil
 }
 func (c *Client) Commit(e entry.Entry) (entry.Entry, error) {
 	var saved entry.Entry
