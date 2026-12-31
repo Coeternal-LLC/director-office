@@ -2,9 +2,11 @@
 package feed
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,23 +20,44 @@ func Fetch(base string, from int) ([]entry.Entry, error) {
 	hc := &http.Client{Timeout: 2 * time.Minute}
 	base = strings.TrimRight(base, "/")
 	var out []entry.Entry
+	until := -1
 	for {
 		url := fmt.Sprintf("%s/entries?from=%d&limit=%d", base, from+len(out), page)
 		r, err := hc.Get(url)
 		if err != nil {
 			return nil, err
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<30))
+		// Old services use row counts only. New pages also have a byte cap.
+		const maxPage = 64 << 20
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxPage+1))
 		r.Body.Close()
 		if err != nil {
 			return nil, err
 		}
 		if r.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("GET %s: HTTP %d: %.200s", url, r.StatusCode, body)
+			return nil, fmt.Errorf("entries HTTP %d", r.StatusCode)
 		}
-		got, err := entry.ReadJSONL(strings.NewReader(string(body)))
+		if len(body) > maxPage {
+			return nil, fmt.Errorf("oversized journal page")
+		}
+		got, err := entry.ReadJSONL(bytes.NewReader(body))
 		if err != nil {
-			return nil, fmt.Errorf("GET %s: %w", url, err)
+			return nil, fmt.Errorf("journal page: %w", err)
+		}
+		if hdr := r.Header.Get("X-Entry-Count"); hdr != "" || until >= 0 {
+			total, err := strconv.Atoi(hdr)
+			at := from + len(out)
+			if err != nil || total < until || len(got) > page || total < at+len(got) || len(got) == 0 && total > at {
+				return nil, fmt.Errorf("inconsistent journal page")
+			}
+			if until < 0 {
+				until = total
+			}
+			out = append(out, got[:min(len(got), until-at)]...)
+			if from+len(out) == until {
+				return out, nil
+			}
+			continue
 		}
 		out = append(out, got...)
 		if len(got) < page {

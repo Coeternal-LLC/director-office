@@ -14,7 +14,7 @@ func ExamplePaymentRule() {
 	}
 	// Output:
 	// Pay the exact amount to this order's address before its deadline. The shop being down does not extend the deadline.
-	// A full payment sent after the deadline is still honored if the shop finds it before marking the order expired, which it does about one minute after the deadline at the earliest. This is not guaranteed.
+	// A full payment sent after the deadline is still honored if the shop finds it before marking the order expired, which it does about one minute after the deadline at the earliest. An unmatched balance can delay expiry for ten more minutes or, for a full balance, until reconciliation. Only confirmed transfers count.
 	// Once an order shows as expired, its address is no longer watched. Anything sent there afterwards is not credited, not returned and cannot be recovered. Check the order's status before you pay.
 }
 

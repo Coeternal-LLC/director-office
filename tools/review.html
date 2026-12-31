@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>Director Office · Review</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f9f8f4;--ink:#1b302e;--muted:#566864;--line:#d6dcd5;--sea:#08614f;--sky:#e1f0ea;--rust:#984528;font:15px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--paper);scroll-padding-top:105px}
+body,h1,h2,h3,p{margin:0}button,input,select,textarea{font:inherit;color:inherit}
+button,select,summary{cursor:pointer}
+button,select,input,textarea{border:1px solid var(--line);border-radius:7px;background:white;padding:8px 12px;max-width:100%}
+button,select{font-size:13px;font-weight:550}
+button:hover,summary:hover{color:var(--sea);background:#eef3ef}
+:focus-visible{outline:3px solid #d28734;outline-offset:2px}
+header,.row,.wrap,.actions,summary,.bar,.files,.end,.brand{display:flex;align-items:center;gap:10px}
+.wrap,.actions,.files{flex-wrap:wrap}
+header{background:#133631;color:white;padding:15px max(4vw,calc((100vw - 1360px)/2));position:sticky;top:0;z-index:2}
+header button{background:transparent;border-color:#50726d;color:#f3faf4}
+.brand{font:23px Georgia,serif;letter-spacing:-.5px;white-space:nowrap}
+header .version{font-size:11px;letter-spacing:.6px;color:#bed6cc;border-left:1px solid #65817b;padding:2px 13px;margin-left:6px}
+.push{margin-left:auto}
+.layout{max-width:1360px;width:92%;margin:auto;display:grid;grid-template-columns:258px minmax(0,1fr);gap:5vw;align-items:start;padding:38px 0}
+aside{position:sticky;top:100px}
+.small,.status,code,.num,.version{font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}
+.small{text-transform:uppercase;letter-spacing:1.4px;font-weight:bold;color:var(--muted)}
+.tally{font:36px/1.2 Georgia,serif;margin:10px 0}
+progress{width:100%;accent-color:var(--sea);height:9px;display:block}
+.dim,.sub{color:var(--muted)}.sub{font-size:13px}
+nav{margin:26px 0 20px}
+nav button{display:flex;align-items:center;gap:10px;width:100%;padding:13px 8px;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
+nav button[aria-current=true]{color:var(--sea);background:var(--sky);border-radius:5px;box-shadow:inset 3px 0 var(--sea)}
+nav .num{color:var(--sea)}nav small{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+main,aside{min-width:0}
+h1{font:normal clamp(35px,4vw,58px)/1.12 Georgia,serif;letter-spacing:-1.8px;margin:12px 0}
+.intro{max-width:74ch;font-size:17px;color:#415553}
+.challenge{display:flex;gap:15px;align-items:flex-start;margin:22px 0 16px;background:#f3ebe0;border-radius:8px;padding:17px 20px;color:#533728}
+.challenge b{display:block;font-size:12px;color:var(--rust);letter-spacing:1.1px;text-transform:uppercase;margin-bottom:4px}
+.challenge svg{flex-shrink:0}
+.files{gap:6px;margin:14px 0}
+.files button{font:12px/1.4 ui-monospace,monospace;overflow-wrap:anywhere;padding:6px 9px}
+.bar{justify-content:space-between;background:#ebeee9;border-radius:6px;padding:7px 12px;overflow-wrap:anywhere}
+.bar button{background:none;border:0;padding:3px;white-space:nowrap;color:var(--sea)}
+.actions{margin:27px 0 14px}
+#search{min-width:165px;flex:1;font-size:14px}
+details.item{background:white;border:1px solid var(--line);border-radius:9px;margin:9px 0;overflow:hidden}
+summary{list-style:none;font-weight:600;padding:16px}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font:20px Georgia;color:var(--muted)}
+[open]>summary:after{content:"−"}
+.status{color:var(--sea);background:var(--sky);border-radius:4px;padding:3px 7px;margin-left:auto}
+.Bounded{background:#f6edd7;color:#73510b}
+.Held,.Absent{background:#fae8e1;color:#8c341b}
+.Connected{background:#e5eef8;color:#1b5680}
+.num{font-variant-numeric:tabular-nums;min-width:35px;color:var(--muted)}
+.circle{display:grid;place-items:center;border:1px solid #afbfba;width:18px;height:18px;flex:none;border-radius:50%;font-size:12px}
+.complete .circle,.primary{background:var(--sea);color:white;border-color:var(--sea)}
+.primary:hover{background:#10483f;color:white}
+.detail{padding:0 20px 18px}
+.scope{font-size:16px;margin:4px 0 13px}
+.limit{border-left:2px solid #9bb9ac;padding-left:13px;margin:16px 0;color:#435754}
+.limit b{font-size:13px;color:var(--ink)}
+textarea{width:100%;font-size:14px;resize:vertical;display:block;min-height:60px;margin:13px 0 10px}
+.flag{color:var(--rust)}
+.end{margin:22px 0;justify-content:space-between;flex-wrap:wrap}
+dialog{padding:0;border-radius:12px;width:min(1220px,96vw);height:91vh;border:0;background:var(--paper);color:inherit}
+dialog::backdrop{background:#092d29a8}
+dialog[open]{display:flex;flex-direction:column}
+.toolbar{padding:12px;border-bottom:1px solid var(--line)}
+#title{overflow-wrap:anywhere;font:14px ui-monospace,monospace}
+#pane{flex:1;overflow:auto;overscroll-behavior:contain}
+#pane button{display:flex;justify-content:space-between;text-align:left;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;gap:10px}
+#pane button span{white-space:nowrap}
+pre{margin:0;padding:14px 0;font:13px/1.6 ui-monospace,SFMono-Regular,monospace;min-width:max-content;background:white;tab-size:4}
+pre span{display:block;padding:0 20px 0 0;min-height:1.6em}
+pre i{display:inline-block;width:62px;text-align:right;padding-right:14px;color:#64786e;user-select:none;font-style:normal}
+.plus{background:#dcf4e6}.minus{background:#fce8dd}.focus{background:#fff0bb}
+[hidden]{display:none!important}
+#storage{min-height:18px;font-size:12px;margin-top:10px}
+@media(max-width:940px){
+.layout{display:block;padding-top:20px}
+aside{position:static}
+nav{display:flex;overflow-x:auto;gap:5px;margin:12px 0}nav button{flex:none;width:auto;white-space:nowrap;border-radius:6px;padding:10px;border:1px solid var(--line)}
+.tally{font-size:24px;display:inline;margin:0 10px}
+#storage{margin:0 0 9px}.version{display:none}header{padding:10px 4%}
+aside .wrap{display:inline-flex}progress{margin-top:9px}
+h1{letter-spacing:-1px}main{margin-top:18px}
+}
+@media(max-width:560px){
+header{gap:5px}.brand{font-size:18px;gap:6px}.brand svg{width:22px}header button{font-size:12px;padding:7px}
+summary{flex-wrap:wrap;gap:8px;padding:13px;font-size:14px}
+summary .name{flex-basis:100%;order:2}.status{font-size:11px}
+#search{flex-basis:100%}.challenge,.detail{padding:12px}
+.intro,.scope{font-size:15px}.actions{gap:6px}select{font-size:12px;padding:8px}
+#pane pre{font-size:12px}pre i{width:40px}
+}
+</style>
+<header>
+<div class="brand"><svg width="31" height="32" viewBox="0 0 32 32" fill="none" stroke="#a3e1c5" stroke-width="1.7" aria-hidden="true"><path d="m2 10 14-7 14 7-14 7zM2 16l14 7 14-7M2 22l14 7 14-7"/></svg>Director Office</div>
+<span class="version" id="revision"></span>
+<button class="push" id="browse">Files</button><button id="export">Export notes</button><button id="import">Import</button>
+<input id="load" type="file" accept=".json" hidden>
+</header>
+<div class="layout">
+<aside>
+<span class="small">Reviewed</span>
+<div class="tally" id="count"></div><progress id="meter" aria-label="Reviewed capabilities"></progress>
+<div id="storage" class="dim" role="status"></div>
+<nav aria-label="Review layers" id="nav"></nav>
+<div class="wrap" id="guides"></div>
+</aside>
+<main>
+<div id="lead"></div>
+<div class="actions">
+<input id="search" type="search" placeholder="Search all layers, IDs or rules" aria-label="Search all layers">
+<select id="evidence" aria-label="Evidence"><option value="">All evidence</option></select>
+<select id="work" aria-label="Progress"><option value="">All decisions</option><option value="todo">Unreviewed</option><option value="done">Reviewed</option><option value="flag">Flagged</option><option value="note">With notes</option></select>
+</div>
+<div class="row"><span class="small" id="results"></span><button class="push" id="clear" hidden>Clear filters</button></div>
+<div id="items"></div>
+<div class="end"><button id="next" class="primary">Next unreviewed →</button><span class="sub">Review marks never grant authority.</span></div>
+<details><summary>How to read the evidence</summary><p id="legend"></p><p class="sub">Read each boundary, then inspect its source and test. Use Files to inspect all changes and earlier code. Notes stay in this browser for this snapshot. Export before switching device or clearing local data. Keep private evidence out of notes.</p></details>
+</main></div>
+<dialog id="reader" aria-label="Repository files">
+<div class="wrap toolbar"><strong id="title"></strong><button id="close" class="push">Close ×</button></div>
+<div class="wrap toolbar" id="tools"></div><div id="pane" tabindex="0"></div>
+</dialog>
+<script id="data" type="application/json"><!--DATA--></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent), {files,layers,digest}=data;
+const all=layers.flatMap(l=>l.items), key='office-review-'+digest;
+const state={}, esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let layer=0, durable=true;
+for(const item of all)state[item.id]={done:false,flag:false,note:''};
+function restore(text){
+ const packet=JSON.parse(text);
+ if(packet.digest!==digest)throw Error('The notes belong to another snapshot.');
+ const changes={};
+ for(const [id,x] of Object.entries(packet.state)){
+  if(!Object.hasOwn(state,id)||typeof x.note!=='string'||typeof x.done!=='boolean'||typeof x.flag!=='boolean')throw Error('Invalid note.');
+  changes[id]={note:x.note,done:x.done,flag:x.flag}
+ }
+ Object.assign(state,changes)
+}
+try{const v=localStorage.getItem(key);if(v)restore(v)}catch{durable=false}
+const packet=()=>JSON.stringify({digest,head:data.head,state},null,2);
+function persist(){
+ try{localStorage.setItem(key,packet());durable=true}catch{durable=false}
+ progress()
+}
+$('revision').textContent=data.base+' → '+data.head;
+$('legend').textContent=files['docs/review.md'].text.split('\n\n')[2].replaceAll('**','');
+const number=n=>String(n+1).padStart(2,'0');
+const done=list=>list.filter(x=>state[x.id].done).length;
+function progress(){
+ $('count').textContent=done(all)+' / '+all.length;
+ $('meter').max=all.length;$('meter').value=done(all);
+ $('storage').textContent=all.filter(x=>state[x.id].flag).length+' flagged · '+(durable?'Notes stay on this device':'Temporary only. Export notes.');
+ $('nav').innerHTML=layers.map((l,i)=>`<button data-layer="${i}" aria-current="${layer===i}"><span class="num">${number(i)}</span>${esc(l.name)}<small>${done(l.items)}/${l.items.length}</small></button>`).join('');
+ $('next').disabled=done(all)===all.length;
+ $('next').textContent=$('next').disabled?'All reviewed':'Next unreviewed →'
+}
+function link(p,title=p.split('/').at(-1),line=1){
+ return `<button data-file="${esc(p)}" data-line="${line}" title="${esc(p)}">${esc(title)}</button>`
+}
+$('guides').innerHTML=['architecture','security','performance','operations','commerce','workspace','obligations','continuity'].map(n=>`docs/${n}.md`).filter(p=>files[p]).map(p=>link(p,p[5].toUpperCase()+p.slice(6,-3))).join('');
+for(const level of ['Local','Bounded','Connected','Held','Absent']){
+ $('evidence').add(new Option(level+' · '+all.filter(x=>x.level===level).length,level))
+}
+function overview(){
+ const l=layers[layer];
+ $('lead').innerHTML=`<div class="small">Layer ${number(layer)} of ${String(layers.length).padStart(2,'0')} &nbsp; / &nbsp; Code review</div>
+ <h1>${esc(l.name)}</h1><p class="intro">${esc(l.intro)}</p>
+ <div class="challenge"><svg aria-hidden="true" width="24" height="28" fill="none" stroke="#984528" stroke-width="1.7" viewBox="0 0 24 28"><path d="M12 2 2 6v7q0 7 10 13 10-6 10-13V6zM12 8v7m0 2v2"/></svg><div><b>Test the boundary</b>${esc(l.challenge)}</div></div>
+ <div class="files">${l.paths.map(p=>link(p)).join('')}</div>
+ <div class="bar"><code>${esc(l.command)}</code><button id="copy">Copy check</button></div>`;
+ $('copy').onclick=async e=>{try{await navigator.clipboard.writeText(l.command);e.target.textContent='Copied'}catch{e.target.textContent='Select the command'}}
+}
+function card(x){
+ const v=state[x.id];
+ return `<details class="item ${v.done?'complete':''}" id="row-${x.id}">
+ <summary><span class="circle">${v.done?'✓':''}</span><span class="num">${x.id}</span><span class="name">${esc(x.title)}</span>
+ <span class="status ${x.level}">${x.level}</span>${v.flag?'<span class="flag">⚑</span>':''}</summary>
+ <div class="detail"><p class="scope">${esc(x.scope)}</p>
+ <div class="limit"><b>${esc(x.rule)}</b><br>${esc(x.limit)}<div class="sub">Required facts · ${esc(x.facts)}</div></div>
+ <div class="files">${link(x.source,'Source · '+x.source.split('/').at(-1))}${link(x.path,'Check · '+x.test,x.at)}</div>
+ <textarea maxlength="16000" aria-label="Note on ${x.id}" placeholder="Questions, exceptions or observations" data-note="${x.id}">${esc(v.note)}</textarea>
+ <div class="wrap"><button class="primary" data-done="${x.id}">${v.done?'Undo review':'Mark reviewed'}</button>
+ <button data-flag="${x.id}">${v.flag?'Remove flag':'Flag for follow-up'}</button></div></div></details>`
+}
+function list(open){
+ const term=$('search').value.trim().toLowerCase(), ev=$('evidence').value, filter=$('work').value;
+ const global=!!(term||ev||filter);
+ const shown=(global?all:layers[layer].items).filter(x=>{
+  const s=state[x.id];
+  return (!ev||x.level===ev)&&(!filter||(filter==='todo'?!s.done:s[filter]))&&Object.values(x).join(' ').toLowerCase().includes(term)
+ });
+ $('clear').hidden=!global;
+ $('results').textContent=shown.length+(global?' matches across all layers':' capabilities');
+ $('items').innerHTML=shown.map(card).join('')||'<p class="dim">No matches. Try clearing the filters.</p>';
+ if(shown.length&&(!global||open))($('row-'+open)||$('items').firstElementChild).open=true;
+ progress()
+}
+function go(i,id){
+ layer=i;for(const f of ['search','work','evidence'])$(f).value='';
+ overview();list(id);window.scrollTo(0,0);
+ if(id)$('row-'+id).scrollIntoView({block:'center'});
+ const nav=$('nav'), item=nav.children[i];
+ nav.scrollLeft+=item.getBoundingClientRect().left-nav.getBoundingClientRect().left-(nav.clientWidth-item.clientWidth)/2
+}
+$('nav').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.layer)};
+for(const id of ['search','work','evidence'])$(id).oninput=()=>list();
+$('items').oninput=e=>{if(e.target.dataset.note){state[e.target.dataset.note].note=e.target.value;persist()}};
+$('items').onclick=e=>{
+ for(const field of ['done','flag']){
+  const id=e.target.dataset[field];
+  if(id){state[id][field]=!state[id][field];persist();list(id);const b=document.querySelector(`[data-${field}="${id}"]`);if(b)b.focus({preventScroll:true})}
+ }
+};
+$('clear').onclick=()=>go(layer);
+$('next').onclick=()=>{
+ const i=all.findIndex(x=>$('row-'+x.id)?.open);
+ const x=all.slice(i+1).concat(all.slice(0,i+1)).find(x=>!state[x.id].done);
+ if(x)go(layers.findIndex(l=>l.items.includes(x)),x.id)
+};
+$('export').onclick=()=>{
+ const a=document.createElement('a');a.download='office-'+digest.slice(0,10)+'.json';
+ a.href=URL.createObjectURL(new Blob([packet()],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+$('import').onclick=()=>$('load').click();
+$('load').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  if(file.size>8e6)throw Error('Notes file too large.');
+  if(!all.some(x=>Object.values(state[x.id]).some(Boolean))||confirm('Replace your current review marks and notes?')){restore(await file.text());persist();list()}
+ }catch(err){alert(err.message)}finally{e.target.value=''}
+};
+const reader=$('reader'), pane=$('pane'), bar=$('tools');
+function show(){if(!reader.open)reader.showModal();pane.scrollTo(0,0)}
+let query='',changed=false;
+function browse(){
+ show();$('title').textContent='Repository · '+Object.keys(files).length+' files';
+ bar.innerHTML='<input type="search" aria-label="File path" id="find" placeholder="Find a path"><label><input type="checkbox" id="diffonly"> Changed files only</label><span class="sub" id="total"></span>';
+ $('find').value=query;$('diffonly').checked=changed;
+ function draw(){
+  query=$('find').value;changed=$('diffonly').checked;
+  const names=Object.keys(files).filter(p=>p.toLowerCase().includes(query.toLowerCase())&&(!changed||files[p].change)).sort();
+  $('total').textContent=names.length+' files';
+  pane.innerHTML=names.map(p=>`<button data-file="${esc(p)}">${esc(p)} <span>${stat(files[p])}</span></button>`).join('');pane.scrollTo(0,0)
+ }
+ $('find').oninput=$('diffonly').onchange=draw;draw();$('find').focus()
+}
+const stat=f=>f.change?`${f.change} · +${f.add} −${f.remove}`:'unchanged';
+function read(path,line=1,diff=false){
+ const f=files[path];if(!f)return;
+ show();$('title').textContent=path;
+ bar.innerHTML=`<button id="back">← Files</button><span class="sub">${stat(f)}</span>${f.diff?'<button id="toggle">'+(diff?'Full source':'Show changes')+'</button>':''}<input type="search" id="within" class="push" placeholder="Find in file" aria-label="Find in file"><button id="match">Find ↓</button>`;
+ $('back').onclick=browse;if(f.diff)$('toggle').onclick=()=>read(path,line,!diff);
+ const raw=(diff?f.diff:f.text).split('\n');
+ pane.innerHTML='<pre>'+raw.map((v,i)=>`<span class="${diff&&v[0]==='+'?'plus':diff&&v[0]==='-'?'minus':''}"><i>${i+1}</i>${esc(v)}</span>`).join('')+'</pre>';
+ const spans=pane.firstChild.children;
+ let index=-1;
+ function jump(i){
+  if(index>=0)spans[index].classList.remove('focus');
+  index=i;spans[i].classList.add('focus');spans[i].scrollIntoView({block:'center'})
+ }
+ if(!diff&&line>1)jump(line-1);
+ $('match').onclick=()=>{
+  const q=$('within').value.toLowerCase();if(!q)return;
+  for(let j=1;j<=raw.length;j++){const i=(index+j)%raw.length;if(raw[i].toLowerCase().includes(q)){jump(i);return}}
+  $('within').setCustomValidity('No match');$('within').reportValidity()
+ };
+ $('within').oninput=()=>$('within').setCustomValidity('');
+ $('within').onkeydown=e=>{if(e.key==='Enter')$('match').click()}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-file]');if(b)read(b.dataset.file,+b.dataset.line||1)});
+$('browse').onclick=browse;$('close').onclick=()=>reader.close();go(0);
+</script>
+</html>

@@ -1,0 +1,13 @@
+{
+  "policies": [
+    {
+      "effect": "allow",
+      "permission_groups": ["Zone Read"],
+      "resources": {
+        "com.cloudflare.api.account.{sites_account_id}": {
+          "com.cloudflare.api.account.zone.*": "*"
+        }
+      }
+    }
+  ]
+}

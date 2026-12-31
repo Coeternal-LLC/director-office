@@ -5,19 +5,21 @@ happened; it decides nothing.
 
 ## How an audit runs
 - `POST /audit` by a named caller (`.github/workflows/audit.yml`; the outside scheduler can run it daily)
-- a routine audit (empty body) reconciles every entry after the last routine audit, deterministically (`office.Reconcile`), so
+- a routine audit (empty body) reconciles every entry after the last continuously covered cutoff, deterministically (`office.Reconcile`), so
   anyone can recompute the checks from the public log
   - **open intents**: started over an hour ago, no result recorded
-  - **manager tool failures**: by tool; fails when more than a quarter failed
+  - **unresolved effects** lists unknown results from the full history until matching evidence arrives. It recognizes independent operation receipts, gateway receipts, confirmed anchor transactions and linked payment or closure records for card sessions. No inferred discharge for unrelated successes or types with no receipt path.
+  - **manager tool failures** counts failed and unknown calls by tool. More than one quarter fails the check.
   - **workspace continuity**: the computer toolset's hash chain broke, or a step was interrupted;
     timeouts and killed leftovers listed alongside
   - **vendor records collected**: collection runs that failed, so the audit has a gap
-  - **OpenRouter key usage explained**: the manager key's usage grew by more than the logged calls cost
+  - **OpenRouter key usage explained** reports a difference only between complete snapshots. A partial collection and the next baseline are marked as incomplete evidence.
   - **Cloudflare changes attributed**: changes in the Cloudflare audit log made by a token the log
     doesn't know (Manager session tokens come from the computer toolset's reports)
 - the checks are the intent (role `auditor`, action `audit`); the auditor model's findings, ending
   `OVERALL: clean | concerns | serious`, are the result
 - without `AUDITOR_API_KEY`, or with no auditor model in the operating parameters, the result records the checks alone
+- a successful routine audit advances to its own `period.to_seq`, including checks-only runs. A failed audit leaves the previous cutoff intact. Entries added during the model call remain in the next period. Historical gaps force a fresh review of that suffix.
 - the next board review gets every audit since the last review as `auditor_findings`
 
 ## Requested audits
@@ -52,5 +54,16 @@ happened; it decides nothing.
 - egress records in the Core archive against the steps that made them (needs the archive readable
   by the office)
 - deployed Worker bundles against workspace hashes
-- keeping or replacing the auditor: a Director act, after decision forms
-- the Cloudflare collector still reads the personal account; point it at Coeternal Sites
+
+
+
+## Controlled service
+
+The [workspace checks](workspace.md) pin activity and billing to Coeternal Sites. Missing or ambiguous receipts stay unresolved. A Director-selected period and threshold can trigger a finding. The Manager runs unprivileged inside the Linux step. These are source changes under review. Reconcile real provider identifiers before treating spend as attributed.
+
+With Office controls enabled, the current operating parameters also need a separate confirmation of the auditor. A new parameters decision invalidates the previous confirmation. Local checks remain available without an appointed model.
+
+
+## Legacy anchor checks
+
+The anchor intent records the transaction hash and nonce in its signed evidence before the single broadcast. Its input remains the record hashed into transaction data. Missing results, uncertain responses and ambiguous older failures block further broadcasts even on a forced run. A later check reads the original hash from the same chain. A matching mined receipt records success or revert and keeps any original unknown result. A missing transaction identity needs independent recovery. The legacy path trusts its configured RPC for mined receipts and does not establish independent chain finality. The controlled service disables this path.

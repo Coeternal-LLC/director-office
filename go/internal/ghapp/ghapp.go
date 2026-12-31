@@ -2,9 +2,8 @@
 // short-lived installation tokens narrowed to particular repositories and permissions.
 //
 // The App's own permissions are the outer limit GitHub enforces. Ceiling is the limit this code
-// enforces on top: permissions outside it are refused before GitHub is asked, so no token the
-// office mints can administer a repository, read or write secrets, or manage the organization,
-// whatever the App was granted.
+// enforces before the request. Code writes can affect downstream workflows.
+// Check indirect authority, environment protections and credential access separately.
 package ghapp
 
 import (
@@ -22,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,7 +32,7 @@ import (
 // Not here, so never minted: administration, secrets, environments (which hold secrets),
 // repository hooks, custom properties, security events, and all organization and member scopes.
 var Ceiling = map[string]string{
-	"actions":       "write",
+	"actions":       "read",
 	"checks":        "write",
 	"contents":      "write",
 	"deployments":   "write",
@@ -43,7 +43,6 @@ var Ceiling = map[string]string{
 	"pages":         "write",
 	"pull_requests": "write",
 	"statuses":      "write",
-	"workflows":     "write",
 }
 
 var levels = map[string]int{"read": 1, "write": 2}
@@ -62,6 +61,7 @@ func CheckScope(repos []string, perms map[string]string) string {
 		if !repoName.MatchString(r) || r == "." || r == ".." {
 			return fmt.Sprintf("repository %q: give the bare name, without the organization", r)
 		}
+		r = strings.ToLower(r)
 		if seen[r] {
 			return fmt.Sprintf("repository %q listed twice", r)
 		}
@@ -71,6 +71,9 @@ func CheckScope(repos []string, perms map[string]string) string {
 		return "name at least one permission"
 	}
 	for p, lvl := range perms {
+		if seen["director-office"] && lvl == "write" {
+			return "Office repository is read-only"
+		}
 		max, ok := Ceiling[p]
 		if !ok {
 			return fmt.Sprintf("permission %q is outside what the office will ever mint", p)
@@ -267,7 +270,7 @@ func (a *App) Mint(repos []string, perms map[string]string) (Token, error) {
 	}
 	// GitHub never widens a request, but check: a token wider than asked is not handed out.
 	for p, lvl := range out.Permissions {
-		if want, ok := perms[p]; !ok || levels[lvl] > levels[want] {
+		if want, ok := perms[p]; !ok || levels[lvl] == 0 || levels[lvl] > levels[want] {
 			if !(p == "metadata" && lvl == "read") { // GitHub adds metadata: read to every token
 				return Token{}, fmt.Errorf("GitHub returned permission %s=%s, wider than asked", p, lvl)
 			}
@@ -278,5 +281,10 @@ func (a *App) Mint(repos []string, perms map[string]string) (Token, error) {
 		t.Repositories = append(t.Repositories, r.Name)
 	}
 	sort.Strings(t.Repositories)
+	want := slices.Clone(repos)
+	sort.Strings(want)
+	if !slices.Equal(t.Repositories, want) {
+		return Token{}, errors.New("GitHub repository selection mismatch")
+	}
 	return t, nil
 }

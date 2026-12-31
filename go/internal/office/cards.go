@@ -81,6 +81,8 @@ type CardOrder struct {
 	Opened         bool   // a completion was written
 	State          string // open, paid, closed, failed, unknown
 	PaidSeq        int
+	Payment        string
+	PaidTotal      int64
 	PaidOK         bool   // the paid entry's outcome is success (amounts matched)
 	PrintProduct   string // Printify product and variant recorded at order time
 	PrintVariant   int64
@@ -145,6 +147,13 @@ func CardOrders(all []entry.Entry) map[string]*CardOrder {
 			}
 			if e["action"] == CardPaidAction {
 				o.State, o.PaidSeq, o.PaidOK = "paid", seq, e["outcome"] == "success"
+				payment, _ := e["output"].(map[string]any)
+				o.Payment = entry.Str(payment["payment_intent"])
+				total, _ := entry.Int(payment["amount_total"])
+				o.PaidTotal = int64(total)
+				if o.SessionID == "" {
+					o.SessionID = entry.Str(payment["session_id"])
+				}
 				byPaid[seq] = o
 			} else {
 				o.State = "closed"
@@ -231,7 +240,7 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 	if !ok {
 		return "", "", &CardError{"the shop is not selling right now"} // no price limit set: refuse rather than guess
 	}
-	if !p.Active || p.Currency != "usd" || p.Type != "one_time" || p.UnitAmount < 1 || p.UnitAmount > maxPrice {
+	if p == nil || p.ID != priceID || p.Livemode || !p.Active || p.Currency != "usd" || p.Type != "one_time" || p.UnitAmount < 1 || p.UnitAmount > maxPrice {
 		return "", "", &CardError{"that item is not for sale"}
 	}
 	var printTo map[string]any
@@ -264,7 +273,7 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 		input["print"] = printTo
 	}
 	intent, err := c.Office.append(map[string]any{"kind": "intent", "operation": "create", "action": CardOrderAction,
-		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "reference": id, "input": input})
+		"role": "service", "system": cardSystem, "via": cardVia, "outcome": "pending", "input": input})
 	if err != nil {
 		return "", "", err
 	}
@@ -279,7 +288,7 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 	done := map[string]any{"kind": "result", "operation": "create", "action": CardOrderAction, "role": "service",
 		"system": cardSystem, "via": cardVia, "refers_to": map[string]any{"seq": iseq, "relation": "completes"}}
 	switch {
-	case serr == nil && s.OrderID() == id && s.URL != "":
+	case serr == nil && s != nil && !s.Livemode && strings.HasPrefix(s.ID, "cs_test_") && s.Status == "open" && s.PaymentStatus == "unpaid" && s.OrderID() == id && s.Currency == "usd" && s.AmountSubtotal == p.UnitAmount && s.ExpiresAt == params.ExpiresAt.Unix() && strings.HasPrefix(s.URL, "https://checkout.stripe.com/"):
 		done["outcome"], done["reference"] = "success", s.ID
 		done["output"] = map[string]any{"order_id": id, "session_id": s.ID, "expires_at": s.ExpiresAt,
 			"amount_subtotal": s.AmountSubtotal, "currency": s.Currency}
@@ -291,13 +300,13 @@ func (c *Cards) Checkout(priceID string) (checkoutURL, orderID string, err error
 		if errors.As(serr, &ne) || errors.As(serr, &se) && se.Retryable() {
 			done["outcome"] = "unknown" // the session may exist; a retry with the same key would find it
 		}
-		done["output"] = map[string]any{"order_id": id, "error": serr.Error()}
+		done["output"] = map[string]any{"order_id": id, "error": "checkout unconfirmed"}
 	}
 	if _, err := c.Office.append(done); err != nil {
 		return "", "", err
 	}
 	if done["outcome"] != "success" {
-		return "", id, errors.New("could not open checkout; nothing was charged")
+		return "", id, errors.New("checkout unconfirmed, check before retrying")
 	}
 	return s.URL, id, nil
 }
@@ -323,8 +332,12 @@ func (c *Cards) HandleEvent(ev *stripe.Event) error {
 	if err != nil {
 		return fmt.Errorf("retrieving the session: %w", err)
 	}
+	if s == nil || s.ID != ev.Data.Object.ID || s.Livemode || !strings.HasPrefix(s.ID, "cs_test_") {
+		return errors.New("invalid Stripe checkout evidence")
+	}
 	id := s.OrderID()
-	o := CardOrders(c.Office.Store.All())[id]
+	orders := CardOrders(c.Office.Store.All())
+	o := orders[id]
 	if id == "" || o == nil {
 		return nil // not one of ours
 	}
@@ -348,10 +361,17 @@ func (c *Cards) HandleEvent(ev *stripe.Event) error {
 			"currency": s.Currency, "amount_subtotal": s.AmountSubtotal, "amount_tax": s.TotalDetails.AmountTax,
 			"amount_shipping": s.TotalDetails.AmountShipping, "amount_total": s.AmountTotal}
 		follow["outcome"] = "success"
-		if s.Currency != "usd" || s.AmountSubtotal != o.AmountSubtotal {
+		duplicate := false
+		for _, old := range orders {
+			if old.ID != id && (old.Payment == s.PaymentIntent || old.SessionID == s.ID) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate || o.State == "failed" || !o.matchPaid(s) {
 			// Money arrived, but not for what the log says was sold: record it, fulfill nothing.
 			follow["outcome"] = "other"
-			out["problem"] = fmt.Sprintf("paid subtotal %d %s does not match the order's %d usd", s.AmountSubtotal, s.Currency, o.AmountSubtotal)
+			out["problem"] = "payment inconsistent with the original USD order or already claimed"
 		}
 		follow["amount"] = fmt.Sprintf("%d.%02d USD (sandbox)", s.AmountTotal/100, s.AmountTotal%100)
 		var part *priv.Part
@@ -457,4 +477,16 @@ func (c *Cards) Describe() map[string]any {
 	}
 	return map[string]any{"system": cardSystem, "seller_of_record": "Coeternal Word LLC", "prices": prices,
 		"tax": "Stripe Tax", "ship_to": []string{"US"}, "max_open": c.MaxOpen}
+}
+
+// Require the same processor binding on initial payment and delayed print.
+// Keep all components bounded before adding them.
+func (o *CardOrder) matchPaid(s *stripe.Session) bool {
+	if s == nil || s.Livemode || s.Status != "complete" || s.PaymentStatus != "paid" || s.OrderID() != o.ID || s.Currency != "usd" || s.AmountSubtotal != o.AmountSubtotal ||
+		!strings.HasPrefix(s.PaymentIntent, "pi_") || len(s.PaymentIntent) <= 3 || s.AmountTotal < 1 || s.AmountTotal > 99999999 ||
+		s.AmountSubtotal <= 0 || s.AmountSubtotal > s.AmountTotal || s.TotalDetails.AmountTax < 0 || s.TotalDetails.AmountTax > s.AmountTotal || s.TotalDetails.AmountShipping < 0 || s.TotalDetails.AmountShipping > s.AmountTotal {
+		return false
+	}
+	return s.AmountSubtotal+s.TotalDetails.AmountTax+s.TotalDetails.AmountShipping == s.AmountTotal &&
+		(o.SessionID == "" || o.SessionID == s.ID) && (o.State != "paid" || o.Payment == s.PaymentIntent && o.PaidTotal == s.AmountTotal)
 }

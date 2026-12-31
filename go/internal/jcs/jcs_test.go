@@ -2,6 +2,7 @@ package jcs
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,24 @@ func TestNoHTMLEscapingAndRejects(t *testing.T) {
 	for _, bad := range []string{`{"a":1,"a":2}`, `{"a":1} x`, `[1,`} {
 		if _, err := Canonicalize([]byte(bad)); err == nil {
 			t.Errorf("%s: want error", bad)
+		}
+	}
+}
+
+func TestExactRejectsLossyInput(t *testing.T) {
+	for _, b := range []string{`{"v":"\ud840"}`, `{"v":9007199254740993}`, `{"v":"\udc01"}`} {
+		var out map[string]any
+		if Exact([]byte(b), &out) == nil {
+			t.Fatal("lossy value", b)
+		}
+	}
+}
+
+func TestDepthBudget(t *testing.T) {
+	for _, depth := range []int{128, 129, 1000000} {
+		_, err := Decode([]byte(strings.Repeat("[", depth) + "null" + strings.Repeat("]", depth)))
+		if (err != nil) != (depth > 128) {
+			t.Fatal(depth, err)
 		}
 	}
 }

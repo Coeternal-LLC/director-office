@@ -45,6 +45,7 @@ type sweepState struct {
 	openIntent int // seq of an intent with no result yet, or -1
 	succeeded  bool
 	failures   int
+	plan       map[string]any
 }
 
 func readSweeps(all []entry.Entry) map[string]*sweepState {
@@ -64,6 +65,7 @@ func readSweeps(all []entry.Entry) map[string]*sweepState {
 				st = &sweepState{openIntent: -1}
 				out[id] = st
 			}
+			st.plan = in
 			st.openIntent = seq
 			byIntent[seq] = id
 		case "result":
@@ -100,6 +102,9 @@ func (s *Shop) Sweep() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.testChain(); err != nil {
+		return err
+	}
 	all := s.Office.Store.All()
 	sweeps := readSweeps(all)
 	for _, o := range readOrders(all) {
@@ -124,6 +129,14 @@ func (s *Shop) Sweep() error {
 }
 
 func (s *Shop) sweepOne(o *order, st *sweepState) error {
+	if !s.bound(o) {
+		return fmt.Errorf("unbound shop order")
+	}
+	if st.openIntent >= 0 {
+		// A lost reply or interrupted dispatch is resolved by hash only.
+		// A used nonce can also mean cancelled. It never proves a transfer.
+		return s.confirmSweep(o, st.openIntent, st.plan)
+	}
 	acct, err := s.orderAccount(o.id)
 	if err != nil {
 		return err
@@ -137,17 +150,11 @@ func (s *Shop) sweepOne(o *order, st *sweepState) error {
 	if err != nil {
 		return err
 	}
-	if used || bal.Sign() == 0 {
-		// Already swept (say, the office stopped between sending and logging), or nothing to move.
-		if st.openIntent >= 0 {
-			outcome, detail := "success", "the authorization was already used on chain"
-			if !used {
-				outcome, detail = "failure", "nothing to sweep: the order address is empty"
-			}
-			return s.sweepResult(st.openIntent, outcome, map[string]any{"detail": detail}, "")
-		}
-		return nil
+	if used || bal.Cmp(o.amount) < 0 {
+		return fmt.Errorf("sweep needs reconciliation")
 	}
+	// Excess or later deposits are never swept as price.
+	bal = o.amount
 	// Gas: the treasury pays. Leave room for Base's L1 data fee: require three times the estimate.
 	tip, err1 := s.RPC.PriorityFee()
 	base, err2 := s.RPC.BaseFee()
@@ -167,34 +174,16 @@ func (s *Shop) sweepOne(o *order, st *sweepState) error {
 	validBefore := s.now().Add(time.Hour).Unix()
 	ta := &eth.TransferAuthorization{From: acct.Address, To: s.Treasury.Address, Value: bal,
 		ValidAfter: big.NewInt(0), ValidBefore: big.NewInt(validBefore), Nonce: nonce}
-	intentSeq := st.openIntent
-	if intentSeq < 0 {
-		plain, err := jcs.Plain(map[string]any{"order_id": o.id, "order_seq": o.seq, "from": acct.Hex(), "to": s.Treasury.Hex(),
-			"token": eth.ChecksumAddress(s.Token), "amount_base_units": bal.String(),
-			"method": "transferWithAuthorization (EIP-3009), submitted by the treasury",
-			"nonce":  eth.Hex(nonce[:]), "valid_before": validBefore})
-		if err != nil {
-			return err
-		}
-		ref, err := jcs.Hash(plain)
-		if err != nil {
-			return err
-		}
-		in, err := s.Office.append(map[string]any{"kind": "intent", "operation": "transfer", "action": SweepAction,
-			"role": "service", "system": s.system(), "via": s.via(), "outcome": "pending",
-			"amount": shop.FormatUSDC(bal) + " " + s.TokenName + " (testnet)", "reference": ref, "input": plain})
-		if err != nil {
-			return err
-		}
-		intentSeq, _ = entry.Int(in["seq"])
-	}
 	if err := acct.SignTransferAuthorization(ta, s.DomainSeparator); err != nil {
-		return s.sweepResult(intentSeq, "failure", map[string]any{"error": err.Error()}, "")
+		return err
 	}
 	data := ta.Calldata()
 	gas, err := s.RPC.EstimateGas(s.Treasury.Address, s.Token, data)
 	if err != nil {
-		return s.sweepResult(intentSeq, "failure", map[string]any{"error": "estimating gas: " + err.Error()}, "")
+		return err
+	}
+	if gas == 0 || gas > 120000 {
+		return fmt.Errorf("unexpected gas estimate")
 	}
 	txNonce, err := s.RPC.PendingNonce(s.Treasury.Address)
 	if err != nil {
@@ -204,32 +193,67 @@ func (s *Shop) sweepOne(o *order, st *sweepState) error {
 		Gas: gas * 12 / 10, To: s.Token, Value: new(big.Int), Data: data}
 	raw, hash, err := s.Treasury.Sign(tx)
 	if err != nil {
-		return s.sweepResult(intentSeq, "failure", map[string]any{"error": err.Error()}, "")
+		return err
 	}
 	h := eth.Hex(hash)
-	out := map[string]any{"tx_hash": h, "explorer": explorer(s.ChainID) + h, "from": acct.Hex(),
-		"to": s.Treasury.Hex(), "amount_base_units": bal.String(), "submitted_by": s.Treasury.Hex()}
-	if _, err := s.RPC.SendRaw(raw); err != nil {
-		out["error"] = err.Error()
-		return s.sweepResult(intentSeq, "failure", out, h)
+	plain, err := jcs.Plain(map[string]any{"order_id": o.id, "order_seq": o.seq, "tx_hash": h, "from": acct.Hex(), "to": s.Treasury.Hex(),
+		"token": eth.ChecksumAddress(s.Token), "amount_base_units": bal.String(),
+		"method": "transferWithAuthorization (EIP-3009), submitted by the treasury",
+		"nonce":  eth.Hex(nonce[:]), "valid_before": validBefore})
+	if err != nil {
+		return err
 	}
-	deadline := time.Now().Add(90 * time.Second)
-	for time.Now().Before(deadline) {
-		r, err := s.RPC.Receipt(h)
-		if err == nil && r != nil {
-			fee := r.Fee()
-			out["block_number"], out["status"], out["fee_eth"] = r.BlockNumber, r.Status, eth.FormatEther(fee)
-			if r.Status == "0x1" {
-				return s.sweepResult(intentSeq, "success", out, h)
+	ref, err := jcs.Hash(plain)
+	if err != nil {
+		return err
+	}
+	in, err := s.Office.append(map[string]any{"kind": "intent", "operation": "transfer", "action": SweepAction,
+		"role": "service", "system": s.system(), "via": s.via(), "outcome": "pending",
+		"amount": shop.FormatUSDC(bal) + " " + s.TokenName + " (testnet)", "reference": ref, "input": plain})
+	if err != nil {
+		return err
+	}
+	intentSeq, _ := entry.Int(in["seq"])
+
+	if reply, err := s.RPC.SendRaw(raw); err != nil || reply != h {
+		return fmt.Errorf("sweep reply uncertain, original transaction retained")
+	}
+	return s.confirmSweep(o, intentSeq, plain.(map[string]any))
+}
+
+func (s *Shop) confirmSweep(o *order, seq int, plan map[string]any) error {
+	h := entry.Str(plan["tx_hash"])
+	if len(h) != 66 || plan["order_id"] != o.id || plan["to"] != s.Treasury.Hex() || plan["token"] != eth.ChecksumAddress(s.Token) ||
+		plan["amount_base_units"] != o.amount.String() || plan["from"] != eth.ChecksumAddress(o.payTo) {
+		return fmt.Errorf("sweep receipt needs manual reconciliation")
+	}
+	r, err := s.RPC.Receipt(h)
+	if err != nil || r == nil || r.TransactionHash != h || r.Status != "0x1" && r.Status != "0x0" {
+		return fmt.Errorf("sweep receipt unresolved")
+	}
+	out := map[string]any{"tx_hash": h, "explorer": explorer(s.ChainID) + h, "from": plan["from"], "to": plan["to"], "amount_base_units": plan["amount_base_units"], "submitted_by": s.Treasury.Hex(),
+		"block_number": r.BlockNumber, "fee_eth": eth.FormatEther(r.Fee()), "status": r.Status}
+	if r.Status == "0x0" {
+		out["error"] = "the transaction reverted"
+		return s.sweepResult(seq, "failure", out, h)
+	}
+	b, err := eth.ParseQuantity(r.BlockNumber)
+	if err != nil || !b.IsUint64() || b.Uint64() < o.fromBlock {
+		return fmt.Errorf("wrong sweep block")
+	}
+	rows, err := s.RPC.TransfersTo(s.Token, [][20]byte{s.Treasury.Address}, b.Uint64(), b.Uint64())
+	if err != nil {
+		return err
+	}
+	for _, l := range rows {
+		if !l.Removed && l.TransactionHash == h {
+			_, to, _, n, e := s.transfer(l, b.Uint64(), b.Uint64())
+			if e == nil && to == s.Treasury.Address && addressFromTopic(l.Topics[1]) == plan["from"] && n.Cmp(o.amount) == 0 {
+				return s.sweepResult(seq, "success", out, h)
 			}
-			out["error"] = "the transaction reverted"
-			return s.sweepResult(intentSeq, "failure", out, h)
 		}
-		time.Sleep(3 * time.Second)
 	}
-	// Not mined yet: leave the intent open. The next pass sees the nonce used, or sends again
-	// with the same nonce, which cannot pay twice.
-	return nil
+	return fmt.Errorf("sweep missing exact transfer evidence")
 }
 
 func (s *Shop) sweepResult(intentSeq int, outcome string, out map[string]any, ref string) error {

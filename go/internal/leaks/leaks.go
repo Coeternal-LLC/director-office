@@ -38,9 +38,17 @@ var patterns = []struct {
 	{regexp.MustCompile(`(?:docs|drive)\.google\.com/`), "Google Drive or Docs link"},
 }
 
-var address = regexp.MustCompile(`(?i)(?:^|[^0-9a-f])(0x[0-9a-f]{40})(?:[^0-9a-f]|$)`)
+// Match whole hex runs and leave both delimiters for adjacent addresses.
+// A 32-byte transaction hash must not be read as a 20-byte address.
+var address = regexp.MustCompile(`(?i)0x[0-9a-f]+`)
 
-var bareAddress = regexp.MustCompile(`(?i)0x[0-9a-f]{40}\b`)
+func (a Allow) allowAddresses(text string) {
+	for _, m := range address.FindAllString(text, -1) {
+		if len(m) == 42 {
+			a.Addresses[strings.ToLower(m)] = true
+		}
+	}
+}
 
 // Allow is what may appear.
 type Allow struct {
@@ -81,18 +89,14 @@ func (a Allow) AllowAttested(es []entry.Entry) {
 		accts, _ := ev["accounts"].([]any)
 		for _, x := range accts {
 			b, _ := jcs.Marshal(x)
-			for _, m := range address.FindAllStringSubmatch(string(b), -1) {
-				a.Addresses[strings.ToLower(m[1])] = true
-			}
+			a.allowAddresses(string(b))
 		}
 	}
 }
 
 // AllowText adds every address and email in text, for text the company itself publishes.
 func (a Allow) AllowText(text string) {
-	for _, m := range address.FindAllStringSubmatch(text, -1) {
-		a.Addresses[strings.ToLower(m[1])] = true
-	}
+	a.allowAddresses(text)
 	for _, p := range patterns {
 		if p.what == "email address" {
 			for _, m := range p.re.FindAllString(text, -1) {
@@ -145,6 +149,12 @@ func unescape(s string) string {
 
 // Scan checks every string in v (keys too), labelling findings with where. Addresses in the
 // shop's own entries are allowed (see ShopActionPrefix).
+var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func marker(t map[string]any) bool {
+	return len(t) == 2 && t["withheld"] == "private" && digest.MatchString(entry.Str(t["commitment"]))
+}
+
 func Scan(where string, v any, allow Allow) []Finding {
 	if m, ok := v.(map[string]any); ok && m["schema"] == entry.Schema && strings.HasPrefix(entry.Str(m["action"]), ShopActionPrefix) {
 		allow = allowAll(allow)
@@ -161,9 +171,9 @@ func Scan(where string, v any, allow Allow) []Finding {
 				out = append(out, Finding{where + path, p.what, clip(m)})
 			}
 		}
-		for _, m := range address.FindAllStringSubmatch(s, -1) {
-			if allow.Addresses != nil && !allow.Addresses[strings.ToLower(m[1])] {
-				out = append(out, Finding{where + path, "address that is not the company's", clip(m[1])})
+		for _, m := range address.FindAllString(s, -1) {
+			if len(m) == 42 && allow.Addresses != nil && !allow.Addresses[strings.ToLower(m)] {
+				out = append(out, Finding{where + path, "address that is not the company's", clip(m)})
 			}
 		}
 	}
@@ -172,7 +182,7 @@ func Scan(where string, v any, allow Allow) []Finding {
 		case string:
 			check(path, t)
 		case map[string]any:
-			if t["withheld"] != nil && t["commitment"] != nil {
+			if marker(t) {
 				return // a withheld marker: the value is elsewhere, encrypted
 			}
 			keys := make([]string, 0, len(t))
@@ -201,7 +211,7 @@ func Redact(v any, allow Allow) any {
 	case string:
 		return redactText(t, allow)
 	case map[string]any:
-		if t["withheld"] != nil && t["commitment"] != nil {
+		if marker(t) {
 			return t
 		}
 		out := make(map[string]any, len(t))
@@ -240,8 +250,8 @@ func redactText(s string, allow Allow) string {
 		})
 	}
 	if allow.Addresses != nil {
-		out = bareAddress.ReplaceAllStringFunc(out, func(m string) string {
-			if allow.Addresses[strings.ToLower(m)] {
+		out = address.ReplaceAllStringFunc(out, func(m string) string {
+			if len(m) != 42 || allow.Addresses[strings.ToLower(m)] {
 				return m
 			}
 			return "[withheld: address that is not the company's]"
@@ -270,13 +280,26 @@ func ScanRepo(repo string) ([]Finding, error) {
 	var all []entry.Entry
 	var files []string
 	for _, dir := range []string{"entries", "observations"} {
-		filepath.WalkDir(filepath.Join(repo, dir), func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && (strings.HasSuffix(p, ".json") || strings.HasSuffix(p, ".jsonl")) &&
+		root := filepath.Join(repo, dir)
+		err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				if p == root && os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("linked source: %s", p)
+			}
+			if !d.IsDir() && (strings.HasSuffix(p, ".json") || strings.HasSuffix(p, ".jsonl")) &&
 				!strings.Contains(p, "github-jwks") {
 				files = append(files, p)
 			}
 			return nil
 		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	sort.Strings(files)
 	parsed := map[string][]any{}

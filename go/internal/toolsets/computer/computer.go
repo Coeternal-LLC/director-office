@@ -6,15 +6,14 @@
 // Settings: COMPUTER_URL (the Worker's address; the toolset is off without it), COMPUTER_TOKEN
 // (the Worker's OFFICE_TOKEN), COMPUTER_STEP_TIMEOUT_S (default and cap per command, 300).
 //
-// What the report adds to tool-call logging, so that nothing the manager does in the sandbox goes
-// unrecorded:
+// The report adds to tool-call logging:
 //   - workspace hashes before and after each step, and the paths changed
 //   - continuity: the hash before a step must equal the hash after the last logged step; the
 //     toolset passes the hash it expects and the Worker reports a mismatch
 //   - processes the command left running, killed and listed
 //   - full stdout and stderr kept in the Core archive, with their size and SHA-256 here
-//   - the count of outgoing requests, each recorded in the archive by the egress proxy
-//   - the Cloudflare token the session used (id and name only), to match the Sites audit log
+//   - outgoing request counts and any unfinished egress records
+//   - the unprivileged command UID and the exact Office intent hash
 package computer
 
 import (
@@ -24,12 +23,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
 )
 
@@ -45,6 +47,7 @@ type Computer struct {
 	HTTP     *http.Client
 
 	mu     sync.Mutex
+	log    tools.LogReader
 	expect string // workspace hash after the last logged step
 }
 
@@ -55,7 +58,7 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 		return nil, "COMPUTER_URL or COMPUTER_TOKEN is not set", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Path != "" && u.Path != "/") {
 		return nil, "", fmt.Errorf("COMPUTER_URL: want an https URL")
 	}
 	t := 300
@@ -66,7 +69,7 @@ func New(env tools.Env) (tools.Toolset, string, error) {
 		}
 		t = n
 	}
-	return &Computer{Base: u, Token: token, TimeoutS: t, HTTP: &http.Client{Timeout: time.Duration(t+120) * time.Second}}, "", nil
+	return &Computer{Base: u, Token: token, TimeoutS: t, HTTP: &http.Client{Transport: &http.Transport{}, Timeout: time.Duration(t+120) * time.Second}}, "", nil
 }
 
 func (c *Computer) Name() string   { return "computer" }
@@ -77,10 +80,9 @@ func (c *Computer) Notes() string {
 	return fmt.Sprintf("You have a Linux computer with a shell: Debian, git, Node 22 and wrangler, working directory /workspace. "+
 		"Your files persist between tasks. Each command runs for at most %d seconds, and any process it starts is stopped when it ends, "+
 		"so start a server and test it within one command. "+
-		"The internet is reachable only through the office's proxy: package registries, GitHub and the Cloudflare API. "+
-		"Use wrangler for Cloudflare, against the company's Sites account (CLOUDFLARE_ACCOUNT_ID is set); "+
-		"the proxy adds your credentials, so never set or ask for a token. "+
-		"Everything you run, write and send is recorded.", c.TimeoutS)
+		"The internet is reachable only through the office's proxy: package registries and GitHub. "+
+		"Commands run without root privileges or Cloudflare credentials. Request Sites changes through the Office. "+
+		"If a step reply is lost, use reconcile_workspace on its intent before doing any more work. Incomplete egress records require review.", c.TimeoutS)
 }
 
 func (c *Computer) Specs() []tools.Spec {
@@ -94,6 +96,10 @@ func (c *Computer) Specs() []tools.Spec {
 			Description: "Write a text file in /workspace, creating its directories. Replaces the file if it exists.",
 			Params:      map[string]any{"path": tools.String("Path relative to /workspace"), "content": tools.String("The whole file, as text")},
 			Required:    []string{"path", "content"}},
+		{Name: "reconcile_workspace", Operation: "update",
+			Description: "Recover a completed step report from its original intent. Never runs a command.",
+			Params:      map[string]any{"intent_seq": tools.Integer("Original run_command or write_file intent sequence")},
+			Required:    []string{"intent_seq"}},
 		{Name: "read_file", Operation: "read",
 			Description: "Read a text file in /workspace.",
 			Params: map[string]any{"path": tools.String("Path relative to /workspace"),
@@ -110,6 +116,7 @@ func (c *Computer) Specs() []tools.Spec {
 func (c *Computer) UseLog(l tools.LogReader) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.log = l
 	c.expect = LastWorkspace(l.All())
 }
 
@@ -122,7 +129,7 @@ func LastWorkspace(all []entry.Entry) string {
 			continue
 		}
 		a := entry.Str(e["action"])
-		if a != actionPrefix+"run_command" && a != actionPrefix+"write_file" {
+		if a != actionPrefix+"run_command" && a != actionPrefix+"write_file" && a != actionPrefix+"reconcile_workspace" {
 			continue
 		}
 		out, _ := e["output"].(map[string]any)
@@ -157,6 +164,8 @@ func (c *Computer) Run(call tools.Call) (tools.Result, error) {
 			return tools.Result{}, fmt.Errorf("content is over 2 MiB")
 		}
 		return c.step("/files/write", call.IdempotencyKey, map[string]any{"path": path, "content": content})
+	case "reconcile_workspace":
+		return c.recover(call)
 	case "read_file":
 		body := map[string]any{"path": tools.Str(a, "path")}
 		if n, ok := tools.Int(a, "max_bytes"); ok {
@@ -175,13 +184,19 @@ func (c *Computer) Run(call tools.Call) (tools.Result, error) {
 	return tools.Result{}, fmt.Errorf("no such tool %q", call.Name)
 }
 
+var digest = regexp.MustCompile("^[0-9a-f]{64}$")
+
 // step runs one logged step and advances the expected workspace hash.
 func (c *Computer) step(path, key string, body map[string]any) (tools.Result, error) {
-	if len(key) != 64 {
+	if !digest.MatchString(key) {
 		return tools.Result{}, fmt.Errorf("no idempotency key: the office passes each intent's hash")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A recovered report advances continuity only after Office has logged it.
+	if c.log != nil {
+		c.expect = LastWorkspace(c.log.All())
+	}
 	body["step_key"] = key
 	if c.expect != "" {
 		body["expect"] = c.expect
@@ -190,11 +205,78 @@ func (c *Computer) step(path, key string, body map[string]any) (tools.Result, er
 	if err != nil {
 		return tools.Result{}, err
 	}
-	if ws, ok := out["workspace"].(map[string]any); ok {
-		if h := entry.Str(ws["after"]); h != "" {
-			c.expect = h
+	return c.report(out, key)
+}
+
+func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
+
+// Never resend the command, even if the worker has lost its result. Accept
+// only an unresolved step of this computer under a current logged grant.
+func (c *Computer) recover(call tools.Call) (tools.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	deny := fmt.Errorf("no authorized unresolved step")
+	n, ok := entry.Int(call.Args["intent_seq"])
+	if !ok || len(call.Args) != 1 || c.log == nil || !digest.MatchString(call.IdempotencyKey) {
+		return tools.Result{}, deny
+	}
+	rows := c.log.All()
+	if n >= len(rows) {
+		return tools.Result{}, deny
+	}
+	p, on, err := approval.InForce(rows)
+	if approval.Refusal(p, on, err, call.Name) != nil {
+		return tools.Result{}, deny
+	}
+	target := rows[n]
+	key := entry.Str(target["entry_sha256"])
+	isIntent := func(e entry.Entry) bool {
+		return e["kind"] == "intent" && e["role"] == "manager" && e["outcome"] == "pending" && e["system"] == c.System() && e["via"] == c.Host()
+	}
+	if !digest.MatchString(key) || !isIntent(target) || (target["action"] != actionPrefix+"run_command" && target["action"] != actionPrefix+"write_file") {
+		return tools.Result{}, deny
+	}
+	authorized := false
+	for _, e := range rows[n+1:] {
+		if e["entry_sha256"] == call.IdempotencyKey {
+			in := object(e["input"])
+			a, err := jcs.Decode([]byte(entry.Str(in["arguments_text"])))
+			authorized = err == nil && isIntent(e) && e["operation"] == "update" && e["action"] == actionPrefix+call.Name && in["parameters_seq"] == float64(p.Seq) && len(object(a)) == 1 && object(a)["intent_seq"] == float64(n)
+			continue
+		}
+		if e["role"] != "manager" || e["kind"] != "result" {
+			continue
+		}
+		ref := object(e["refers_to"])
+		if authorized || ref["seq"] == float64(n) && e["outcome"] != "unknown" {
+			return tools.Result{}, deny
+		}
+		switch e["action"] {
+		case actionPrefix + "run_command", actionPrefix + "write_file", actionPrefix + "reconcile_workspace":
+			if e["outcome"] == "success" {
+				return tools.Result{}, deny
+			}
 		}
 	}
+	if !authorized {
+		return tools.Result{}, deny
+	}
+	out, err := c.post("/result", map[string]any{"step_key": key})
+	if err != nil {
+		return tools.Result{}, err
+	}
+	out["recovered_intent_seq"] = n
+	c.expect = LastWorkspace(rows)
+	return c.report(out, key)
+}
+
+func (c *Computer) report(out map[string]any, key string) (tools.Result, error) {
+	ws, _ := out["workspace"].(map[string]any)
+	before, after := entry.Str(ws["before"]), entry.Str(ws["after"])
+	if out["step_key"] != key || out["command_uid"] != float64(1000) || out["interrupted"] != false || ws["continuity"] != true || !digest.MatchString(before) || !digest.MatchString(after) || c.expect != "" && before != c.expect {
+		return tools.Result{}, fmt.Errorf("computer: unverified report or workspace discontinuity")
+	}
+	c.expect = after
 	return tools.Result{Output: out}, nil
 }
 
@@ -206,18 +288,27 @@ func (c *Computer) post(path string, body map[string]any) (map[string]any, error
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := c.HTTP.Do(req)
+	client := *c.HTTP
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("computer: %w", err)
+		return nil, fmt.Errorf("computer: no confirmation")
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("computer: HTTP %d, not JSON", res.StatusCode)
+	if res.StatusCode == 401 {
+		return nil, fmt.Errorf("computer: unauthorized")
 	}
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("computer: HTTP %d: %s", res.StatusCode, entry.Str(out["error"]))
+		return nil, fmt.Errorf("computer: HTTP %d", res.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	if err != nil || len(raw) > 8<<20 {
+		return nil, fmt.Errorf("computer: incomplete reply")
+	}
+	decoded, err := jcs.Decode(raw)
+	out, ok := decoded.(map[string]any)
+	if err != nil || !ok {
+		return nil, fmt.Errorf("computer: invalid reply")
 	}
 	return out, nil
 }

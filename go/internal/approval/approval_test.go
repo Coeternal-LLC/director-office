@@ -92,3 +92,62 @@ func TestInForce(t *testing.T) {
 		t.Fatal("malformed parameters must permit nothing")
 	}
 }
+
+func TestIndependentSeatAndReplacement(t *testing.T) {
+	type d = map[string]any
+	proposal := d{"kind": ParametersKind, "manager": d{"model": "m"}, "audit": d{"model": "a"}, "tools": d{}}
+	log := []entry.Entry{{"kind": "intent", "role": "director", "input": d{"request": d{"context": d{"proposal": proposal}}}}, {"kind": "result", "role": "director", "operation": "decide", "outcome": "success", "refers_to": d{"seq": 0.0}, "output": d{"content": "DECISION: authorize"}, "entry_sha256": "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"}}
+	model, key := Seat(log, "manager")
+	if model != "m" || key == "" || Appointed(log, "manager") {
+		t.Fatal("single approval")
+	}
+	log = append(log, entry.Entry{"system": "operations", "input": d{"company": "creator", "operation": "appoint_manager", "id": key}}, entry.Entry{"system": "operations", "kind": "result", "outcome": "success", "refers_to": d{"seq": 2.0}})
+	if !Appointed(log, "manager") || Appointed(log, "auditor") {
+		t.Fatal("crossed seats")
+	}
+	log[1]["entry_sha256"] = "2234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	if Appointed(log, "manager") {
+		t.Fatal("appointment survived replacement")
+	}
+	proposal["audit"] = proposal["manager"]
+	if _, key := Seat(log, "manager"); key != "" {
+		t.Fatal("self audit")
+	}
+}
+
+func TestOneDecisionOnly(t *testing.T) {
+	for _, s := range []string{"DECISION: authorize\nDECISION: refuse", "DECISION:\nDECISION: authorize", "DECISION: authorize\nDECISION: authorize"} {
+		if Decision(map[string]any{"output": map[string]any{"content": s}}) != "" {
+			t.Fatalf("accepted %q", s)
+		}
+	}
+}
+
+func TestUsedAcrossWritesAndLegacyFailure(t *testing.T) {
+	intent := entry.Entry{"kind": "intent", "action": "manager tool: create_product", "operation": "create", "seq": 4.0, "entry_sha256": "own", "input": map[string]any{"arguments_text": `{"authorization_seq":1}`}}
+	result := entry.Entry{"kind": "result", "role": "manager", "action": "manager tool: create_product", "outcome": "failure", "refers_to": map[string]any{"seq": 4.0, "relation": "completes"}}
+	rows := []entry.Entry{intent, result}
+	if Used(rows, 1, "unrelated", "") == nil {
+		t.Fatal("an old failure cannot prove non-dispatch")
+	}
+	result["output"] = map[string]any{"not_dispatched": true}
+	if err := Used(rows, 1, "followup", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{"unknown", "success"} {
+		result["outcome"] = outcome
+		if Used(rows, 1, "followup", "") == nil {
+			t.Fatal(outcome)
+		}
+	}
+	if Used(append(rows, result), 1, "followup", "") == nil {
+		t.Fatal("ambiguous results")
+	}
+	if err := Used(rows[:1], 1, "create_product", "own"); err != nil {
+		t.Fatal(err)
+	}
+	intent["operation"] = "read"
+	if err := Used(rows, 1, "followup", ""); err != nil {
+		t.Fatal("read spent a grant", err)
+	}
+}

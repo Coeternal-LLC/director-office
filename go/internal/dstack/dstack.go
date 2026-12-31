@@ -28,7 +28,7 @@ type Client struct {
 func New(socket string) *Client {
 	return &Client{Socket: socket, http: &http.Client{
 		Timeout: 10 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		Transport: &http.Transport{IdleConnTimeout: 15 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
 		}},
@@ -56,7 +56,7 @@ func (c *Client) call(method string, req, resp any) error {
 		return fmt.Errorf("dstack %s: %w", method, err)
 	}
 	if r.StatusCode != http.StatusOK {
-		return fmt.Errorf("dstack %s: HTTP %d: %.300s", method, r.StatusCode, raw)
+		return fmt.Errorf("dstack %s: HTTP %d", method, r.StatusCode)
 	}
 	if err := json.Unmarshal(raw, resp); err != nil {
 		return fmt.Errorf("dstack %s: %w", method, err)
@@ -87,7 +87,8 @@ func (c *Client) GetKey(domain, algorithm string) ([]byte, error) {
 // Info returns the app's identity fields as the agent sends them (hex strings and text).
 func (c *Client) Info() (map[string]any, error) {
 	var out map[string]any
-	return out, c.call("Info", map[string]any{}, &out)
+	err := c.call("Info", map[string]any{}, &out)
+	return out, err
 }
 
 // Attest returns a versioned dstack attestation (TDX quote plus event log) over reportData,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests staging.sh against a fake Phala CLI and a fake office. Nothing here reaches the network.
 set -euo pipefail
+export PHALA_CLOUD_API_KEY=synthetic
 cd "$(dirname "$0")"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT

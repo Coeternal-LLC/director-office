@@ -1,23 +1,27 @@
 package office
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 )
 
-// The board: the Director periodically reviews the manager's record and retains or replaces it.
-// A review only counts once the Director has actually decided; a failed or unparseable review
-// leaves the range open, so the next review covers it again. A "replace" decision stops the
-// manager it names (by id) from taking tasks; changing the manager's model, settings, brief or
-// tools makes a new manager with a new id.
+// A replacement suspends the delegation, including after a change of
+// brief or tools. Only a new parameter edition can reopen it.
+const ReviewQuestion = "Board review of one page for the manager in review_of. Other activity may remain. " +
+	"An entry marked summary_only identifies the original by sequence and hash. Its full contents have not been presented. " +
+	"Consider any omitted auditor findings. If evidence is insufficient, explain what is needed and defer without a decision. " +
+	"Otherwise under the charter, start with `DECISION: retain` or `DECISION: replace`, then give reasons citing log sequence numbers."
 
-// ReviewQuestion is what the Director is asked at each board review.
-const ReviewQuestion = "Board review. Below is everything the manager has done since your last review, from the company log. " +
-	"Under the charter, do you retain or replace the manager? Start with `DECISION: retain` or `DECISION: replace`, " +
-	"then give your reasons, citing log sequence numbers."
+const (
+	reviewItems      = 64
+	reviewBytes      = 32 << 10
+	reviewAuditBytes = 8 << 10
+)
 
 // ID identifies this manager: a hash of its model, endpoint, parameters, brief and tools.
 func (m *Manager) ID() (string, error) {
@@ -25,126 +29,255 @@ func (m *Manager) ID() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return m.idForBrief(text)
+}
+
+func (m *Manager) idForBrief(text string) (string, error) {
+	if m.Model == nil {
+		return "", fmt.Errorf("manager model unavailable")
+	}
 	d := m.Model.Describe()
 	return jcs.Hash(map[string]any{"model": d["model"], "base_url": d["base_url"], "params": d["params"],
 		"brief": text, "tools": m.schemas()})
 }
 
-// review is one decided board review found in the log.
-type review struct {
-	intentSeq, resultSeq int
-	toSeq                int
-	managerID            string
-	decision             string
+func boardContext(intent entry.Entry) map[string]any {
+	in, _ := intent["input"].(map[string]any)
+	req, _ := in["request"].(map[string]any)
+	ctx, _ := req["context"].(map[string]any)
+	return ctx
 }
 
-// decidedReviews returns the reviews whose Director result succeeded with a retain or replace
-// decision, oldest first.
-func decidedReviews(all []entry.Entry) []review {
-	results := map[int]entry.Entry{}
-	for _, e := range all {
-		if e["kind"] != "result" || e["role"] != "director" {
-			continue
-		}
-		r, _ := e["refers_to"].(map[string]any)
-		if s, ok := entry.Int(r["seq"]); ok {
-			results[s] = e
-		}
+// Read the linked request from the same checked snapshot as the decision.
+// Replacement deliberately applies even to older unidentified reviews,
+// matching the Rust gateway. Such reviews cannot advance the page cursor.
+func boardDecision(rows []entry.Entry, i int) (map[string]any, string) {
+	e := rows[i]
+	if e["kind"] != "result" || e["role"] != "director" || e["outcome"] != "success" {
+		return nil, ""
 	}
-	var out []review
-	for _, e := range all {
-		if e["kind"] != "intent" || e["role"] != "director" {
-			continue
-		}
-		in, _ := e["input"].(map[string]any)
-		req, _ := in["request"].(map[string]any)
-		ctx, _ := req["context"].(map[string]any)
-		rv, ok := ctx["review_of"].(map[string]any)
-		if !ok {
-			continue
-		}
-		seq, _ := entry.Int(e["seq"])
-		res, ok := results[seq]
-		if !ok || res["outcome"] != "success" {
-			continue
-		}
-		d := Decision(res)
-		if d != "retain" && d != "replace" {
-			continue
-		}
-		to, _ := entry.Int(rv["to_seq"])
-		rs, _ := entry.Int(res["seq"])
-		out = append(out, review{intentSeq: seq, resultSeq: rs, toSeq: to, managerID: entry.Str(rv["manager_id"]), decision: d})
+	ref, _ := e["refers_to"].(map[string]any)
+	n, ok := entry.Int(ref["seq"])
+	if !ok || n >= i || rows[n]["kind"] != "intent" || rows[n]["role"] != "director" {
+		return nil, ""
 	}
-	return out
+	rv, _ := boardContext(rows[n])["review_of"].(map[string]any)
+	if rv == nil {
+		return nil, ""
+	}
+	return rv, Decision(e)
 }
 
-// Standing is a manager's position with the board.
+func replacementSince(rows []entry.Entry, edition int) int {
+	for i := len(rows) - 1; i > edition; i-- {
+		if _, decision := boardDecision(rows, i); decision == "replace" {
+			return i
+		}
+	}
+	return -1
+}
+
+// Standing distinguishes the named manager's record from the suspension of
+// the whole parameter edition, which applies even to a different identity.
 type Standing struct {
 	Replaced  bool
-	ReviewSeq int // result seq of the latest decided review of this manager, -1 if none
+	ReviewSeq int // most recent decision naming this manager, or -1
 	Decision  string
 }
 
-// Standing reports the latest decided review of the manager with this id.
 func (o *Office) Standing(id string) Standing {
+	rows, err := o.Store.CheckedAll()
+	if err != nil {
+		return Standing{Replaced: true, ReviewSeq: -1, Decision: "unavailable"}
+	}
+	p, active, err := approval.InForce(rows)
+	edition := -1
+	if active && err == nil {
+		edition = p.Seq
+	}
 	st := Standing{ReviewSeq: -1}
-	for _, r := range decidedReviews(o.Store.All()) {
-		if r.managerID == id {
-			st = Standing{Replaced: r.decision == "replace", ReviewSeq: r.resultSeq, Decision: r.decision}
+	for i := range rows {
+		rv, d := boardDecision(rows, i)
+		if id != "" && rv["manager_id"] == id && (d == "retain" || d == "replace") {
+			st.ReviewSeq, st.Decision = i, d
+			if d == "replace" && i > edition {
+				st.Replaced = true
+			}
 		}
 	}
 	return st
 }
 
-// Review asks the Director to retain or replace the manager, given the manager's activity since
-// the last decided review. It skips (returning why) when there is nothing new.
-func (o *Office) Review(caller string) (intent, result entry.Entry, skipped string, err error) {
-	all := o.Store.All()
-	from := 0
-	if rs := decidedReviews(all); len(rs) > 0 {
-		from = rs[len(rs)-1].toSeq + 1
+// managerTaskOf resolves a task, its tool calls and their results across
+// review boundaries. Never substitute the currently configured manager.
+func managerTaskOf(rows []entry.Entry, i int) (int, string) {
+	e := rows[i]
+	if e["kind"] == "result" {
+		ref, _ := e["refers_to"].(map[string]any)
+		n, ok := entry.Int(ref["seq"])
+		if !ok || n >= i || ref["relation"] != "completes" || rows[n]["action"] != e["action"] {
+			return 0, ""
+		}
+		i, e = n, rows[n]
 	}
+	if e["kind"] != "intent" || e["role"] != "manager" {
+		return 0, ""
+	}
+	if strings.HasPrefix(entry.Str(e["action"]), managerToolPrefix) {
+		in, _ := e["input"].(map[string]any)
+		n, ok := entry.Int(in["task_seq"])
+		if !ok || n >= i {
+			return 0, ""
+		}
+		i, e = n, rows[n]
+	}
+	if e["kind"] != "intent" || e["role"] != "manager" || e["action"] != ManagerTaskAction {
+		return 0, ""
+	}
+	in, _ := e["input"].(map[string]any)
+	id := entry.Str(in["manager_id"])
+	if len(id) > 128 || strings.TrimSpace(id) == "" {
+		return 0, ""
+	}
+	return i, id
+}
+
+// Older reviews may have named a different manager or skipped a range.
+// Preserve that history, but restart at the first unaccounted-for activity.
+func reviewStart(rows []entry.Entry) int {
+	from := 0
+	for i, e := range rows {
+		rv, d := boardDecision(rows, i)
+		if d != "retain" && d != "replace" {
+			continue
+		}
+		ref, _ := e["refers_to"].(map[string]any)
+		n, _ := entry.Int(ref["seq"])
+		start, ok := entry.Int(rv["from_seq"])
+		to, valid := entry.Int(rv["to_seq"])
+		id := entry.Str(rv["manager_id"])
+		if !ok || !valid || start != from || to < from || to >= n || id == "" || rows[to]["role"] != "manager" ||
+			ref["relation"] != "completes" || e["operation"] != "decide" || rows[n]["operation"] != "decide" {
+			continue
+		}
+		activity, _ := boardContext(rows[n])["manager_activity"].([]any)
+		for k := from; k <= to; k++ {
+			if rows[k]["role"] != "manager" {
+				continue
+			}
+			if _, owner := managerTaskOf(rows, k); owner != id || len(activity) == 0 {
+				valid = false
+				break
+			}
+			item, _ := activity[0].(map[string]any)
+			if item["seq"] != float64(k) || item["summary_only"] == true && item["entry_sha256"] != rows[k]["entry_sha256"] {
+				valid = false
+				break
+			}
+			activity = activity[1:]
+		}
+		if valid && len(activity) == 0 {
+			from = to + 1
+		}
+	}
+	return from
+}
+
+func reviewItem(e entry.Entry) map[string]any {
+	item := map[string]any{"seq": e["seq"], "entry_sha256": e["entry_sha256"], "kind": e["kind"], "action": e["action"], "outcome": e["outcome"],
+		"time": e["time"], "amount": e["amount"]}
+	if in, ok := e["input"].(map[string]any); ok {
+		trimmed := map[string]any{}
+		for k, v := range in {
+			if k != "brief" && k != "tools" {
+				trimmed[k] = v
+			}
+		}
+		item["input"] = trimmed
+	}
+	if e["output"] != nil {
+		item["output"] = e["output"]
+	}
+	return item
+}
+
+// Review asks about the oldest contiguous page for one manager. Failed and
+// deferred reviews leave that page open. An oversized item receives its own
+// explicitly labelled summary so a later entry can never silently skip it.
+func (o *Office) Review(caller string) (intent, result entry.Entry, skipped string, err error) {
+	o.boardMu.Lock()
+	defer o.boardMu.Unlock()
+	rows, err := o.Store.CheckedAll()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	from := reviewStart(rows)
+	to, used := -1, 2 // array brackets
+	var id string
 	var activity []any
-	to := -1
-	for _, e := range all[min(from, len(all)):] {
+	for i := from; i < len(rows); i++ {
+		e := rows[i]
 		if e["role"] != "manager" {
 			continue
 		}
-		seq, _ := entry.Int(e["seq"])
-		to = seq
-		item := map[string]any{"seq": seq, "kind": e["kind"], "action": e["action"], "outcome": e["outcome"],
-			"time": e["time"], "amount": e["amount"]}
-		if in, ok := e["input"].(map[string]any); ok {
-			trimmed := map[string]any{}
-			for k, v := range in {
-				if k != "brief" && k != "tools" {
-					trimmed[k] = v
-				}
-			}
-			item["input"] = trimmed
+		task, owner := managerTaskOf(rows, i)
+		if id != "" && owner != id {
+			break
 		}
-		if e["output"] != nil {
-			item["output"] = e["output"]
+		if owner == "" {
+			return nil, nil, "", fmt.Errorf("cannot identify manager for activity at seq %d", i)
 		}
-		activity = append(activity, item)
-	}
-	if len(activity) == 0 {
-		return nil, nil, "no manager activity since the last review", nil
-	}
-	rv := map[string]any{"from_seq": from, "to_seq": to}
-	if m, merr := o.CurrentManager(); merr == nil {
-		id, err := m.ID()
+		id = owner
+		item := reviewItem(e)
+		raw, err := jcs.Encode(item)
 		if err != nil {
 			return nil, nil, "", err
 		}
-		rv["manager_id"] = id
-	} else if o.Manager != nil {
-		rv["manager_id_unknown"] = merr.Error()
+		if len(activity) > 0 {
+			used++ // comma
+		}
+		oversized := used+len(raw) > reviewBytes
+		if oversized {
+			if len(activity) > 0 {
+				break
+			}
+			if len(entry.Str(e["entry_sha256"])) != 64 {
+				return nil, nil, "", fmt.Errorf("missing evidence at seq %d", i)
+			}
+			item = map[string]any{"summary_only": true, "activity_bytes": len(raw), "seq": i, "entry_sha256": e["entry_sha256"],
+				"task_seq": task, "manager_id": owner, "kind": e["kind"], "operation": e["operation"], "outcome": e["outcome"]}
+			if action := entry.Str(e["action"]); len(action) <= 128 {
+				item["action"] = action
+			}
+		}
+		activity = append(activity, item)
+		to = i
+		used += len(raw)
+		if oversized || len(activity) == reviewItems {
+			break
+		}
 	}
+	if to < 0 {
+		return nil, nil, "no manager activity since the last review", nil
+	}
+	rv := map[string]any{"from_seq": from, "to_seq": to, "manager_id": id}
 	ctx := map[string]any{"review_of": rv, "manager_activity": activity, "reviewed_at": time.Now().UTC().Format(time.RFC3339)}
-	if f := auditsSince(all, from); len(f) > 0 {
-		ctx["auditor_findings"] = f
+	findings := auditsSince(rows, from)
+	used = 2
+	for i, f := range findings {
+		raw, err := jcs.Marshal(f)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		used += len(raw) + 1
+		if used > reviewAuditBytes {
+			ctx["auditor_findings_omitted"] = len(findings) - i
+			findings = findings[:i]
+			break
+		}
+	}
+	if len(findings) > 0 {
+		ctx["auditor_findings"] = findings
 	}
 	intent, result, err = o.Decide(caller, map[string]any{"question": ReviewQuestion, "context": ctx})
 	return intent, result, "", err
@@ -152,14 +285,7 @@ func (o *Office) Review(caller string) (intent, result entry.Entry, skipped stri
 
 // Decision reads the DECISION line of a Director result.
 func Decision(result entry.Entry) string {
-	out, _ := result["output"].(map[string]any)
-	for _, line := range strings.Split(entry.Str(out["content"]), "\n") {
-		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*`"))
-		if rest, ok := strings.CutPrefix(line, "DECISION:"); ok {
-			return strings.ToLower(strings.TrimSpace(strings.Trim(rest, "*` .")))
-		}
-	}
-	return ""
+	return approval.Decision(result)
 }
 
 // auditsSince lists the auditor's results from seq from on, for the board review: what the

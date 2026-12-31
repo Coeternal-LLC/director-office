@@ -14,11 +14,12 @@ The manager can search Printify's catalog, upload the company's designs, make un
 ## Approval
 - each product needs a Director decision, checked by `go/internal/approval`, the office's shared approval check
 - the request to the Director (`POST /decide`, or the decide workflow) puts the proposal in `context.proposal`:
-  - `kind: "printify_product"`, `title`, `description` (optional), `blueprint_id`, `print_provider_id`, `variant_ids`, `price_cents`, `design`, `position`
+  - `kind: "printify_product"`, `parameters_seq`, `expires_ms`, `title`, `description` (optional), `blueprint_id`, `print_provider_id`, `variant_ids`, `price_cents`, `design`, `position`
   - price at most the operating parameters' `max_price_cents` for `printify_create_product` (see docs/operating-parameters.md); design one of the company's
 - only `DECISION: authorize` approves; a conditional yes, a decline or no DECISION line does not
 - the manager's call repeats the proposal's terms exactly (variant ids in any order); any difference is refused before Printify is called
-- one approval makes one product: an earlier call citing it that did not fail, or that has no result, uses it up
+- bind the current operating parameters decision sequence in `parameters_seq` and a future Unix millisecond deadline in `expires_ms`. A new edition or expiration before creation blocks the product, including after a design upload.
+- one approval makes one product. Any manager write citing it spends it unless the Office records an explicit pre-dispatch refusal. A missing result, an ambiguous failure or a timeout needs separate reconciliation.
 - other Printify tools are not gated yet: product deletion, held orders (uncharged) and cancellation
 
 ## Before orders

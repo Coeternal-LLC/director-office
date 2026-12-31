@@ -158,3 +158,32 @@ func TestCardPrintWithoutAddress(t *testing.T) {
 		t.Fatalf("%v", l)
 	}
 }
+
+func TestCardRecoveryNeedsOriginalCharge(t *testing.T) {
+	c, fs, fp := newPrintingCards(t)
+	c.Office.Signer = nil
+	_, sid := payOrder(t, c, fs)
+	printer := c.Printer
+	c.Printer = nil
+	if err := c.HandleEvent(event("checkout.session.completed", sid)); err != nil {
+		t.Fatal(err)
+	}
+	c.Printer = printer
+	s := fs.sessions[sid]
+	s.PaymentIntent = "pi_changed"
+	if n, _ := c.PrintPending(); n != 0 || len(fp.orders) != 0 {
+		t.Fatal("payment changed before resumed printing")
+	}
+	s.PaymentIntent = "pi_test_1"
+	s.AmountTotal++
+	if n, _ := c.PrintPending(); n != 0 || len(fp.orders) != 0 {
+		t.Fatal("amount changed before resumed printing")
+	}
+	_, other := payOrder(t, c, fs)
+	if err := c.HandleEvent(event("checkout.session.completed", other)); err != nil {
+		t.Fatal(err)
+	}
+	if len(fp.orders) != 0 || c.Office.Store.Last()["outcome"] != "other" {
+		t.Fatal("duplicate captured payment")
+	}
+}

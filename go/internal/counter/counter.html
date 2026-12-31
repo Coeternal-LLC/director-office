@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f5ee;color:#173b34;font:17px/1.55 system-ui;margin:0}
+main{max-width:43rem;margin:auto;padding:2rem 1.4rem 4rem}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;border-bottom:1px solid;padding-bottom:.8rem;margin-bottom:2.3rem;gap:8px}
+small{letter-spacing:.08em}
+h1{font:normal clamp(2.1rem,7vw,3.4rem)/1.06 Georgia,serif;letter-spacing:-.04em;margin:0 0 1.4rem}
+article{white-space:pre-wrap;overflow-wrap:anywhere}
+form{margin-top:2rem;padding-top:1.5rem;border-top:1px solid #9dab9f}
+input,button,.link,textarea{font:inherit;padding:.7rem;border:1px solid currentColor;background:#fff;color:inherit;border-radius:.35rem}
+input[type=text],textarea{width:100%;margin:.3rem 0 1.2rem}
+textarea{height:13rem;font:14px/1.4 monospace}
+label{display:block}
+input[type=checkbox]{width:1.15rem;height:1.15rem;vertical-align:middle;margin:0 .5em 0 0}
+button,.link{display:inline-block;margin:1rem 0;background:#165845;color:white;cursor:pointer;padding:.8rem 1.3rem;text-decoration:none}
+button:hover,.link:hover{background:#0f4335}
+code{overflow-wrap:anywhere}
+:focus-visible{outline:3px solid #bf6d33;outline-offset:3px}
+</style></head><body><main>
+<header><strong>Coeternal {{.Principal}}</strong><small>{{.OfferID}}{{if .TestMode}} · Test mode{{end}}</small></header>
+{{if .TestMode}}<p><strong>Rehearsal only.</strong> This test creates no binding agreement or real payment. Use fictional details.</p>{{end}}
+{{if eq .Screen "form"}}
+<h1>{{.Title}}</h1>
+<article>{{.Terms}}</article>
+{{if .Price}}<p><strong>{{.Price}}</strong> · One time. Final tax{{if eq .Kind "print"}} and US shipping{{end}} shown at checkout.</p>{{end}}
+<form action="/accept" method="post">
+<input name="form" type="hidden" value="{{.SHA256}}">
+<input name="request" type="hidden" value="{{.Request}}">
+<label>Your name<input name="name" type="text" maxlength="120" required></label>
+<label><input type="checkbox" name="agree" value="yes" required>I accept these terms with Coeternal {{.Principal}}.</label>
+<button>{{.Button}}</button>
+</form>
+<details><summary>Form fingerprint</summary><code>{{.SHA256}}</code></details>
+{{else if eq .Screen "return"}}
+<h1>Payment status</h1>
+<p>Check your processor receipt for the final result. This page cannot confirm payment.</p>
+{{else if eq .Screen "copy"}}
+<h1>Your signed copy</h1>
+<p>Save the text below privately. It contains your name and verification secret. This copy verifies the agreement only.</p>
+<label>Verification record<textarea readonly>{{.Copy}}</textarea></label>
+{{if .Link}}
+<p>Payment is still open.</p><a class="link" rel="noreferrer" href="{{.Link}}">Open secure checkout</a>
+{{else if eq .Stage "agreed"}}
+<p>Both the terms and your acceptance are in this copy.</p>
+{{else if eq .Stage "expired"}}
+<p>Checkout expired without payment. Do not repeat payment.</p>
+{{else if eq .Stage "paid"}}
+<p>Payment received.</p>
+{{else}}
+<p>Contact the seller to check status. Do not repeat payment.</p>
+{{end}}
+{{else}}
+<h1>Unable to confirm</h1><p>Keep your details and check with the seller before trying again.</p>
+{{end}}
+</main></body></html>

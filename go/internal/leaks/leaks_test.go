@@ -123,3 +123,31 @@ func TestRedactLeavesNothingToFind(t *testing.T) {
 		t.Error("redacted JSON no longer parses", err)
 	}
 }
+
+func TestMarkerMustNotHideOtherFields(t *testing.T) {
+	bad := map[string]any{"withheld": "private", "commitment": "ab12", "also": "reader@example.test"}
+	if len(Scan("", bad, Allow{})) == 0 || len(Scan("", Redact(bad, Allow{}), Allow{})) != 0 {
+		t.Fatal("malformed private marker")
+	}
+}
+
+func TestAdjacentAddresses(t *testing.T) {
+	company := "0x" + strings.Repeat("a", 40)
+	person := "0X" + strings.Repeat("b", 40)
+	hash := company + strings.Repeat("1", 24)
+	for _, separator := range []string{",", " ", "\n"} {
+		a := Allow{Addresses: map[string]bool{company: true}}
+		text := company + separator + person + separator + hash
+		if got := Scan("entry", text, a); len(got) != 1 || got[0].Text != clip(person) {
+			t.Fatalf("missed adjacent address for %q", separator)
+		}
+		out := Redact(text, a).(string)
+		if strings.Contains(out, person) || !strings.Contains(out, company+separator) || !strings.Contains(out, hash) || len(Scan("entry", out, a)) != 0 {
+			t.Fatal("incomplete or excessive redaction")
+		}
+		a.AllowText(text)
+		if len(a.Addresses) != 2 || len(Scan("entry", text, a)) != 0 {
+			t.Fatal("allowlist parsing differs from scanning")
+		}
+	}
+}

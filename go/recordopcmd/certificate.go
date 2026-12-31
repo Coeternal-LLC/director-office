@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -89,7 +90,10 @@ func certify(all []entry.Entry, charter, operator, key, entity string, now time.
 		return "", err
 	}
 	designated := strings.EqualFold(rows["Founding Member"], operator)
-	keys, _ := record.ActiveKeys(all, operator, now)
+	keys, problems := record.ActiveKeys(all, operator, now)
+	if len(problems) != 0 || !regexp.MustCompile(`^[a-zA-Z0-9._-]+$`).MatchString(operator) {
+		return "", fmt.Errorf("invalid operator registry")
+	}
 	registered := false
 	for _, k := range keys {
 		if k.PublicKey == key {
@@ -119,6 +123,9 @@ func certify(all []entry.Entry, charter, operator, key, entity string, now time.
 	fmt.Fprintf(&b, "    (signingAuthority %s 0 %s %s) := by\n  unfold Established; decide +kernel\n", r.lean,
 		leanString(operator), leanString(key))
 	src := b.String()
+	if !designated || !registered {
+		return "", fmt.Errorf("missing designation or active key")
+	}
 
 	dir, err := os.MkdirTemp("", "certificate")
 	if err != nil {
@@ -131,6 +138,12 @@ func certify(all []entry.Entry, charter, operator, key, entity string, now time.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	// A clean Git checkout can still contain imports built for an older revision.
+	build := exec.CommandContext(ctx, "lake", "build", "Charter.Signing")
+	build.Dir = charter
+	if err := build.Run(); err != nil {
+		return "", fmt.Errorf("build Charter.Signing: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, "lake", "env", "lean", file)
 	cmd.Dir = charter
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -173,4 +186,57 @@ func attestInstrument(dir, name, id string, seq int) error {
 		"action": fmt.Sprintf("attested that the %s was executed, as entry %d records", strings.ReplaceAll(id, "-", " "), seq),
 		"system": "governance", "evidence": map[string]any{"instrument": id,
 			"attests": map[string]any{"seq": target["seq"], "entry_sha256": target["entry_sha256"]}}})
+}
+
+// CheckAdoption runs only locally generated statements. A certificate in a
+// record is untrusted data, even when its accompanying digest matches.
+func CheckAdoption(es []entry.Entry, e entry.Entry, ad map[string]any, charter string) error {
+	actor := entry.Str(e["operator"])
+	key := entry.Str(ad["key"])
+	signed := false
+	for _, sig := range record.Sigs(e) {
+		if sig.PublicKey == key {
+			signed = true
+		}
+	}
+	if !signed || !record.SignedByOperator(es, e) {
+		return fmt.Errorf("adoption lacks its claimed operator signature")
+	}
+	cert, _ := ad["certificate"].(map[string]any)
+	source := entry.Str(cert["lean"])
+	comment := regexp.MustCompile(`(?m)^/- Signing certificate for [^,]+, ([^ ]+) -/$`).FindStringSubmatch(source)
+	if comment == nil {
+		return fmt.Errorf("missing certificate time")
+	}
+	at, err := time.Parse(time.RFC3339, comment[1])
+	written, ok := time.Parse(time.RFC3339Nano, entry.Str(e["recorded_at"]))
+	if err != nil || ok != nil || written.Before(at) || written.Sub(at) > 10*time.Minute+time.Second {
+		return fmt.Errorf("invalid certificate time")
+	}
+	var prior []entry.Entry
+	for _, row := range es {
+		t, err := time.Parse(time.RFC3339Nano, entry.Str(row["recorded_at"]))
+		if err == nil && t.Before(at.Add(time.Second)) {
+			prior = append(prior, row)
+		}
+	}
+	rows, _, err := schedule(charter)
+	if err != nil {
+		return err
+	}
+	for role, r := range roles {
+		if ad["role"] != r.row || ad["capacity"] != r.capacity || ad["entity"] != rows[r.row] || rows[r.row] == "" {
+			continue
+		}
+		src, err := certify(prior, charter, actor, key, role, at)
+		if err != nil {
+			return err
+		}
+		d := sha256.Sum256([]byte(src))
+		if src != source || hex.EncodeToString(d[:]) != cert["sha256"] {
+			return fmt.Errorf("certificate differs from reconstructed statement")
+		}
+		return nil
+	}
+	return fmt.Errorf("unrecognized adoption capacity")
 }

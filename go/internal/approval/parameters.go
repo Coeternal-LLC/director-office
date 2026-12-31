@@ -70,6 +70,7 @@ func settings(prop map[string]any, name string, keys map[string]string, seq int)
 
 // AuditKeys are the keys an operating parameters "audit" object may hold, with what each does.
 var AuditKeys = map[string]string{
+	"open_intent_minutes":            "minutes before a pending intent is overdue",
 	"model":                          "the auditor model's id at the auditor endpoint (OpenRouter), for example openai/gpt-6.2-sol-20261117; absent: audits record the office's checks only",
 	"max_requested_per_day":          "the most requested audits (any caller, the Director included) in any 24 hours; absent: no limit",
 	"max_requested_cost_usd_per_day": "the most requested audits may cost in any 24 hours, by the providers' reported costs; a request is refused once this is reached; absent: no limit",

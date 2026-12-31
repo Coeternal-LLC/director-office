@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 )
@@ -57,27 +58,41 @@ func TestVault(t *testing.T) {
 }
 
 func TestAuthorized(t *testing.T) {
-	intent := entry.Entry{"seq": 0.0, "kind": "intent", "role": "director", "input": map[string]any{"request": map[string]any{
-		"context": map[string]any{ProposalKey: map[string]any{"kind": "certificate", "title": "T", "price_cents": 100.0, "max_supply": 1.0}}}}}
-	res := func(content, outcome string) entry.Entry {
-		return entry.Entry{"seq": 1.0, "kind": "result", "role": "director", "operation": "decide", "outcome": outcome,
-			"refers_to": map[string]any{"seq": 0.0, "relation": "completes"}, "output": map[string]any{"content": content}}
+	intent := func(key string, prop map[string]any) entry.Entry {
+		return entry.Entry{"kind": "intent", "role": "director", "operation": "decide", "input": map[string]any{"request": map[string]any{"context": map[string]any{key: prop}}}}
 	}
-	if _, err := Authorized([]entry.Entry{intent, res("DECISION: authorize", "success")}, 1); err != nil {
+	res := func(seq float64) entry.Entry {
+		return entry.Entry{"kind": "result", "role": "director", "operation": "decide", "outcome": "success", "refers_to": map[string]any{"seq": seq, "relation": "completes"}, "output": map[string]any{"content": "DECISION: authorize"}}
+	}
+	params := intent("proposal", map[string]any{"kind": "operating_parameters", "tools": map[string]any{"create_certificate_product": nil}})
+	proposal := map[string]any{"kind": "certificate", "title": "T", "price_cents": 100.0, "max_supply": 1.0, "parameters_seq": 1.0}
+	log := []entry.Entry{params, res(0), intent(ProposalKey, proposal), res(2)}
+	for _, expires := range []any{nil, 0.0, float64(time.Now().UnixMilli() - 1)} {
+		proposal["expires_ms"] = expires
+		if _, err := Authorized(log, 3); err == nil {
+			t.Fatal("missing or expired proposal")
+		}
+	}
+	proposal["expires_ms"] = float64(time.Now().Add(time.Hour).UnixMilli())
+	if _, err := Authorized(log, 3); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		log []entry.Entry
-		seq int
-	}{
-		{[]entry.Entry{intent, res("DECISION: decline", "success")}, 1},
-		{[]entry.Entry{intent, res("DECISION: authorize", "failure")}, 1},
-		{[]entry.Entry{intent, res("DECISION: authorize", "success")}, 0},
-		{[]entry.Entry{intent, res("DECISION: authorize", "success")}, 7},
-	} {
-		if _, err := Authorized(c.log, c.seq); err == nil {
-			t.Fatalf("accepted %v at %d", c.log[1]["output"], c.seq)
+	for _, seq := range []int{0, 1, 2, 7} {
+		if _, err := Authorized(log, seq); err == nil {
+			t.Fatal("wrong decision", seq)
 		}
+	}
+	if _, err := Authorized(append(log, params, res(4)), 3); err == nil {
+		t.Fatal("revived by same parameters")
+	}
+	log[3]["outcome"] = "failure"
+	if _, err := Authorized(log, 3); err == nil {
+		t.Fatal("failed Director call")
+	}
+	log[3]["outcome"] = "success"
+	log[3]["output"] = map[string]any{"content": "DECISION: decline"}
+	if _, err := Authorized(log, 3); err == nil {
+		t.Fatal("declined proposal")
 	}
 	if p := CheckProposal(map[string]any{"title": "", "price_cents": 0.0, "max_supply": 1000.0}, 10000); len(p) != 3 {
 		t.Fatalf("problems %v", p)

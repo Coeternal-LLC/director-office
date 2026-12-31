@@ -209,7 +209,10 @@ func TestCardTimeoutThenPaid(t *testing.T) {
 		t.Fatalf("completion %v", all[1])
 	}
 	// the session did exist; the buyer paid on it: the payment is still recorded once
-	id := entry.Str(all[0]["reference"])
+	if problems := entry.VerifyChain(all, false); len(problems) > 0 {
+		t.Fatalf("timed out checkout cannot be replayed: %v", problems)
+	}
+	id := entry.Str(all[0]["input"].(map[string]any)["order_id"])
 	sid := "cs_test_" + id
 	fs.pay(sid)
 	if err := c.HandleEvent(event("checkout.session.completed", sid)); err != nil {
@@ -267,6 +270,7 @@ func TestCardPriceLimitFromLog(t *testing.T) {
 	if _, _, err := c.Checkout("price_shirt"); !errors.As(err, &ce) || c.Office.Store.Len() != 0 {
 		t.Fatalf("no limit set: %v", err)
 	}
+	permit(t, c.Office, map[string]any{"set_shop_limit": map[string]any{"card_max_price_cents": 4000}})
 	setLimit := func(cents int64) {
 		in, err := c.Office.append(map[string]any{"kind": "intent", "operation": "configure", "action": "manager tool: set_shop_limit",
 			"role": "manager", "system": "office", "outcome": "pending", "input": map[string]any{"tool": "set_shop_limit"}})
@@ -286,6 +290,12 @@ func TestCardPriceLimitFromLog(t *testing.T) {
 	setLimit(3000)
 	if _, _, err := c.Checkout("price_shirt"); err != nil {
 		t.Fatalf("at the limit: %v", err)
+	}
+	for _, params := range []map[string]any{{"set_shop_limit": map[string]any{"card_max_price_cents": 2000}}, {}} {
+		permit(t, c.Office, params)
+		if _, _, err := c.Checkout("price_shirt"); !errors.As(err, &ce) {
+			t.Fatalf("stale shop limit: %v", err)
+		}
 	}
 	_ = fs
 }

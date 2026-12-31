@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"strings"
@@ -43,6 +44,7 @@ type Verifier struct {
 	mu      sync.Mutex
 	keys    map[string]*rsa.PublicKey
 	fetched time.Time
+	attempt time.Time
 }
 
 // NewVerifier makes a Verifier for GitHub Actions tokens with this audience.
@@ -62,12 +64,13 @@ func NewVerifier(audience string, rules []Rule) (*Verifier, error) {
 func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if k, ok := v.keys[kid]; ok {
+	if k, ok := v.keys[kid]; ok && v.now().Sub(v.fetched) < time.Hour {
 		return k, nil
 	}
-	if v.now().Sub(v.fetched) < time.Minute && v.keys != nil {
+	if v.now().Sub(v.attempt) < time.Minute {
 		return nil, fmt.Errorf("unknown key id %q", kid)
 	}
+	v.attempt = v.now()
 	resp, err := v.HTTP.Get(strings.TrimRight(v.Issuer, "/") + "/.well-known/jwks")
 	if err != nil {
 		return nil, err
@@ -78,7 +81,11 @@ func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 			Kty, Kid, N, E string
 		} `json:"keys"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil || resp.StatusCode != http.StatusOK || len(data) > 1<<20 {
+		return nil, errors.New("issuer keys unavailable")
+	}
+	if err := json.Unmarshal(data, &set); err != nil {
 		return nil, fmt.Errorf("issuer keys: %w", err)
 	}
 	keys := map[string]*rsa.PublicKey{}
@@ -91,7 +98,13 @@ func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 		if err1 != nil || err2 != nil {
 			continue
 		}
+		if k.Kid == "" || keys[k.Kid] != nil {
+			return nil, errors.New("ambiguous issuer key")
+		}
 		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("empty issuer keys")
 	}
 	v.keys, v.fetched = keys, v.now()
 	if k, ok := keys[kid]; ok {

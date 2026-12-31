@@ -107,3 +107,10 @@ func jcsString(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestShortEvidenceDigest(t *testing.T) {
+	e := entry.Entry{"seq": 0, "entry_sha256": "x", "evidence": map[string]any{"fetches": []any{map[string]any{"response_sha256": "short"}}}}
+	if p := Check(map[string]any{"schema": Schema, "seq": 0, "entry_sha256": "x"}, e); len(p) != 1 {
+		t.Fatal(p)
+	}
+}

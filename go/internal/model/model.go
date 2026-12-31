@@ -44,12 +44,13 @@ type Client struct {
 	ep           Endpoint
 	http         *http.Client
 	receiptWaits []time.Duration
+	restricted   bool
 }
 
 // NewEndpoint is a client for one OpenAI-compatible endpoint.
 func NewEndpoint(ep Endpoint, hc *http.Client) *Client {
 	if hc == nil {
-		hc = &http.Client{Timeout: ep.Timeout}
+		hc = &http.Client{Timeout: ep.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return &Client{ep: ep, http: hc, receiptWaits: []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second}}
 }
@@ -57,8 +58,15 @@ func NewEndpoint(ep Endpoint, hc *http.Client) *Client {
 // Describe is everything about the call except the secret.
 func (c *Client) Describe() map[string]any {
 	params := map[string]any{}
-	for k, v := range c.ep.Params {
-		params[k] = v
+	if c.restricted {
+		// NewRestricted pinned plain JSON. Never expose a mutable reference
+		// to the nested provider constraints, including via prior call records.
+		clone, _ := jcs.Plain(c.ep.Params)
+		params = clone.(map[string]any)
+	} else {
+		for k, v := range c.ep.Params {
+			params[k] = v
+		}
 	}
 	return map[string]any{"base_url": c.ep.BaseURL, "model": c.ep.Model, "params": params}
 }
@@ -79,29 +87,39 @@ func (c *Client) do(method, url string, body []byte) (*http.Response, []byte, er
 		return nil, nil, err
 	}
 	defer r.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+	const max = 64 << 20
+	raw, err := io.ReadAll(io.LimitReader(r.Body, max+1))
+	if len(raw) > max {
+		return nil, nil, fmt.Errorf("oversized model response")
+	}
 	return r, raw, err
 }
 
 // receipt fetches the signed receipt. It can lag the response briefly, so retry a few times.
 func (c *Client) receipt(id string) (any, any) {
+	if !receiptSegment.MatchString(id) || id == "." || id == ".." {
+		return nil, "invalid receipt identifier"
+	}
 	var lastErr string
 	for _, wait := range c.receiptWaits {
 		time.Sleep(wait)
 		r, raw, err := c.do(http.MethodGet, c.url("/aci/receipts/"+id), nil)
 		if err != nil {
-			lastErr = err.Error()
+			lastErr = "receipt request failed"
 			continue
 		}
 		if r.StatusCode == http.StatusOK {
 			if v, err := jcs.Decode(raw); err == nil {
 				return v, nil
 			} else {
-				lastErr = "receipt is not JSON: " + err.Error()
+				lastErr = "invalid receipt document"
 				continue
 			}
 		}
-		lastErr = fmt.Sprintf("HTTP %d: %.300s", r.StatusCode, raw)
+		lastErr = fmt.Sprintf("HTTP %d", r.StatusCode)
+	}
+	if c.restricted {
+		return nil, "receipt unavailable"
 	}
 	return nil, lastErr
 }
@@ -119,6 +137,9 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 		body[k] = v
 	}
 	for k, v := range extra {
+		if c.restricted && k != "tools" && k != "tool_choice" {
+			return nil, fmt.Errorf("restricted model procedure override")
+		}
 		body[k] = v
 	}
 	plainBody, err := jcs.Plain(body)
@@ -146,26 +167,33 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 	r, raw, err := c.do(http.MethodPost, c.url("/chat/completions"), wire)
 	call["finished_at"] = entry.Now()
 	if err != nil {
-		call["error"] = err.Error()
-		return call, &CallError{err.Error(), call}
+		msg := "model request failed"
+		if c.restricted {
+			msg = "restricted model request failed"
+		}
+		call["error"] = msg
+		return call, &CallError{msg, call}
 	}
 	call["http_status"] = float64(r.StatusCode)
-	if v, err := jcs.Decode(raw); err == nil {
-		call["response"] = v
-	} else {
-		s := string(raw)
-		if len(s) > 5000 {
-			s = s[:5000]
-		}
-		call["response"] = map[string]any{"raw": strings.ToValidUTF8(s, "�")}
-	}
+	// Failed responses may reflect private prompts or provider credentials.
+	// Keep the HTTP status, never an error body or arbitrary header value.
 	if r.StatusCode != http.StatusOK {
 		call["error"] = fmt.Sprintf("HTTP %d", r.StatusCode)
-		return call, &CallError{call["error"].(string), call}
+	} else if len(r.Header.Values("x-receipt-id")) > 1 || len(r.Header.Values("x-aci-version")) > 1 {
+		call["error"] = "ambiguous receipt headers"
+	} else if v, e := jcs.Decode(raw); e != nil {
+		call["error"] = "invalid model response"
+	} else {
+		call["response"] = v
+	}
+	if msg, failed := call["error"].(string); failed {
+		return call, &CallError{msg, call}
 	}
 	resp, _ := call["response"].(map[string]any)
 	call["response_id"] = nilIfEmpty(entry.Str(resp["id"]))
-	call["receipt_id"] = nilIfEmpty(r.Header.Get("x-receipt-id"))
+	if id := r.Header.Get("x-receipt-id"); receiptSegment.MatchString(id) && id != "." && id != ".." {
+		call["receipt_id"] = id
+	}
 	lookup := r.Header.Get("x-receipt-id")
 	if lookup == "" && r.Header.Get("x-aci-version") != "" {
 		lookup = entry.Str(resp["id"])

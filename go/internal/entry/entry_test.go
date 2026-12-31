@@ -179,3 +179,23 @@ func TestStatus(t *testing.T) {
 		t.Fatalf("intent status %v", st)
 	}
 }
+
+func TestKeysOnlyFromCurrentAttestation(t *testing.T) {
+	one, two := testSigner(t, 1), testSigner(t, 2)
+	rows := chain(t, one)
+	rows = append(rows, chain(t, two)[0])
+	rows[3]["seq"] = 3.0
+	reseal(t, rows, 1, two)
+	hasProblem(t, rows, true, "key not attested")
+	rows = chain(t, one)
+	second := chain(t, two)
+	second[0]["seq"] = 3.0
+	second[1]["seq"] = 4.0
+	rows = append(rows, second[:2]...)
+	reseal(t, rows, 3, two)
+	if problems := VerifyChain(rows, true); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	reseal(t, rows, 4, one)
+	hasProblem(t, rows, true, "key not attested")
+}

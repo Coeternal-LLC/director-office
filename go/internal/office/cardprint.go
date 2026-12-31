@@ -96,7 +96,7 @@ func (c *Cards) printOrder(id string, s *stripe.Session) error {
 		input["ship_to"], part = marker, &priv.Part{Openings: []map[string]any{opening}}
 	}
 	intent, err := c.Office.appendP(map[string]any{"kind": "intent", "operation": "create", "action": CardPrintAction,
-		"role": "service", "system": printSystem, "via": c.Printer.Host(), "outcome": "pending", "reference": id,
+		"role": "service", "system": printSystem, "via": c.Printer.Host(), "outcome": "pending",
 		"refers_to": follows, "input": input}, part)
 	if err != nil {
 		return err
@@ -119,10 +119,10 @@ func (c *Cards) printOrder(id string, s *stripe.Session) error {
 		done["output"] = map[string]any{"order_id": id, "printify_order_id": pid, "status": "on hold"}
 	case errors.As(perr, &ne) || errors.As(perr, &pe) && pe.Retryable():
 		done["outcome"] = "unknown" // Printify may have taken it; a person checks by external id
-		done["output"] = map[string]any{"order_id": id, "error": perr.Error()}
+		done["output"] = map[string]any{"order_id": id, "error": "print unconfirmed"}
 	default:
 		done["outcome"] = "failure"
-		done["output"] = map[string]any{"order_id": id, "error": perr.Error()}
+		done["output"] = map[string]any{"order_id": id, "error": "print unconfirmed"}
 	}
 	if _, err := c.Office.append(done); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (c *Cards) PrintPending() (int, error) {
 			errs = append(errs, err)
 			continue
 		}
-		if s.OrderID() != id {
+		if !o.matchPaid(s) {
 			continue
 		}
 		if err := c.printOrder(id, s); err != nil {

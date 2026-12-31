@@ -12,8 +12,10 @@ package verifycmd
 import (
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
@@ -26,6 +28,7 @@ import (
 func Main() {
 	sigs := flag.Bool("signatures", false, "require valid signatures by attested keys")
 	quiet := flag.Bool("q", false, "print only problems or ok")
+	root := flag.String("operator-root", "", "expected first registry entry SHA-256")
 	certs := flag.String("certificates", "", "recheck adoption certificates in this charter checkout")
 	leakCheck := flag.Bool("leaks", false, "check a public log repo for personal data (go/internal/leaks) instead")
 	obs := flag.Bool("observations", false, "check the repo's observations (observations/<name>) against GitHub's saved keys instead")
@@ -38,6 +41,17 @@ func Main() {
 		os.Exit(2)
 	}
 	src := flag.Arg(0)
+	isRecord := record.IsRecord(src)
+	rootFlag, certFlag := false, false
+	flag.Visit(func(f *flag.Flag) {
+		rootFlag = rootFlag || f.Name == "operator-root"
+		certFlag = certFlag || f.Name == "certificates"
+	})
+	if (*obs && *leakCheck) || ((*obs || *leakCheck) && *sigs) ||
+		(certFlag && *certs == "") || ((rootFlag || certFlag) && (!isRecord || *obs || *leakCheck || !*sigs || *root == "")) {
+		fmt.Fprintln(os.Stderr, "choose one verification mode. Operator or certificate checks require a record directory, -signatures and -operator-root")
+		os.Exit(2)
+	}
 	if *leakCheck {
 		found, err := leaks.ScanRepo(src)
 		if err != nil {
@@ -50,7 +64,7 @@ func Main() {
 		if len(found) > 0 {
 			os.Exit(1)
 		}
-		fmt.Println("ok: no email addresses, card digits, mailbox references, Claude or Drive links, or addresses that are not the company's")
+		fmt.Println("ok: no matches under the configured leak checks")
 		os.Exit(0)
 	}
 	if *obs {
@@ -61,26 +75,8 @@ func Main() {
 		}
 		os.Exit(verifyObservations(src, *obsName, observe.Rule{Repository: f[0], Workflow: f[1], Ref: f[2]}))
 	}
-	if record.IsRecord(src) {
-		code := verifyRecord(src, *sigs, *quiet)
-		if *certs != "" {
-			es, err := record.Load(src)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			problems, notes := recheckCertificates(es, *certs)
-			for _, n := range notes {
-				fmt.Println(n)
-			}
-			for _, p := range problems {
-				fmt.Println(p)
-			}
-			if len(problems) > 0 && code == 0 {
-				code = 1
-			}
-		}
-		os.Exit(code)
+	if isRecord {
+		os.Exit(verifyRecord(src, *sigs, *quiet, *root, *certs))
 	}
 	var log []entry.Entry
 	var err error
@@ -104,17 +100,26 @@ func Main() {
 		os.Exit(1)
 	}
 	fmt.Printf("ok: %d entries\n", len(log))
+	printHead("company", log)
 	fmt.Print(scope(*sigs))
+}
+
+func printHead(writer string, rows []entry.Entry) {
+	if len(rows) > 0 {
+		last := rows[len(rows)-1]
+		fmt.Printf("head %s %v %s\n", writer, last["seq"], last["entry_sha256"])
+	}
 }
 
 // scope says what a passing check establishes and what it leaves open, so "ok" is not read as
 // more than it is.
 func scope(sigs bool) string {
-	s := "Established: the entries are complete and in order (each hash and each link to the previous entry check out)"
+	s := "Established: the supplied prefix is contiguous through the displayed head (each hash and each link to the previous entry check out)"
 	if sigs {
 		s += ", and every entry is signed, with both algorithms, by keys this log's own attestation entries name"
 	}
 	s += ".\nNot established here:\n" +
+		"- that later entries or entire writers have not been omitted. Compare independent heads and cutoff.\n" +
 		"- that the attested keys belong to Coeternal's office. The attestations carry hardware quotes, and this check\n" +
 		"  confirms each quote commits to those keys, but it does not verify the quote itself or match it to the code\n" +
 		"  approved on chain. Until it does, compare the attested keys with ones from a source you trust.\n" +
@@ -127,7 +132,7 @@ func scope(sigs bool) string {
 
 // verifyRecord checks a record repo: every writer's chain, company signatures against the
 // company's attestations, operator signatures against the operator registry.
-func verifyRecord(dir string, sigs, quiet bool) int {
+func verifyRecord(dir string, sigs, quiet bool, root, certs string) int {
 	es, err := record.Load(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -149,17 +154,35 @@ func verifyRecord(dir string, sigs, quiet bool) int {
 		fmt.Println(strings.Join(problems, "\n"))
 		return 1
 	}
+	if root != "" && !record.MatchesRoot(es, root) {
+		fmt.Fprintln(os.Stderr, "operator registry does not match trusted history")
+		return 1
+	}
+	if certs != "" {
+		problems, notes := recheckCertificates(es, certs)
+		for _, n := range notes {
+			fmt.Println(n)
+		}
+		if len(problems) > 0 {
+			fmt.Println(strings.Join(problems, "\n"))
+			return 1
+		}
+	}
 	chains := record.Chains(es)
+	for _, writer := range slices.Sorted(maps.Keys(chains)) {
+		printHead(writer, chains[writer])
+	}
 	fmt.Printf("ok: %d entries from %d writers\n", len(es), len(chains))
-	s := "Established: each writer's chain is complete and in order, and every reference points at an entry that exists"
+	s := "Established: each supplied chain is contiguous through its displayed head, and every reference points at an entry that exists"
 	if sigs {
 		s += ";\ncompany entries are signed, with both algorithms, by keys the company's own attestation entries name;\n" +
 			"operator entries are signed by keys the operator registry names for that operator when they were recorded;\n" +
 			"every unsigned entry is imported and covered by a later signed operator attestation"
 	}
 	s += ".\nNot established here:\n" +
+		"- that later entries or entire writers have not been omitted. Compare independent heads and cutoff.\n" +
 		"- that the attested company keys belong to Coeternal's office (the hardware quotes are not verified here)\n" +
-		"- that operator keys belong to the people named; the registry's first entry is trusted as written\n" +
+		"- that operator keys belong to the people named. Use -operator-root to require a particular registry root\n" +
 		"- that what an imported or reported entry says happened, happened\n"
 	if !sigs {
 		s += "- signatures. Run with -signatures to check them.\n"

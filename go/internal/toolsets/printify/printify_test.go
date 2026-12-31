@@ -2,12 +2,15 @@ package printify
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
@@ -30,6 +33,13 @@ func (l *fakeLog) add(e entry.Entry) int {
 
 // decide appends a Director request holding prop and its answer; it returns the answer's seq.
 func (l *fakeLog) decide(prop map[string]any, answer string) int {
+	if len(l.entries) == 0 && prop["kind"] != "operating_parameters" {
+		l.decide(map[string]any{"kind": "operating_parameters", "tools": map[string]any{"printify_create_product": map[string]any{"max_price_cents": 20000.0}}}, "DECISION: authorize")
+	}
+	if prop["kind"] == "printify_product" {
+		prop["parameters_seq"] = 1.0
+		prop["expires_ms"] = float64(time.Now().Add(time.Hour).UnixMilli())
+	}
 	rs := l.add(entry.Entry{"kind": "intent", "role": "director", "operation": "decide", "action": "Director call",
 		"input": map[string]any{"request": map[string]any{"question": "q", "context": map[string]any{"proposal": prop}}}})
 	return l.add(entry.Entry{"kind": "result", "role": "director", "operation": "decide", "action": "Director call",
@@ -41,7 +51,11 @@ func (l *fakeLog) decide(prop map[string]any, answer string) int {
 func (l *fakeLog) call(p *Printify, name string, args map[string]any) (tools.Result, error) {
 	text, _ := json.Marshal(args)
 	self := fmt.Sprintf("intent-%d", len(l.entries))
-	is := l.add(entry.Entry{"kind": "intent", "role": "manager", "action": "manager tool: " + name, "entry_sha256": self,
+	op := "create"
+	if name == "printify_read_authorization" {
+		op = "read"
+	}
+	is := l.add(entry.Entry{"kind": "intent", "role": "manager", "operation": op, "action": "manager tool: " + name, "entry_sha256": self,
 		"input": map[string]any{"tool": name, "arguments_text": string(text)}})
 	lim := l.limits
 	if lim == nil {
@@ -52,7 +66,7 @@ func (l *fakeLog) call(p *Printify, name string, args map[string]any) (tools.Res
 	if err != nil {
 		outcome = "failure"
 	}
-	l.add(entry.Entry{"kind": "result", "role": "manager", "action": "manager tool: " + name, "outcome": outcome,
+	l.add(entry.Entry{"kind": "result", "role": "manager", "action": "manager tool: " + name, "outcome": outcome, "output": map[string]any{"not_dispatched": errors.Is(err, approval.ErrNotDispatched)},
 		"refers_to": map[string]any{"seq": float64(is), "relation": "completes"}})
 	return res, err
 }

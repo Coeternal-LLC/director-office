@@ -73,7 +73,7 @@ func TestGitHub(t *testing.T) {
 	}
 	s := rec.Summary["o/r"].(map[string]any)
 	runs := s["runs"].([]any)
-	if s["protection"] != "none" || len(runs) != 1 || rec.Cursor.(map[string]any)["o/r"] != "2026-12-05T10:00:00Z" {
+	if s["protection"] != "unknown" || len(runs) != 1 || rec.Cursor.(map[string]any)["o/r"] != "2026-12-05T10:00:00Z" {
 		t.Fatalf("an unfinished run must hold the cursor back: %v %v", s, rec.Cursor)
 	}
 	if b, _ := json.Marshal(rec.Summary); strings.Contains(string(b), "AAAA") {

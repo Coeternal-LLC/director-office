@@ -1,8 +1,11 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +43,63 @@ func TestAppendReopenAndTornLine(t *testing.T) {
 	os.WriteFile(path, []byte("{\"seq\":0}\nnot json\n{\"seq\":1}\n"), 0o600)
 	if _, err := Open(dir); err == nil {
 		t.Fatal("corrupt middle line accepted")
+	}
+}
+
+func TestSnapshotsDoNotAlias(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := map[string]any{"customer": "original"}
+	if err = s.Append(map[string]any{"records": []any{item}}); err != nil {
+		t.Fatal(err)
+	}
+	item["customer"] = "input"
+	first := s.All()[0]["records"].([]any)[0].(map[string]any)
+	if first["customer"] != "original" {
+		t.Fatal("retained input")
+	}
+	first["customer"] = "output"
+	if s.All()[0]["records"].([]any)[0].(map[string]any)["customer"] != "original" {
+		t.Fatal("shared output")
+	}
+}
+
+func BenchmarkRecordSnapshot(b *testing.B) {
+	for _, n := range []int{32, 512, 2048} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			s := new(Store)
+			// Signature-sized payloads, no cryptographic or disk operations.
+			for i := 0; i < n; i++ {
+				e := map[string]any{"seq": float64(i), "signatures": []any{map[string]any{"sig": strings.Repeat("a", 10500)}}}
+				raw, err := json.Marshal(e)
+				if err != nil {
+					b.Fatal(err)
+				}
+				s.lines = append(s.lines, raw)
+				s.entries = append(s.entries, e)
+			}
+			b.ResetTimer()
+			for b.Loop() {
+				if len(s.All()) != n {
+					b.Fatal(n)
+				}
+			}
+		})
+	}
+}
+
+func TestByteBoundedPage(t *testing.T) {
+	s := Store{lines: [][]byte{make([]byte, 5<<20), make([]byte, 4<<20), make([]byte, 9<<20)}}
+	for i := range s.lines {
+		rows, count, err := s.Page(i, 10000)
+		if err != nil || count != 3 || len(rows) != 1 || len(rows[0]) != len(s.lines[i]) {
+			t.Fatal(i, count, len(rows), err)
+		}
+		rows[0][0] = 42
+		if s.lines[i][0] != 0 {
+			t.Fatal("page alias")
+		}
 	}
 }

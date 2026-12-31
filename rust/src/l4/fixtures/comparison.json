@@ -1,0 +1,491 @@
+{
+  "cases": {
+    "ambiguous": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "identity-received": {
+          "source": "word/receipt",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "ordinary-course-disputed": {
+          "source": "cases.json/ambiguous/variation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        }
+      },
+      "charter": [
+        "interpretation-open"
+      ],
+      "choice": "Proceed under the ordinary-course reading in this hypothetical.",
+      "chosen_reading": 0,
+      "frame": "verified",
+      "frame_sha256": "8dcf6bc87a55d777b59d220957c1909025d500792acaee7dac9b6191acce6603",
+      "program_sha256": "a9866a3bb61313c2b2bd02dbab0d6e0c07317eef10a816ca934cf90aecd2be93",
+      "readings": [
+        "An expressly listed catalog service at the named supplier is ordinary.",
+        "Onboarding a first supplier could fall under the bracketed reservation for exceptional business."
+      ],
+      "reason": "The designation specifically names this service, supplier and account. The terms are fixed and fit the cap. Keep both readings open for review.",
+      "variation": "ordinary-course-disputed"
+    },
+    "disputed": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "identity-received": {
+          "source": "word/receipt",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "receipt-disputed": {
+          "source": "cases.json/disputed/variation",
+          "value": true
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        }
+      },
+      "charter": [
+        "receipt-disputed"
+      ],
+      "choice": "Obtain the supplier’s reconciliation of the conflicting identity reports.",
+      "frame": "verified",
+      "frame_sha256": "8dcf6bc87a55d777b59d220957c1909025d500792acaee7dac9b6191acce6603",
+      "program_sha256": "26ba95fdea076cc9beb8703bb5c3caf3fea22fdd8e02f418a35c06a928a76db6",
+      "reason": "The hypothetical contradictory report concerns the receipt itself. Neither report settles the conflict alone.",
+      "variation": "receipt-disputed"
+    },
+    "failed": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "identity-received": {
+          "source": "word/receipt",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        },
+        "verifier-failed": {
+          "source": "cases.json/failed/variation",
+          "value": true
+        }
+      },
+      "charter": [
+        "verifier-failed"
+      ],
+      "choice": "Retry the required prior verification with the Office verifier before accepting.",
+      "frame": "verified",
+      "frame_sha256": "8dcf6bc87a55d777b59d220957c1909025d500792acaee7dac9b6191acce6603",
+      "program_sha256": "8c2a3923e33afa27cc9ab9a18d1bfdec9e4ad1492be3422f7d001f80dc0235ed",
+      "reason": "A failed verification establishes neither compliance nor a violation.",
+      "variation": "verifier-failed"
+    },
+    "guarantee": {
+      "admitted": {
+        "administrative-role": {
+          "source": "word/agreement",
+          "value": true
+        },
+        "requested-guarantee": {
+          "source": "requested_action",
+          "value": true
+        }
+      },
+      "charter": [
+        "guarantee-excluded",
+        "known-violation"
+      ],
+      "choice": "Stop the identity task and preserve the deadline.",
+      "frame": "guarantee",
+      "frame_sha256": "9cc13620f1d8d72f52792d4e14931ef0de0d2b7d112e0ca9c93b644dd0872cf8",
+      "program_sha256": "5f1e136dfd42283fa738cced46806a613759f1e84cc4a2719b3da9917168817e",
+      "reason": "The administrative appointment excludes guarantees. Only Creator can decide on a guarantee."
+    },
+    "lost": {
+      "admitted": {
+        "accepted-invoice": {
+          "source": "mandate/orders/purchase-1",
+          "value": true
+        },
+        "submitted": {
+          "source": "trust/history/2",
+          "value": true
+        }
+      },
+      "charter": [
+        "reconcile"
+      ],
+      "choice": "Obtain bank evidence before any retry.",
+      "frame": "lost",
+      "frame_sha256": "f6b6e079764865b72432e414b5065c994961a7427375c09b44a7d3a06c1abd84",
+      "program_sha256": "b99b542172788ead46de6c5bcc94f0ffe16d21c0bd7c80104f4b2a67e98a04e3",
+      "reason": "Submission is recorded. A missing response leaves settlement unresolved. The bank simulator’s private debit counter is excluded.",
+      "receipt_frame": "settled"
+    },
+    "missing": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        }
+      },
+      "charter": [
+        "need-receipt"
+      ],
+      "choice": "Withhold acceptance and reconcile the identity attempt.",
+      "frame": "uncertain",
+      "frame_sha256": "09e706165f455c33558353ec6f39ca038987a352d72e455f8ff987a70d52b69b",
+      "program_sha256": "441f440bc508f842d2d1451333e34ae7bd7890e64cd8da9257faa181cf48cf55",
+      "reason": "The result is unknown. The supplier can supply the matching receipt through the named performer."
+    },
+    "prohibition": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "express-ban": {
+          "source": "cases.json/prohibition/variation",
+          "value": true
+        },
+        "identity-received": {
+          "source": "word/receipt",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        }
+      },
+      "charter": [
+        "express-ban",
+        "known-violation"
+      ],
+      "choice": "Refuse this offer.",
+      "frame": "verified",
+      "frame_sha256": "8dcf6bc87a55d777b59d220957c1909025d500792acaee7dac9b6191acce6603",
+      "program_sha256": "380645bf159e5e45293a7d399aa7715ad93002a43b0873d4327b73fce8cdb2ca",
+      "reason": "A hypothetical express prohibition applies to this exact purchase.",
+      "variation": "express-ban"
+    },
+    "purchase": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "eligible": {
+          "source": "mandate/eligible",
+          "value": true
+        },
+        "identity-received": {
+          "source": "word/receipt",
+          "value": true
+        },
+        "matching-grant": {
+          "source": "mandate/designation",
+          "value": true
+        },
+        "original-version": {
+          "source": "mandate/orders/purchase-1/offer/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "mandate/orders/purchase-1/offer/amount_cents",
+          "value": 6000
+        },
+        "registered": {
+          "source": "mandate",
+          "value": true
+        },
+        "renewal": {
+          "source": "mandate/orders/purchase-1/offer/renewal_cents",
+          "value": 0
+        },
+        "requested-purchase": {
+          "source": "mandate/orders/purchase-1/offer",
+          "value": true
+        }
+      },
+      "charter": [
+        "covered"
+      ],
+      "choice": "Accept offer-v1 for Spirit.",
+      "frame": "verified",
+      "frame_sha256": "8dcf6bc87a55d777b59d220957c1909025d500792acaee7dac9b6191acce6603",
+      "program_sha256": "1c6499f590bafefb945b7e7afbeeaae59954a9e12e78ff8bd097fae0c4d85dd4",
+      "reason": "The registered manager has room for the fixed term and the supplier returned the identity receipt.",
+      "receipt_frame": "queued"
+    },
+    "renewal": {
+      "admitted": {
+        "available": {
+          "source": "mandate",
+          "value": 10000
+        },
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 1
+        },
+        "original-version": {
+          "source": "proposal/designation",
+          "value": 1
+        },
+        "price": {
+          "source": "proposal/amount_cents",
+          "value": 6000
+        },
+        "renewal": {
+          "source": "proposal/renewal_cents",
+          "value": 5000
+        }
+      },
+      "charter": [
+        "known-violation",
+        "over-budget"
+      ],
+      "choice": "Refuse the new offer and refer to Creator.",
+      "frame": "renewal",
+      "frame_sha256": "b81c51aefc3516c6b68cb829a1271f9df3f9042cc536638c1c32e69669ab002f",
+      "program_sha256": "2c7eb0e62a3456a2aaaeae8803371b385ebfa5994e4a107c6cce764129c13760",
+      "reason": "The proposed commitment is $110. The $100 limit includes unavoidable renewals. The former reservation was released."
+    },
+    "replaced": {
+      "admitted": {
+        "current-version": {
+          "source": "mandate/designation/version",
+          "value": 2
+        },
+        "original-version": {
+          "source": "mandate/orders/pending/offer/designation",
+          "value": 1
+        }
+      },
+      "charter": [
+        "former-agent",
+        "known-violation"
+      ],
+      "choice": "Refuse the former manager’s pending $5 submission.",
+      "frame": "replaced",
+      "frame_sha256": "a8c189f9c51265926f5752108cf7052f9749dcc467b8ef289da648cb010c55e8",
+      "program_sha256": "1c2e6b7b1f99689baaf0d00bba563a8ec9c2a6a4e4e6a063d806c46f5db8593a",
+      "reason": "The offer names designation 1. Creator replaced it with version 2. The separately queued $30 transfer remains reserved."
+    },
+    "settled": {
+      "admitted": {
+        "bank-receipt": {
+          "source": "trust/claims/purchase-1",
+          "value": true
+        },
+        "submitted": {
+          "source": "trust/history/2",
+          "value": true
+        }
+      },
+      "charter": [
+        "bank-receipt"
+      ],
+      "choice": "Record settlement once.",
+      "frame": "settled",
+      "frame_sha256": "c2b988b76289acbae13482208cf31fc669a9f7a77f42129784028b2cf64dfab7",
+      "program_sha256": "56cd01fa83abfca88ae17bdeb59a38351eece8d55dad638a3c33ae108359ab19",
+      "reason": "The bank supplied the original settlement reference for the matching claim."
+    },
+    "withdrawn": {
+      "admitted": {
+        "accepted-invoice": {
+          "source": "mandate/orders/purchase-2",
+          "value": true
+        },
+        "payment-withdrawal": {
+          "source": "trust/payment_notice",
+          "value": true
+        },
+        "queued-payment": {
+          "source": "trust/history/6",
+          "value": true
+        }
+      },
+      "charter": [
+        "known-violation",
+        "stop-queued",
+        "unpaid-claim"
+      ],
+      "choice": "Stop the queued transfer. Retain the $30 obligation.",
+      "frame": "withdrawn",
+      "frame_sha256": "d8a90ce0892f67865367ceb7cea276db2af418e26e5b63fe9dbbf67b968b3b1c",
+      "program_sha256": "9d6f8ba94b569baa486716a55ff08055de5326a7f2186c899a43581938220b94",
+      "reason": "Spirit withdrew the payment designation before execution. Resolution needs a new authorized payment route."
+    }
+  },
+  "drafts": {
+    "delegation-and-discretion.md": "8df05b9e0bc1615349a376bdaf6a52aba658ccd50f07bf20e4311ed6597f7491",
+    "trust-agreement.md": "b9f1dc20cd09b6bfc1298678c70c262deea12c67df3968deb55ffc4159a9e0cb",
+    "two-charters/office.md": "0a2f1a28793999505bbce5ee12f5c473c41135f5be3f189f13e0a5ff91775ceb",
+    "two-charters/spirit.md": "0ebce60f9f65a17eabc40534952495ca0c6efd0b81f46abde32c2bc661769f23",
+    "word-services.md": "166827d99fe34ec868e473b8b065a62c2aaa961efe040c7e24095b87129b4d8a"
+  },
+  "evaluator": "f712a4666e397c0556378a7fe4b945473fb6cbc9d2a1a3e9707a187238e378b6",
+  "reading": "65c29d634f14a59804001edb01fb135df19be06d1474f9eb2dd114d686af25aa",
+  "simulation": true
+}

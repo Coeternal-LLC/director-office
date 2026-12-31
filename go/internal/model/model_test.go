@@ -58,7 +58,7 @@ func TestFetchesPhalaReceipt(t *testing.T) {
 	}
 }
 
-func TestHTTPErrorKeepsTheCall(t *testing.T) {
+func TestHTTPErrorKeepsStatusWithoutProviderBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(502)
 		w.Write([]byte("bad gateway"))
@@ -66,7 +66,7 @@ func TestHTTPErrorKeepsTheCall(t *testing.T) {
 	defer srv.Close()
 	_, err := NewEndpoint(Endpoint{BaseURL: srv.URL, Timeout: time.Minute}, nil).Complete(nil)
 	ce, ok := err.(*CallError)
-	if !ok || ce.Call["http_status"] != 502.0 || ce.Call["response"].(map[string]any)["raw"] != "bad gateway" {
+	if !ok || ce.Call["http_status"] != 502.0 || ce.Call["response"] != nil || ce.Call["error"] != "HTTP 502" {
 		t.Fatalf("%#v", err)
 	}
 }

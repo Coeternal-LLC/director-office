@@ -1,0 +1,12 @@
+-- R1. The two authors have independent proposal and adoption records.
+canPropose MEANS isDirector OR isManager
+canAdopt MEANS canPropose AND proposed AND NOT adopted
+canRevoke MEANS canPropose AND adopted
+responsible MEANS (isDirector AND forDirector) OR (isManager AND (forManager OR forAssistant))
+affected MEANS proposed AND responsible AND (exposureCents GREATER THAN 5000)
+barred MEANS adopted AND responsible AND (exposureCents GREATER THAN 5000)
+#EVAL canPropose
+#EVAL canAdopt
+#EVAL canRevoke
+#EVAL affected
+#EVAL barred

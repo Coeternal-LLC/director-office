@@ -19,9 +19,17 @@ const (
 	CertificateMaxPrice = "certificate_max_price_cents"
 )
 
-// ShopLimit returns the latest value the manager set for a shop limit, in cents, and the seq of
-// the tool result that set it.
+// ShopLimit clamps the latest stored limit to the current Director ceiling.
+// Removing the ceiling or the tool disables sales using this limit.
 func ShopLimit(all []entry.Entry, name string) (cents int64, seq int, ok bool) {
+	p, active, err := InForce(all)
+	if err != nil || !active {
+		return 0, 0, false
+	}
+	ceiling, err := Cents(p.Tools[ShopLimitTool], name)
+	if err != nil {
+		return 0, 0, false
+	}
 	for i := len(all) - 1; i >= 0; i-- {
 		e := all[i]
 		if e["kind"] != "result" || e["action"] != toolPrefix+ShopLimitTool || e["outcome"] != "success" {
@@ -41,7 +49,7 @@ func ShopLimit(all []entry.Entry, name string) (cents int64, seq int, ok bool) {
 		if !isNum || n < 0 || n != float64(int64(n)) {
 			continue
 		}
-		return int64(n), i, true
+		return min(int64(n), ceiling), i, true
 	}
 	return 0, 0, false
 }

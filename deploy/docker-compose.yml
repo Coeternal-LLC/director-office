@@ -21,7 +21,7 @@ services:
       PHALA_READ_API_KEY: ${PHALA_READ_API_KEY}
       GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN}
       CLOUDFLARE_AUDIT_TOKEN: ${CLOUDFLARE_AUDIT_TOKEN}
-      CLOUDFLARE_ACCOUNT_ID: 30282fa5a197e3c174c2ac916311daa8
+      CLOUDFLARE_ACCOUNT_ID: d460eb5d690f004321c84010859576de
       # GitHub tokens (docs/github-tokens.md). The office creates its own GitHub App at
       # /github/app/setup and keeps the key sealed in the TEE; no setting holds the key.
       OFFICE_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network

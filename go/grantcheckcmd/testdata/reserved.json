@@ -1,0 +1,9 @@
+{
+  "policies": [
+    {
+      "effect": "allow",
+      "permission_groups": ["Billing Write", "Registrar Domains Admin", "Pages Write"],
+      "resources": {"com.cloudflare.api.account.{sites_account_id}": "*"}
+    }
+  ]
+}

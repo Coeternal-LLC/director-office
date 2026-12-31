@@ -278,10 +278,20 @@ func checkOperatorFields(w string, e entry.Entry) []string {
 func checkOperator(w string, ch []entry.Entry, reg *registry, signatures bool) []string {
 	var p []string
 	var prev any
+	var lastSigned time.Time
 	covered := -1 // highest seq covered by a signed attestation
 	coverAt := map[int]string{}
 	for i, e := range ch {
 		l := label(w, e)
+		// Imported history may predate its enclosing batch. Only signatures
+		// claim an operator key was active at a particular instant.
+		if len(Sigs(e)) > 0 {
+			at := recordedAt(e)
+			if at.IsZero() || at.Before(lastSigned) {
+				p = append(p, l+": missing or decreasing signed record time")
+			}
+			lastSigned = at
+		}
 		p = append(p, checkOperatorFields(w, e)...)
 		h, err := entry.BodyHash(e)
 		if err != nil {

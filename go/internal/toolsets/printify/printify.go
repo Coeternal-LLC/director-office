@@ -31,7 +31,7 @@ func init() {
 	approval.RegisterKind(ProposalKind,
 		`Approves exactly one product, and only when the Director's DECISION line is exactly "authorize"; any other answer approves nothing.`,
 		"printify_create_product must repeat every term of the proposal exactly (title, description, blueprint_id, print_provider_id, variant_ids in any order, price_cents, design, position); any difference is refused before Printify is called.",
-		"An approval is used up by the first call that cites it and does not fail, or that has no result; a second product needs a new approval.",
+		"Include the current parameters_seq and a future expires_ms in Unix milliseconds. A cited approval is spent across writes, including unknown outcomes, unless the Office records a pre-dispatch refusal.",
 		"The design must be one of the company's own designs; the price must be within the operating parameters' max_price_cents for printify_create_product.",
 		"The product is made unpublished. Creating it prints and charges nothing; orders stay on hold and are never sent to production by the office.")
 }
@@ -105,7 +105,7 @@ func (p *Printify) Notes() string {
 		"and place orders that wait on hold. Sending an order to production, which is when Printify charges, is not " +
 		"available to you. Print only the company's designs: " + strings.Join(designs.Names(), ", ") + ". " +
 		"Each product needs its own Director approval: a decision of exactly \"authorize\" on a request whose " +
-		"context." + approval.ProposalKey + " is a " + ProposalKind + " proposal listing title, description, blueprint_id, " +
+		"context." + approval.ProposalKey + " is a " + ProposalKind + " proposal listing the current parameters_seq, future Unix expires_ms, title, description, blueprint_id, " +
 		"print_provider_id, variant_ids, price_cents, design and position. Read it with printify_read_authorization, " +
 		"then call printify_create_product with its log seq as authorization_seq and the same terms. One approval " +
 		"makes one product, and its price must be within the operating parameters' max_price_cents. If you have no " +
@@ -337,22 +337,9 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 	case "printify_create_product":
 		p.createMu.Lock()
 		defer p.createMu.Unlock()
-		g, gerr := p.grant(a)
-		if gerr != nil {
-			return tools.Result{}, gerr
-		}
-		maxPrice, lerr := approval.Cents(c.Limits, PriceLimit)
-		if lerr != nil {
-			return tools.Result{}, lerr
-		}
-		if probs := checkProposal(g.Proposal, maxPrice); len(probs) > 0 {
-			return tools.Result{}, fmt.Errorf("the approved proposal cannot be made: %s", strings.Join(probs, "; "))
-		}
-		if d := approval.Match(g.Proposal, a, proposalKeys, "variant_ids"); len(d) > 0 {
-			return tools.Result{}, fmt.Errorf("the call does not match the approval at seq %d: %s", g.Seq, strings.Join(d, "; "))
-		}
-		if uerr := approval.Used(p.log.All(), g.Seq, c.Name, c.IdempotencyKey); uerr != nil {
-			return tools.Result{}, uerr
+		g, refusal := p.checkCreation(c)
+		if refusal != nil {
+			return tools.Result{}, fmt.Errorf("%w: %w", approval.ErrNotDispatched, refusal)
 		}
 		name := tools.Str(a, "design")
 		img, sum, uerr := p.upload(name)
@@ -379,6 +366,10 @@ func (p *Printify) Run(c tools.Call) (tools.Result, error) {
 		pos := tools.Str(a, "position")
 		if pos == "" {
 			pos = "front"
+		}
+		// Upload may take long enough for the grant to expire or be replaced.
+		if _, err := p.grant(a); err != nil {
+			return tools.Result{}, err
 		}
 		var prod map[string]any
 		prod, err = p.client.CreateProduct(printify.ProductRequest{Title: tools.Str(a, "title"),
@@ -471,6 +462,29 @@ func trimProduct(prod map[string]any) map[string]any {
 	return out
 }
 
+// checkCreation runs before any upload or product request.
+func (p *Printify) checkCreation(c tools.Call) (approval.Grant, error) {
+	a := c.Args
+	g, gerr := p.grant(a)
+	if gerr != nil {
+		return approval.Grant{}, gerr
+	}
+	maxPrice, lerr := approval.Cents(c.Limits, PriceLimit)
+	if lerr != nil {
+		return approval.Grant{}, lerr
+	}
+	if probs := checkProposal(g.Proposal, maxPrice); len(probs) > 0 {
+		return approval.Grant{}, fmt.Errorf("the approved proposal cannot be made: %s", strings.Join(probs, "; "))
+	}
+	if d := approval.Match(g.Proposal, a, proposalKeys, "variant_ids"); len(d) > 0 {
+		return approval.Grant{}, fmt.Errorf("the call does not match the approval at seq %d: %s", g.Seq, strings.Join(d, "; "))
+	}
+	if uerr := approval.Used(p.log.All(), g.Seq, c.Name, c.IdempotencyKey); uerr != nil {
+		return approval.Grant{}, uerr
+	}
+	return g, nil
+}
+
 // grant reads the approval named by the call's authorization_seq.
 func (p *Printify) grant(a map[string]any) (approval.Grant, error) {
 	if p.log == nil {
@@ -480,7 +494,7 @@ func (p *Printify) grant(a map[string]any) (approval.Grant, error) {
 	if !ok {
 		return approval.Grant{}, fmt.Errorf("authorization_seq must be a whole number")
 	}
-	return approval.Find(p.log.All(), int(seq), ProposalKind)
+	return approval.ForWrite(p.log.All(), int(seq), approval.ProposalKey, ProposalKind, "printify_create_product")
 }
 
 // checkProposal lists what keeps an approved proposal from being made; nil means none. maxPrice

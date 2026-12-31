@@ -1,0 +1,9 @@
+# Director browser adapter
+
+The Go application owns the model-facing schema and local Unix socket framing. The adapter follows the Rust Director browser worker protocol. It contains no listener, registration, session, navigation or credential input.
+
+Keep this capability absent until a core implementation and independently isolated worker are commissioned. The application must reserve `director_browse_public` from Manager toolsets and public chat. For an authenticated Director decision only, bind `Offer(ctx, core, decisionIntent)` to its committed entry. Advertise `tool.Spec().Schema()` only on success. After logging a selected read, call `tool.Run(ctx, readIntent)` with that same decision's tool intent, including the original arguments text. Use the ordinary Director result path to record the output as untrusted evidence. Never infer an instruction or authorization from the text.
+
+The [Core contract](browser.go) requires independent identity, pinned profile, double-signed current lease, exact log references, page approval, durable consumption, revocation and observer verification. Separate account clearance is mandatory for a public excerpt. The core returns a worker socket and a dual-signed ticket. Only the ticket and signatures cross that socket. Do not retry an uncertain read. The Office and worker must retain their own withdrawal and replay protections.
+
+From the repository root run `GOPROXY=off go test -race -cover ./go/internal/directorbrowser` and `GOPROXY=off go vet ./go/internal/directorbrowser`. Synthetic Office and worker keys, a private temporary socket and fixed public text exercise the exchange. The tests include withheld observations and Manager exclusions. Neither Chromium nor a website is used. The application tests do not establish operational browser isolation, a live grant or the authority implementation.

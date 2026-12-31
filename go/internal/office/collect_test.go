@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,4 +114,97 @@ func TestOpenRouterCalls(t *testing.T) {
 func jsonString(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+func TestCollectPrivateStorageAndPartialEvidence(t *testing.T) {
+	o, _ := newOffice(t, signer(t))
+	probe := &stubSource{}
+	blocked, err := o.Collect(probe)
+	if err != nil || probe.calls != 0 || blocked["outcome"] != "failure" {
+		t.Fatal("collection started without private storage")
+	}
+	reader, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Private = &PrivateFiles{Dir: t.TempDir(), Recipients: []age.Recipient{reader.Recipient()}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/actions/runs":
+			w.Write([]byte(`{"workflow_runs":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte("private-access-error"))
+		}
+	}))
+	defer srv.Close()
+	g := &collect.GitHub{Base: srv.URL, Token: "fixture", Repos: []string{"o/r"}, HTTP: srv.Client()}
+	row, err := o.Collect(g)
+	if err != nil || row["outcome"] != "unknown" {
+		t.Fatal("missing access treated as known", err)
+	}
+	logged := o.Store.All()[1]
+	ev := logged["evidence"].(map[string]any)
+	if len(ev["issues"].([]any)) != 5 || len(ev["fetches"].([]any)) != 6 || ev["cursor"] == nil {
+		t.Fatal("incomplete private evidence references")
+	}
+	if text, _ := jsonString(logged); strings.Contains(text, "private-access-error") {
+		t.Fatal("private response leaked")
+	}
+	data, err := os.ReadFile(o.Private.Path(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := priv.Open(data, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := priv.Check(file, logged); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	if len(file["responses"].([]any)) != 2 {
+		t.Fatal("identical bodies did not share an opening")
+	}
+}
+
+func TestCollectBoundOpenRouterAndNoDoubleCounting(t *testing.T) {
+	o, _ := newOffice(t, nil)
+	appendCall := func(base, id string) {
+		t.Helper()
+		if _, err := o.appendEntry(map[string]any{"kind": "intent", "role": "manager", "operation": "run", "action": "model test", "outcome": "pending", "system": "inference",
+			"model_call": map[string]any{"base_url": base, "response_id": id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const exact = "https://openrouter.ai/api/v1"
+	appendCall("https://fake-openrouter.ai/api/v1", "gen-private")
+	appendCall(exact, "gen-a")
+	appendCall(exact, "gen-a")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/key":
+			w.Write([]byte(`{"data":{"usage":0.1}}`))
+		case "/generation":
+			if r.URL.Query().Get("id") != "gen-a" {
+				t.Error("unauthorized generation fetch")
+			}
+			w.Write([]byte(`{"data":{"id":"gen-a","total_cost":0.1}}`))
+		default:
+			t.Error("unexpected endpoint")
+		}
+	}))
+	defer srv.Close()
+	src := &collect.OpenRouter{Base: srv.URL, Key: "fixture", HTTP: srv.Client(), Calls: o.OpenRouterCalls}
+	for i := 0; i < 2; i++ {
+		row, err := o.Collect(src)
+		if err != nil || row["outcome"] != "success" {
+			t.Fatal("failed generation collection", err)
+		}
+		ev := row["evidence"].(map[string]any)
+		generations := ev["summary"].(map[string]any)["generations"].(map[string]any)
+		if generations["count"] != float64(1-i) || len(ev["fetches"].([]any)) != 2-i {
+			t.Fatal("generation omitted or counted twice")
+		}
+		appendCall(exact, "gen-a")
+	}
 }

@@ -25,22 +25,24 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/staging-wake.yml
-    secrets:
-      PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
   run:
     needs: wake
-    if: ${{ !cancelled() && needs.wake.result != 'failure' }}
+    if: ${{ !cancelled() && ((inputs.office == 'production' && needs.wake.result == 'skipped') || (inputs.office == 'staging' && needs.wake.result == 'success')) }}
+    environment: ${{ inputs.office }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - env:
-          TOKEN: ${{ secrets.CLAUDE_TRIGGER_TOKEN }}
+          TOKEN: ${{ secrets[inputs.office == 'staging' && 'STAGING_CLAUDE_TRIGGER_TOKEN' || 'CLAUDE_TRIGGER_TOKEN'] }}
           SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
+          [[ -n "$TOKEN" && "$TOKEN" != *[[:space:]]* ]] || { echo "::error::missing caller credential"; exit 1; }
+          umask 077
+          trap 'rm -f out.json' EXIT
           url="$OFFICE_URL/collect"
+          [[ "$SOURCE" =~ ^[a-zA-Z0-9_-]*$ ]] || exit 1
           [ -n "$SOURCE" ] && url="$url?source=$SOURCE"
-          code=$(curl -s -o out.json -w '%{http_code}' --max-time 800 -X POST "$url" -H "Authorization: Bearer $TOKEN")
-          jq . out.json || cat out.json
-          { echo "### ${{ inputs.office }} collect: HTTP $code"; echo '```json'; jq . out.json 2>/dev/null || cat out.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          code=$(curl -qgs -o out.json -w '%{http_code}' --max-time 800 -X POST "$url" -H "Authorization: Bearer $TOKEN")
+          echo "Office returned HTTP $code" >> "$GITHUB_STEP_SUMMARY"
           [ "$code" = 200 ]

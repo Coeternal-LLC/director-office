@@ -1,25 +1,19 @@
 // Pure rules for the manager's egress and file paths, kept free of Workers APIs so they can be
 // tested with plain Node.
 
-/** The only host the proxy adds credentials for. Its handler also refuses token and member APIs. */
+/** Provider control is available only through independent Office actions. */
 export const CLOUDFLARE_API = "api.cloudflare.com";
 
 export type Decision =
   | { action: "deny"; reason: string }
-  | { action: "cloudflare" }
   | { action: "fetch" };
 
 /** Decides what happens to one outgoing request from the sandbox. */
 export function decide(allow: readonly string[], url: URL, method: string): Decision {
   const host = url.hostname.replace(/\.+$/, "").toLowerCase();
-  if (host === CLOUDFLARE_API) {
-    if (url.protocol !== "https:") return { action: "deny", reason: "the Cloudflare API only over HTTPS" };
-    // Defense in depth: the token template grants none of these, and the proxy refuses them too.
-    if (/\/(tokens|members|roles|memberships)(\/|$)/.test(url.pathname)) {
-      return { action: "deny", reason: `${url.pathname} is not open to the manager` };
-    }
-    void method;
-    return { action: "cloudflare" };
+  if (host === CLOUDFLARE_API) return { action: "deny", reason: "use a reviewed Office action" };
+  if (url.protocol !== "https:" || url.port || !["GET", "HEAD"].includes(method)) {
+    return { action: "deny", reason: "only HTTPS reads on port 443" };
   }
   if (allow.some((pattern) => matches(pattern, host))) return { action: "fetch" };
   return { action: "deny", reason: `${host} is not on the egress allowlist` };
@@ -88,4 +82,23 @@ export function cut(bytes: Uint8Array, max: number): { text: string; truncated: 
 /** The step key is the office's intent hash: 64 lowercase hex characters. */
 export function validStepKey(key: unknown): key is string {
   return typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
+}
+
+// Cancellation can leave a stream digest pending forever. Only a finished
+// digest and successful archive write count towards a step's completion.
+export async function finishRecord(
+  body: Promise<unknown>, save: (result: unknown, complete: boolean) => Promise<void>, timeoutMs=15_000,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(reject, timeoutMs); });
+    const result = await Promise.race([body,timeout]).then(
+      data => ({data,complete:true}),
+      () => ({data:{error:"incomplete transfer"},complete:false}));
+    await save(result.data, result.complete);
+  } catch {
+    // No completion increment. The step reports an incomplete archive.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
