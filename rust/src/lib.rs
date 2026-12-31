@@ -155,6 +155,7 @@ impl Core {
                 "wrong identity"
             );
         }
+        self.check_calendar_result_locked(&fields)?;
         let obj = fields.as_object_mut().context("entry fields")?;
         for key in [
             "schema",

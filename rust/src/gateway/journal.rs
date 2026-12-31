@@ -343,6 +343,17 @@ impl Core {
         Ok(rows)
     }
 
+    // Other manager tools that rely on this same signed journal can check
+    // the Director's current delegation without enabling supplier access.
+    pub(crate) fn manager_history_locked(&self) -> Result<(Vec<Entry>, approval::Parameters)> {
+        let rows = self.gateway_rows_locked()?;
+        let params = approval::in_force(&rows)?.context("missing manager delegation")?;
+        let charter = jcs::sha256(&fs::read(&self.charter)?);
+        current_grant(&rows, params.seq, approval::PARAMETERS, &charter)?;
+        ensure!(!replaced_since(&rows, params.seq), "manager replaced");
+        Ok((rows, params))
+    }
+
     pub(crate) fn gateway_validate(&self) -> Result<usize> {
         let _lock = self
             .lock

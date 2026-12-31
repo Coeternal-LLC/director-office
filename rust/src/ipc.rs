@@ -114,6 +114,7 @@ impl Session {
         let gate = || self.gateway.get().context("access off");
         match m.op.as_str() {
             "append" => self.core.record(a),
+            "calendar_tool" => self.core.calendar_tool(str(&a["intent_sha256"])),
             "read" => {
                 let (rows, length) = self.core.store.read_page(seq()?, 64, 8 << 20)?;
                 Ok(json!({"rows":rows,"length":length}))

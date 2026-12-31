@@ -43,6 +43,7 @@ import (
 	"github.com/Coeternal-LLC/director-office/go/internal/signing"
 	"github.com/Coeternal-LLC/director-office/go/internal/store"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
+	"github.com/Coeternal-LLC/director-office/go/internal/toolsets/compliance"
 )
 
 type server struct {
@@ -142,6 +143,12 @@ func newServer(cfg config.Config) (*server, error) {
 	conf := core.Config{Data: cfg.DataDir, Charter: cfg.CharterPath, Service: service, Checkpoint: os.Getenv("GATEWAY_STATE_DIR"), Bootstrap: os.Getenv("GATEWAY_BOOTSTRAP_HEAD")}
 	if dc.Available() {
 		conf.SignerSocket = cfg.DstackSocket
+	}
+	if os.Getenv("COMPLIANCE") == "on" {
+		if !dc.Available() {
+			return nil, fmt.Errorf("calendar tools require a signing Office")
+		}
+		service["compliance"] = true
 	}
 	if settings != nil {
 		if conf.Checkpoint == "" || !dc.Available() {
@@ -289,6 +296,9 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 		s.managerErr = "manager off: no toolset is on"
 	default:
 		for _, ts := range on {
+			if calendar, ok := ts.(*compliance.Toolset); ok {
+				calendar.UseCalendar(s.authority.CalendarTool)
+			}
 			if u, ok := ts.(tools.UsesLog); ok {
 				u.UseLog(s.office.Store)
 			}
