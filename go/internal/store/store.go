@@ -14,6 +14,7 @@ import (
 )
 
 type Store struct {
+	core    Authority
 	path    string
 	mu      sync.RWMutex
 	entries []entry.Entry
@@ -58,42 +59,64 @@ func Open(dir string) (*Store, error) {
 }
 
 func (s *Store) Last() entry.Entry {
+	e, _ := s.CheckedLast()
+	return e
+}
+func (s *Store) CheckedLast() (entry.Entry, error) {
+	if err := s.refresh(); err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if len(s.entries) == 0 {
-		return nil
+	if len(s.lines) == 0 {
+		return nil, nil
 	}
-	return s.entries[len(s.entries)-1]
+	return entry.Parse(s.lines[len(s.lines)-1])
 }
 
 func (s *Store) Len() int {
+	if s.refresh() != nil {
+		return 0
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return len(s.entries)
+	return len(s.lines)
 }
 
 func (s *Store) All() []entry.Entry {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return append([]entry.Entry(nil), s.entries...)
+	rows, _ := s.CheckedAll()
+	return rows
 }
 
 // Lines returns the stored bytes of entries from seq `from`, at most `limit` of them.
 func (s *Store) Lines(from, limit int) [][]byte {
+	lines, _, _ := s.Page(from, limit)
+	return lines
+}
+
+// Page returns bytes and the high-water mark from one checked snapshot.
+func (s *Store) Page(from, limit int) ([][]byte, int, error) {
+	if err := s.refresh(); err != nil {
+		return nil, 0, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if from < 0 || from >= len(s.lines) {
-		return nil
+	n := len(s.lines)
+	if from < 0 || from >= n {
+		return nil, n, nil
 	}
-	end := len(s.lines)
-	if limit > 0 && from+limit < end {
+	end := n
+	if limit > 0 && limit < n-from {
 		end = from + limit
 	}
-	return append([][]byte(nil), s.lines[from:end]...)
+	return copyLines(s.lines[from:end]), n, nil
 }
 
 // Append writes one sealed entry durably (fsync) before it counts as part of the log.
 func (s *Store) Append(e entry.Entry) error {
+	if s.core != nil {
+		return fmt.Errorf("authority owns this journal")
+	}
 	line, err := jcs.Encode(e)
 	if err != nil {
 		return err

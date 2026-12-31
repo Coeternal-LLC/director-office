@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	priv "github.com/Coeternal-LLC/director-office/go/internal/private"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/gateway"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
@@ -164,6 +166,8 @@ func (o *Office) appendP(fields map[string]any, part *priv.Part) (entry.Entry, e
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
 // intent and result entries.
 func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
+	o.managerMu.Lock()
+	defer o.managerMu.Unlock()
 	m, err := o.CurrentManager()
 	if err != nil {
 		return nil, nil, err
@@ -288,6 +292,8 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				runErr = fmt.Errorf("no such tool %q", name)
 			case paramErr != nil:
 				runErr = paramErr
+			case !o.managerDelegationCurrent(taskSeq, ti):
+				runErr = errors.New("manager replaced or operating parameters changed during task")
 			default:
 				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"]),
 					Limits: limits})
@@ -297,7 +303,11 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			pubOut, _, openings := tools.WithholdOpen(res.Output)
 			outcome, output := "success", map[string]any{"result": pubOut}
 			if runErr != nil {
-				outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				if errors.Is(runErr, gateway.ErrUnknown) {
+					outcome, output = "unknown", map[string]any{"error": gateway.ErrUnknown.Error()}
+				} else {
+					outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				}
 			}
 			tseq, _ := entry.Int(ti["seq"])
 			var amount any
@@ -413,4 +423,21 @@ func assistantTurn(msg map[string]any) map[string]any {
 		out["content"] = ""
 	}
 	return out
+}
+
+// A Manager can be replaced while the model is answering. Check the logged
+// task and the individual tool intent against the same current delegation.
+// The gateway rechecks its own authorization immediately before dispatch.
+func (o *Office) managerDelegationCurrent(taskSeq int, intent entry.Entry) bool {
+	rows := o.Store.All()
+	current, ok, err := approval.InForce(rows)
+	if !ok || err != nil || taskSeq < 0 || taskSeq >= len(rows) {
+		return false
+	}
+	in, _ := intent["input"].(map[string]any)
+	task, _ := rows[taskSeq]["input"].(map[string]any)
+	params, _ := task["operating_parameters"].(map[string]any)
+	id := entry.Str(task["manager_id"])
+	return in["parameters_seq"] == float64(current.Seq) && params["seq"] == float64(current.Seq) &&
+		id != "" && !o.Standing(id).Replaced
 }

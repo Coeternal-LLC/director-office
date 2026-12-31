@@ -5,14 +5,15 @@ comments change the compose hash). The image is pinned by digest; CI updates the
 to main changes the image's build inputs.
 
 ## Reproducing the image
-The image is one static Go binary, CA certificates and the charter, on `scratch`. The build image
-is pinned by digest, modules are pinned by `go.sum`, and the image is stamped with its build
-commit (the last commit that changed a build input), whose time sets every timestamp. So anyone
-can rebuild and get the digest the compose file pins:
+This branch builds a static Go application, the Rust authority, Caddy, its license,
+CA certificates and the charter on `scratch`. The two builders and Caddy release are
+pinned. Go and Rust dependencies use `go.sum` and `rust/Cargo.lock`. Rebuild the
+candidate image on Linux/amd64 with the most recent build input revision. The
+checked-in compose file continues to identify the previously deployed release.
 
 ```
 git checkout <commit>
-rev=$(git log -1 --format=%H -- go.mod go.sum cmd go charter deploy/Dockerfile .dockerignore)
+rev=$(git log -1 --format=%H -- go.mod go.sum cmd go rust/Cargo.toml rust/Cargo.lock rust/src charter deploy/Dockerfile .dockerignore)
 export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct $rev)
 docker buildx build --no-cache --provenance=false --sbom=false -f deploy/Dockerfile \
   --build-arg SERVICE_VERSION=$rev \

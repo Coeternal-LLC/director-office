@@ -5,3 +5,8 @@
 !go/
 !charter/
 **/*_test.go
+!rust/
+rust/*
+!rust/src/
+!rust/Cargo.toml
+!rust/Cargo.lock

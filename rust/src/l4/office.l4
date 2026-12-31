@@ -1,0 +1,27 @@
+GIVEN checks IS A LIST OF NUMBER
+      code IS A NUMBER
+GIVETH A BOOLEAN
+includesStatus checks code MEANS
+  CONSIDER checks
+  WHEN EMPTY THEN FALSE
+  WHEN head FOLLOWED BY tail THEN (head EQUALS code) OR includesStatus tail code
+
+-- Office Specification, Decisions and execution. Classifications route questions.
+-- Status codes: 0 missing, 1 verified, 2 contradicted, 3 failed check.
+needsSeparatePower MEANS splitRole OR independentRole
+ruleOpen MEANS (fixedIdentity AND (NOT knownPhase)) OR designOpen OR (applicableRule EQUALS 0)
+frozenChange MEANS fixedIdentity AND afterHandover
+powerMissing MEANS (power EQUALS 0) OR (needsSeparatePower AND (separatePower EQUALS 0))
+powerDenied MEANS (power EQUALS 2) OR (needsSeparatePower AND (separatePower EQUALS 2))
+evidenceMissing MEANS (includesStatus specificChecks 0) OR (eligibility EQUALS 0) OR (combinedAccess EQUALS 0) OR (conditions EQUALS 0) OR (restrictions EQUALS 0)
+failedCheck MEANS (includesStatus specificChecks 3) OR (applicableRule EQUALS 3) OR (power EQUALS 3) OR (needsSeparatePower AND (separatePower EQUALS 3)) OR (eligibility EQUALS 3) OR (combinedAccess EQUALS 3) OR (conditions EQUALS 3) OR (restrictions EQUALS 3)
+charterBar MEANS (includesStatus specificChecks 2) OR frozenChange OR powerDenied OR (applicableRule EQUALS 2) OR (eligibility EQUALS 2) OR (combinedAccess EQUALS 2) OR (conditions EQUALS 2)
+officeBar MEANS restrictions EQUALS 2
+mayContinue MEANS (NOT charterBar) AND (NOT officeBar) AND (NOT failedCheck) AND (NOT ruleOpen) AND (NOT powerMissing) AND (NOT evidenceMissing)
+#EVAL charterBar
+#EVAL officeBar
+#EVAL failedCheck
+#EVAL ruleOpen
+#EVAL powerMissing
+#EVAL evidenceMissing
+#EVAL mayContinue

@@ -1,0 +1,177 @@
+// Package core owns the private pipe to the one authority process.
+// JSON frames have correlated responses. There is no retry of a write when
+// the child exits, even if the caller never received the original response.
+package core
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/signing"
+)
+
+const maxFrame = 32 << 20
+
+var ErrDenied = errors.New("core refused request")
+var ErrLost = errors.New("core unavailable, reconcile before retry")
+
+type reply struct {
+	V     int
+	ID    uint64
+	OK    bool
+	Value json.RawMessage
+}
+type Client struct {
+	child   *exec.Cmd
+	send    sync.Mutex
+	in      io.WriteCloser
+	mu      sync.Mutex
+	next    uint64
+	pending map[uint64]chan reply
+	done    chan struct{}
+	stopped chan struct{}
+	once    sync.Once
+}
+type Config struct {
+	GatewaySecret string         `json:"gateway_secret,omitempty"`
+	Data          string         `json:"data"`
+	Charter       string         `json:"charter"`
+	Service       map[string]any `json:"service"`
+	SignerSocket  string         `json:"signer_socket,omitempty"`
+	Checkpoint    string         `json:"checkpoint,omitempty"`
+	Bootstrap     string         `json:"bootstrap,omitempty"`
+}
+
+func Open(config Config) (*Client, []signing.Key, error) {
+	path := os.Getenv("OFFICE_CORE")
+	if path == "" {
+		self, e := os.Executable()
+		if e != nil {
+			return nil, nil, e
+		}
+		path = filepath.Join(filepath.Dir(self), "office-core")
+	}
+	if !filepath.IsAbs(path) {
+		return nil, nil, errors.New("OFFICE_CORE must be absolute")
+	}
+	cmd := exec.Command(path)
+	cmd.Env = []string{}
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		input.Close()
+		return nil, nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	c := &Client{child: cmd, in: input, pending: make(map[uint64]chan reply), done: make(chan struct{}), stopped: make(chan struct{})}
+	go c.listen(output)
+	var keys []signing.Key
+	if err = c.Call("open", config, &keys); err != nil {
+		c.Close()
+		return nil, nil, err
+	}
+	return c, keys, nil
+}
+func (c *Client) listen(stream io.Reader) {
+	defer close(c.stopped)
+	defer c.child.Wait()
+	defer c.stop()
+	scanner := bufio.NewScanner(stream)
+	scanner.Buffer(make([]byte, 65536), maxFrame)
+	for scanner.Scan() {
+		var r reply
+		if json.Unmarshal(scanner.Bytes(), &r) != nil || r.V != 1 {
+			return
+		}
+		c.mu.Lock()
+		ch := c.pending[r.ID]
+		delete(c.pending, r.ID)
+		c.mu.Unlock()
+		if ch == nil {
+			return
+		}
+		ch <- r
+	}
+}
+func (c *Client) Alive() bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
+}
+func (c *Client) stop() { c.once.Do(func() { close(c.done); c.in.Close() }) }
+func (c *Client) Close() {
+	c.stop()
+	select {
+	case <-c.stopped:
+	case <-time.After(3 * time.Second):
+		_ = c.child.Process.Kill()
+		<-c.stopped
+	}
+}
+func (c *Client) Call(op string, args any, out any) error {
+	if !c.Alive() {
+		return ErrLost
+	}
+	ch := make(chan reply, 1)
+	c.mu.Lock()
+	c.next++
+	id := c.next
+	c.pending[id] = ch
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	packet, err := json.Marshal(map[string]any{"v": 1, "id": id, "op": op, "args": args})
+	if err != nil || len(packet) >= maxFrame {
+		return ErrDenied
+	}
+	timer := time.AfterFunc(3*time.Minute, func() { c.stop(); _ = c.child.Process.Kill() })
+	defer timer.Stop()
+	c.send.Lock()
+	_, err = c.in.Write(append(packet, '\n'))
+	c.send.Unlock()
+	if err != nil {
+		c.stop()
+		return ErrLost
+	}
+	select {
+	case <-c.done:
+		return ErrLost
+	case r := <-ch:
+		if !r.OK {
+			return ErrDenied
+		}
+		if out != nil && json.Unmarshal(r.Value, out) != nil {
+			c.stop()
+			return ErrLost
+		}
+		return nil
+	}
+}
+func (c *Client) Commit(e entry.Entry) (entry.Entry, error) {
+	var saved entry.Entry
+	err := c.Call("append", e, &saved)
+	return saved, err
+}
+func (c *Client) Read(from int) ([]entry.Entry, int, error) {
+	var result struct {
+		Rows   []entry.Entry
+		Length int
+	}
+	err := c.Call("read", map[string]any{"seq": from}, &result)
+	return result.Rows, result.Length, err
+}

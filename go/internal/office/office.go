@@ -55,6 +55,7 @@ type Office struct {
 	// GitHubNames: who may hold GitHub token grants (callers and Actions OIDC rule names).
 	GitHubNames []string
 	mu          sync.Mutex // one entry at a time keeps the chain linear
+	managerMu   sync.Mutex // serialize Manager tasks without holding the Office writer lock
 	// screen, when set, checks each finished entry before it is signed and stored. Set only while
 	// mu is held, by a public chat turn (see chat.go).
 	screen func(entry.Entry) error
@@ -92,10 +93,17 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 	for _, f := range entry.Fields {
 		e[f] = nil
 	}
-	prev := o.Store.Last()
+	prev, err := o.Store.CheckedLast()
+	if err != nil {
+		return nil, err
+	}
 	e["schema"], e["seq"] = entry.Schema, 0
 	if prev != nil {
-		e["seq"] = o.Store.Len()
+		n, ok := entry.Int(prev["seq"])
+		if !ok {
+			return nil, fmt.Errorf("invalid journal tip")
+		}
+		e["seq"] = n + 1
 		e["prev_entry_sha256"] = prev["entry_sha256"]
 	}
 	e["time"], e["recorded_at"], e["service"] = entry.Now(), entry.Now(), o.Service
@@ -111,6 +119,14 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 		return nil, err
 	}
 	pe := plain.(map[string]any)
+	// Bind the public, screened intent. External identifiers belong in its
+	// input or the result. The independent verifier checks the same value.
+	if pe["kind"] == "intent" && pe["input"] != nil {
+		pe["reference"], err = jcs.Hash(pe["input"])
+		if err != nil {
+			return nil, err
+		}
+	}
 	pe["entry_sha256"], pe["signatures"] = "", []any{}
 	if p := entry.CheckFields(pe); len(p) > 0 {
 		return nil, fmt.Errorf("refusing to write a malformed entry: %v", p)
@@ -120,11 +136,18 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 			return nil, err
 		}
 	}
-	if err := entry.Seal(pe, o.Signer); err != nil {
-		return nil, err
-	}
-	if err := o.Store.Append(pe); err != nil {
-		return nil, err
+	if o.Store.Managed() {
+		pe, err = o.Store.Commit(pe)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := entry.Seal(pe, o.Signer); err != nil {
+			return nil, err
+		}
+		if err := o.Store.Append(pe); err != nil {
+			return nil, err
+		}
 	}
 	if !part.Empty() && o.Private != nil {
 		file, _ := o.Guard.Clean(private.File("company", pe, part))

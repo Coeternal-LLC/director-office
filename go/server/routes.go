@@ -27,8 +27,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (s *server) health(w http.ResponseWriter, _ *http.Request) {
+	_, count, err := s.office.Store.Page(-1, 0)
+	if err != nil {
+		unavailable(w)
+		return
+	}
 	status, body := http.StatusOK, map[string]any{"ok": s.startupErr == "", "version": s.cfg.ServiceVersion,
-		"model": s.model.Describe(), "entries": s.office.Store.Len(), "signed": len(s.keys) > 0}
+		"model": s.model.Describe(), "entries": count, "signed": len(s.keys) > 0}
+	if s.gate != nil {
+		body["gateway"] = s.gate.Alive()
+	}
+	if (s.authority != nil && !s.authority.Alive()) || (s.gate != nil && !s.gate.Alive()) {
+		status, body["ok"] = 503, false
+	}
 	if s.startupErr != "" {
 		status, body["error"] = http.StatusServiceUnavailable, s.startupErr
 	}
@@ -64,21 +75,35 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
+	lines, count, err := s.office.Store.Page(from, limit)
+	if err != nil {
+		unavailable(w)
+		return
+	}
 	w.Header().Set("Content-Type", "application/jsonl")
-	w.Header().Set("X-Entry-Count", strconv.Itoa(s.office.Store.Len()))
-	for _, line := range s.office.Store.Lines(from, limit) {
+	w.Header().Set("X-Entry-Count", strconv.Itoa(count))
+	for _, line := range lines {
 		w.Write(append(line, '\n'))
 	}
 }
 
 func (s *server) latest(w http.ResponseWriter, _ *http.Request) {
-	n := s.office.Store.Len()
-	if n == 0 {
+	last, err := s.office.Store.CheckedLast()
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if last == nil {
 		http.Error(w, `{"detail":"no entries yet"}`, http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(s.office.Store.Lines(n-1, 1)[0])
+	b, err := jcs.Encode(last)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	w.Write(b)
 }
 
 func (s *server) decide(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +136,12 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"detail": `body must be {"question": string, "context": object}`})
 		return
+	}
+	if proposal, ok := ctx["proposal"].(map[string]any); ok && (proposal["kind"] == "gateway_grant" || proposal["kind"] == "gateway_revoke") {
+		if s.gate == nil || s.authority.Call("gateway_check", proposal, nil) != nil {
+			writeJSON(w, 422, map[string]any{"detail": "invalid gateway proposal"})
+			return
+		}
 	}
 	intent, result, err := s.office.Decide(caller, map[string]any{"question": q, "context": ctx})
 	if err != nil {
@@ -296,8 +327,14 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func (s *server) routes() *http.ServeMux {
+func unavailable(w http.ResponseWriter) {
+	writeJSON(w, 503, map[string]any{"ok": false, "detail": "Office journal unavailable"})
+}
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /gateway/scopes", s.gatewayRoute)
+	mux.HandleFunc("GET /gateway/outstanding", s.gatewayRoute)
+	mux.HandleFunc("POST /gateway/reconcile", s.gatewayRoute)
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /identity", s.identity)
 	mux.HandleFunc("GET /entries", s.entries)
@@ -323,7 +360,13 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	s.cardRoutes(mux)
 	s.chatRoutes(mux)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.authority != nil && !s.authority.Alive() {
+			unavailable(w)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // privateInfo says whether entries' private files are being written, and to whom.

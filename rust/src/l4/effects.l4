@@ -1,0 +1,11 @@
+-- Six stipulated later rulings, only after evidence of the external event.
+GIVEN eventKind IS A STRING
+      forbidden IS A BOOLEAN
+GIVETH A STRING
+effectOf eventKind forbidden MEANS
+  IF NOT forbidden THEN "open"
+  ELSE IF eventKind EQUALS "signed_amendment_published" OR eventKind EQUALS "appointment_recorded" OR eventKind EQUALS "unrestricted_grant_issued" THEN "void"
+       ELSE IF eventKind EQUALS "confidential_information_received" THEN "breach"
+            ELSE IF eventKind EQUALS "signed_agreement_received" THEN "internal_authority_absent"
+                 ELSE IF eventKind EQUALS "funds_debited" THEN "unauthorized_payment"
+                      ELSE "open"

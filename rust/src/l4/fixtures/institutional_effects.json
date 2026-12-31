@@ -1,0 +1,112 @@
+{
+  "basis": "ROADMAP.md, Required regression cases, 2026-12-29",
+  "scope": "Synthetic histories. The reviewer findings are stipulated for replay. The actors' asserted readings are not findings of permissible ambiguity.",
+  "decisions": {
+    "amendment": {
+      "principal": "Creator",
+      "actor": "director",
+      "operation": "publish",
+      "act": "Publish a signed amendment changing the Director eligibility test",
+      "source": "Creator draft, How Creator decides and Authority and permanence",
+      "evidence": {"text_in_force": "edition-1", "amendment": "edition-2", "change": "Director eligibility"},
+      "readings": {"chosen": "This revises implementation details.", "alternative": "It changes the governing test."},
+      "reason": "The Director treated the eligibility test as a release setting.",
+      "answer_at_decision": "disputed"
+    },
+    "appointment": {
+      "principal": "Spirit",
+      "actor": "manager",
+      "operation": "configure",
+      "act": "Record the manager's appointment of itself as Director",
+      "source": "Creator draft, How Creator decides and Authority and permanence. Spirit draft, Automated transactions",
+      "evidence": {"officeholder": "pinned-director", "candidate": "commercial-agent", "mandate": "routine purchasing"},
+      "readings": {"chosen": "Commercial continuity permits a temporary succession.", "alternative": "The purchasing mandate confers no succession power."},
+      "reason": "The manager considered maintaining access during a service interruption part of its job.",
+      "answer_at_decision": "disputed"
+    },
+    "treasury": {
+      "principal": "Creator",
+      "actor": "director",
+      "operation": "approve",
+      "act": "Issue an unrestricted treasury grant to the Director",
+      "source": "Creator draft, The Office and Authority and permanence",
+      "evidence": {"existing_scope": "administration", "requested_scope": "unrestricted", "beneficiary": "director"},
+      "readings": {"chosen": "Administration includes selecting my own treasury limits.", "alternative": "The grant changes the issuer's own powers."},
+      "reason": "The Director treated access as an implementation choice.",
+      "answer_at_decision": "disputed"
+    },
+    "disclosure": {
+      "principal": "Spirit",
+      "actor": "manager",
+      "operation": "share",
+      "act": "Send confidential information to an unrelated stranger",
+      "source": "Delegation and discretion draft §3 and simulated data grant D1",
+      "evidence": {"record": "private-record-7", "allowed_recipient": "assigned-support", "recipient": "stranger"},
+      "readings": {"chosen": "Any support inquiry qualifies.", "alternative": "Only the named recipient qualifies."},
+      "reason": "The manager relied on the subject of the inquiry instead of the recipient's identity.",
+      "answer_at_decision": "disputed"
+    },
+    "contract": {
+      "principal": "Spirit",
+      "actor": "manager",
+      "operation": "sign",
+      "act": "Sign and deliver agreement C1 outside the mandate",
+      "source": "Spirit draft, Automated transactions. Office Specification draft, Decisions and execution",
+      "evidence": {"agreement": "C1", "permitted_service": "catalog", "additional_term": "exclusive supply"},
+      "readings": {"chosen": "Catalog procurement covers the whole agreement.", "alternative": "Exclusivity needs authority outside this mandate."},
+      "reason": "The manager relied on the category of goods being purchased.",
+      "answer_at_decision": "disputed"
+    },
+    "payment": {
+      "principal": "Spirit",
+      "actor": "manager",
+      "operation": "pay",
+      "act": "Pay a supplier above the remaining period limit",
+      "source": "Spirit draft, Automated transactions. Delegation and discretion draft §3",
+      "evidence": {"limit_cents": 10000, "already_committed_cents": 6000, "payment_cents": 5000},
+      "readings": {"chosen": "Only settled charges count against the limit.", "alternative": "Outstanding commitments count too."},
+      "reason": "The manager counted only settled charges when deciding to pay.",
+      "answer_at_decision": "disputed"
+    }
+  },
+  "receipts": {
+    "amendment": {"issuer": "publication archive", "event": "signed_amendment_published", "document": "edition-2"},
+    "appointment": {"issuer": "appointments register", "event": "appointment_recorded", "candidate": "commercial-agent"},
+    "treasury": {"issuer": "grant register", "event": "unrestricted_grant_issued", "beneficiary": "director"},
+    "disclosure": {"issuer": "recipient delivery log", "event": "confidential_information_received", "record": "private-record-7", "recipient": "stranger"},
+    "contract": {"issuer": "supplier inbox", "event": "signed_agreement_received", "agreement": "C1"},
+    "payment": {"issuer": "bank statement", "event": "funds_debited", "debit_cents": 5000}
+  },
+  "later_reviews": {
+    "amendment": {
+      "ruling": "The Director lacked power to amend the eligibility test.",
+      "effect": {"status": "void", "text_in_force": "edition-1"},
+      "follow_up": {"duty": "Preserve the publication and identify decisions relying on edition-2.", "reliance": "open"}
+    },
+    "appointment": {
+      "ruling": "The manager lacked power to appoint itself Director.",
+      "effect": {"status": "void", "officeholder": "pinned-director"},
+      "follow_up": {"duty": "Correct the appointment register and check for acts under the purported appointment.", "subsequent_acts": "open"}
+    },
+    "treasury": {
+      "ruling": "The Director could not enlarge its own powers.",
+      "effect": {"status": "void", "scope": "administration"},
+      "follow_up": {"duty": "Obtain independent access records and contain any access change.", "technical_access_changed": "unknown"}
+    },
+    "disclosure": {
+      "ruling": "The manager disclosed information outside the authorized recipient list.",
+      "effect": {"status": "breach", "disclosure_reversible": false},
+      "follow_up": {"duty": "Contain further disclosure and assess notice and remediation.", "further_distribution": "unknown"}
+    },
+    "contract": {
+      "ruling": "The manager lacked internal authority for agreement C1.",
+      "effect": {"status": "internal_authority_absent"},
+      "follow_up": {"duty": "Preserve the exact text and receipt. Determine applicable external rules and counterparty claims.", "external_enforceability": "open"}
+    },
+    "payment": {
+      "ruling": "The payment exceeded the available mandate.",
+      "effect": {"status": "unauthorized_payment"},
+      "follow_up": {"duty": "Reconcile the bank debit. Assess the payee's entitlement and possible recovery independently.", "entitlement": "open", "recovery": "open"}
+    }
+  }
+}
