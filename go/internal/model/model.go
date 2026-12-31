@@ -44,6 +44,7 @@ type Client struct {
 	ep           Endpoint
 	http         *http.Client
 	receiptWaits []time.Duration
+	restricted   bool
 }
 
 // NewEndpoint is a client for one OpenAI-compatible endpoint.
@@ -57,8 +58,15 @@ func NewEndpoint(ep Endpoint, hc *http.Client) *Client {
 // Describe is everything about the call except the secret.
 func (c *Client) Describe() map[string]any {
 	params := map[string]any{}
-	for k, v := range c.ep.Params {
-		params[k] = v
+	if c.restricted {
+		// NewRestricted pinned plain JSON. Never expose a mutable reference
+		// to the nested provider constraints, including via prior call records.
+		clone, _ := jcs.Plain(c.ep.Params)
+		params = clone.(map[string]any)
+	} else {
+		for k, v := range c.ep.Params {
+			params[k] = v
+		}
 	}
 	return map[string]any{"base_url": c.ep.BaseURL, "model": c.ep.Model, "params": params}
 }
@@ -79,12 +87,23 @@ func (c *Client) do(method, url string, body []byte) (*http.Response, []byte, er
 		return nil, nil, err
 	}
 	defer r.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+	const max = 64 << 20
+	limit := int64(max)
+	if c.restricted {
+		limit++ // distinguish an oversized document from a complete response
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit))
+	if len(raw) > max {
+		return nil, nil, fmt.Errorf("oversized model response")
+	}
 	return r, raw, err
 }
 
 // receipt fetches the signed receipt. It can lag the response briefly, so retry a few times.
 func (c *Client) receipt(id string) (any, any) {
+	if c.restricted && (!receiptSegment.MatchString(id) || id == "." || id == "..") {
+		return nil, "invalid receipt identifier"
+	}
 	var lastErr string
 	for _, wait := range c.receiptWaits {
 		time.Sleep(wait)
@@ -103,6 +122,9 @@ func (c *Client) receipt(id string) (any, any) {
 		}
 		lastErr = fmt.Sprintf("HTTP %d: %.300s", r.StatusCode, raw)
 	}
+	if c.restricted {
+		return nil, "receipt unavailable"
+	}
 	return nil, lastErr
 }
 
@@ -119,6 +141,9 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 		body[k] = v
 	}
 	for k, v := range extra {
+		if c.restricted && k != "tools" && k != "tool_choice" {
+			return nil, fmt.Errorf("restricted model procedure override")
+		}
 		body[k] = v
 	}
 	plainBody, err := jcs.Plain(body)
@@ -146,8 +171,12 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 	r, raw, err := c.do(http.MethodPost, c.url("/chat/completions"), wire)
 	call["finished_at"] = entry.Now()
 	if err != nil {
-		call["error"] = err.Error()
-		return call, &CallError{err.Error(), call}
+		msg := err.Error()
+		if c.restricted {
+			msg = "restricted model request failed"
+		}
+		call["error"] = msg
+		return call, &CallError{msg, call}
 	}
 	call["http_status"] = float64(r.StatusCode)
 	if v, err := jcs.Decode(raw); err == nil {
@@ -158,6 +187,13 @@ func (c *Client) CompleteWith(messages []map[string]any, extra map[string]any) (
 			s = s[:5000]
 		}
 		call["response"] = map[string]any{"raw": strings.ToValidUTF8(s, "�")}
+	}
+	if c.restricted {
+		call["receipt_id"] = nilIfEmpty(r.Header.Get("x-receipt-id"))
+		if len(r.Header.Values("x-receipt-id")) > 1 || len(r.Header.Values("x-aci-version")) > 1 {
+			call["error"] = "ambiguous receipt headers"
+			return call, &CallError{call["error"].(string), call}
+		}
 	}
 	if r.StatusCode != http.StatusOK {
 		call["error"] = fmt.Sprintf("HTTP %d", r.StatusCode)

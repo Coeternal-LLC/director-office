@@ -30,9 +30,11 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/go/internal/collect"
 	"github.com/Coeternal-LLC/director-office/go/internal/config"
+	"github.com/Coeternal-LLC/director-office/go/internal/core"
 	"github.com/Coeternal-LLC/director-office/go/internal/dstack"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/eth"
+	"github.com/Coeternal-LLC/director-office/go/internal/gateway"
 	"github.com/Coeternal-LLC/director-office/go/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
@@ -43,13 +45,12 @@ import (
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
 )
 
-// Key derivation domain for the Ed25519 entry signing key. Changing it changes the key.
-const entrySigningDomain = "coeternal/company/entry-signing/v1"
-
 type server struct {
+	authority  *core.Client
+	gate       *gateway.Gateway
 	cfg        config.Config
 	office     *office.Office
-	model      *model.Client
+	model      office.Model
 	app        map[string]any
 	keys       []signing.Key
 	startupErr string // set when the office cannot sign inside a TEE; /decide is refused
@@ -125,43 +126,46 @@ func evidence(dc *dstack.Client, keys []signing.Key, accounts []any, app map[str
 }
 
 func newServer(cfg config.Config) (*server, error) {
-	st, err := store.Open(cfg.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("opening company log: %w", err)
-	}
 	dc := dstack.New(cfg.DstackSocket)
-	s := &server{cfg: cfg, model: directorModel(cfg), app: appInfo(dc)}
-	// The office's own secrets never enter an entry or a private file.
+	director, err := configuredDirector(cfg, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{cfg: cfg, model: director, app: appInfo(dc)}
 	guard := &private.Guard{}
 	guard.AddEnv(os.Environ())
-	var signer *signing.Signer
+	settings, err := gateway.Load(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	service := map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}
+	conf := core.Config{Data: cfg.DataDir, Charter: cfg.CharterPath, Service: service, Checkpoint: os.Getenv("GATEWAY_STATE_DIR"), Bootstrap: os.Getenv("GATEWAY_BOOTSTRAP_HEAD")}
 	if dc.Available() {
-		signer, err = func() (*signing.Signer, error) {
-			seed, err := dc.GetKey(entrySigningDomain, "ed25519")
-			if err != nil {
-				return nil, err
-			}
-			guard.AddBytes(seed)
-			slhPath := filepath.Join(cfg.DataDir, "keys", signing.SLHDSA+".sk")
-			slh, err := signing.LoadOrCreateSLHKey(slhPath)
-			if err != nil {
-				return nil, err
-			}
-			if b, err := os.ReadFile(slhPath); err == nil {
-				guard.AddBytes(b)
-			}
-			return signing.NewSigner(seed, slh)
-		}()
-		if err != nil {
-			s.startupErr = "cannot set up entry signing in the TEE: " + err.Error()
-			log.Print(s.startupErr)
+		conf.SignerSocket = cfg.DstackSocket
+	}
+	if settings != nil {
+		if conf.Checkpoint == "" || !dc.Available() {
+			return nil, fmt.Errorf("gateway requires a signed Office and a checkpoint")
 		}
+		service["gateway"] = settings.Routes()
+		conf.GatewaySecret = settings.BootstrapSecret()
+		settings.Protect(func(v string) { guard.Add(v) })
 	}
-	if signer != nil {
-		s.keys = signer.PublicKeys()
+	s.authority, s.keys, err = core.Open(conf)
+	if err != nil {
+		return nil, fmt.Errorf("Office authority startup: %w", err)
 	}
-	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Signer: signer, Guard: guard,
-		Service: map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}}
+	initialized := false
+	defer func() {
+		if !initialized {
+			s.close()
+		}
+	}()
+	st, err := store.FromCore(s.authority)
+	if err != nil {
+		return nil, err
+	}
+	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Guard: guard, Service: service}
 	if rs, names, err := private.LoadRecipients(cfg.RecipientsPath); err != nil {
 		s.privateErr = "private files off, so withheld values are not kept: " + err.Error()
 		log.Print(s.privateErr)
@@ -189,12 +193,6 @@ func newServer(cfg config.Config) (*server, error) {
 	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
 	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
 		log.Printf("cards: off: %s", s.cardsOff)
-	} else if s.cards.Printer != nil {
-		go func() { // print orders a stop left unplaced
-			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
-				log.Printf("cards: placed %d pending print orders: %v", n, err)
-			}
-		}()
 	}
 	accounts := append([]any{}, s.tsAccounts...)
 	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
@@ -219,6 +217,34 @@ func newServer(cfg config.Config) (*server, error) {
 			s.attestErr = err.Error()
 			log.Printf("startup attestation failed: %v", err)
 		}
+	}
+	if s.attestErr != "" {
+		return nil, fmt.Errorf("startup attestation failed")
+	}
+	if settings != nil {
+		s.gate, err = settings.Serve(&access{client: s.authority, config: settings})
+		if err != nil {
+			return nil, err
+		}
+		outstanding, err := s.gate.Outstanding()
+		if err != nil {
+			return nil, err
+		}
+		if len(outstanding) > 0 {
+			go func() {
+				for _, n := range outstanding {
+					_, _ = s.gate.Reconcile(n)
+				}
+			}()
+		}
+	}
+	initialized = true
+	if s.startupErr == "" && s.cards != nil && s.cards.Printer != nil {
+		go func() { // print orders a stop left unplaced
+			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
+				log.Printf("cards: placed %d pending print orders: %v", n, err)
+			}
+		}()
 	}
 	return s, nil
 }
@@ -248,23 +274,6 @@ func (s *server) giveKeys(on []tools.Toolset) []tools.Toolset {
 	return kept
 }
 
-// directorModel is the Director's model client, from the office settings.
-func directorModel(cfg config.Config) *model.Client {
-	params := map[string]any{
-		"reasoning_effort": cfg.ReasoningEffort,
-		"max_tokens":       float64(cfg.MaxTokens),
-		"temperature":      cfg.Temperature,
-		"seed":             float64(cfg.Seed),
-	}
-	if cfg.ModelProvider != nil {
-		params["provider"] = cfg.ModelProvider
-	}
-	return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ModelBaseURL, APIKey: cfg.ModelAPIKey, Model: cfg.ModelName,
-		Params: params, Timeout: cfg.ModelTimeout}, nil)
-}
-
-// setUpManager builds the toolsets that are on and, if there are any and a manager key is set,
-// the manager. Toolsets register themselves; the toolset_*.go files in this directory import them.
 func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	on, off, err := tools.Build(env)
 	s.toolsetsOff = off
@@ -336,6 +345,25 @@ func (s *server) anchorLoop() {
 }
 
 func Main() {
+	if len(os.Args) == 2 && os.Args[1] == "--gateway-child" {
+		if err := gateway.RunChild(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--no-fulfillment" {
+			log.Fatal("usage: director-office [--no-fulfillment]")
+		}
+		for _, name := range []string{"PRINTIFY_API_TOKEN", "PRINTFUL_API_KEY", "PRINTIFY_SHOP_ID", "PRINTIFY_MANUAL_APPROVAL", "TEST_SHIP_TO", "DESIGN_OPENROUTER_KEY", "DESIGN_MODEL", "COMPUTER_TOKEN"} {
+			if err := os.Unsetenv(name); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := os.Setenv("CARDS_PRINT", "off"); err != nil {
+			log.Fatal(err)
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -344,6 +372,7 @@ func Main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer s.close()
 	if s.office.Anchorer != nil {
 		log.Printf("anchoring to %s from %s every %s", office.ChainName(cfg.AnchorChainID),
 			s.office.Anchorer.Account.Hex(), cfg.AnchorInterval)
@@ -364,7 +393,7 @@ func Main() {
 // as the manager's OpenRouter key. A source without its key is left out.
 func collectSources(cfg config.Config, getenv func(string) string, o *office.Office, appID any) []collect.Source {
 	var out []collect.Source
-	if cfg.ManagerAPIKey != "" && strings.Contains(cfg.ManagerBaseURL, "openrouter.ai") {
+	if cfg.ManagerAPIKey != "" && collect.IsOpenRouter(cfg.ManagerBaseURL) {
 		out = append(out, &collect.OpenRouter{Base: cfg.ManagerBaseURL, Key: cfg.ManagerAPIKey, Calls: o.OpenRouterCalls})
 	}
 	list := func(name, def string) []string {

@@ -16,13 +16,14 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 )
 
 // MaxBody is the most of a response kept; a longer one is cut and marked truncated.
@@ -32,49 +33,6 @@ const MaxBody = 8 << 20
 type Response struct {
 	Body     []byte
 	Evidence map[string]any // public: endpoint, time, status, TLS chain, response hash and size
-}
-
-// Get fetches url with the given headers. Header values are never recorded, only their names.
-func Get(hc *http.Client, rawURL string, header http.Header) (*Response, error) {
-	if hc == nil {
-		hc = &http.Client{Timeout: time.Minute}
-	}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	for k, vs := range header {
-		for _, v := range vs {
-			req.Header.Add(k, v)
-		}
-	}
-	req.Header.Set("User-Agent", "coeternal-director-office")
-	started := entry.Now()
-	r, err := hc.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
-	if err != nil {
-		return nil, err
-	}
-	truncated := len(body) > MaxBody
-	if truncated {
-		body = body[:MaxBody]
-	}
-	sum := sha256.Sum256(body)
-	u, _ := url.Parse(rawURL)
-	endpoint := u.Scheme + "://" + u.Host + u.Path // query strings can carry ids; kept in the private file
-	var names []any
-	for k := range header {
-		names = append(names, k)
-	}
-	ev := map[string]any{"endpoint": endpoint, "method": "GET", "started_at": started, "finished_at": entry.Now(),
-		"http_status": float64(r.StatusCode), "response_sha256": hex.EncodeToString(sum[:]),
-		"response_bytes": float64(len(body)), "truncated": truncated, "request_header_names": names,
-		"tls": TLSEvidence(r.TLS)}
-	return &Response{Body: body, Evidence: ev}, nil
 }
 
 // TLSEvidence describes the connection: version, cipher suite, and the server's certificate chain
@@ -97,6 +55,7 @@ func TLSEvidence(cs *tls.ConnectionState) any {
 // Record is what one collection run produces for one source: the fetches, a summary that names
 // no one, and the cursor to start from next time.
 type Record struct {
+	Issues    []string // non-fatal coverage gaps, even where some evidence was collected
 	Source    string
 	System    string // e.g. "OpenRouter"
 	Responses []*Response
@@ -115,13 +74,56 @@ type Source interface {
 	Collect(cursor any) (*Record, error)
 }
 
-// CertainOK says whether a response was a 2xx.
+// CertainOK requires a complete 2xx response.
 func CertainOK(r *Response) bool {
 	s, _ := entry.Int(r.Evidence["http_status"])
-	return s >= 200 && s < 300
+	return s >= 200 && s < 300 && r.Evidence["truncated"] == false
 }
 
 // Errorf wraps a failed fetch for a summary.
 func Errorf(r *Response) error {
+	if r.Evidence["truncated"] != false {
+		return errors.New("truncated response")
+	}
 	return fmt.Errorf("HTTP %v from %v", r.Evidence["http_status"], r.Evidence["endpoint"])
 }
+
+// Archive every observed HTTP response, even when its status or contents
+// prevent advancing the cursor.
+func (rec *Record) fetch(client *http.Client, target string, headers http.Header) (*Response, error) {
+	r, err := Get(client, target, headers)
+	if err != nil {
+		return nil, err
+	}
+	rec.Responses = append(rec.Responses, r)
+	if !CertainOK(r) {
+		return r, Errorf(r)
+	}
+	return r, nil
+}
+
+func (r *Response) data() any {
+	if !utf8.Valid(r.Body) {
+		return nil
+	}
+	v, err := jcs.Decode(r.Body)
+	if err != nil {
+		return nil
+	}
+	return v
+}
+
+func object(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func fields(m map[string]any, keys ...string) map[string]any {
+	out := make(map[string]any, len(keys))
+	for _, key := range keys {
+		out[key] = m[key]
+	}
+	return out
+}
+
+func isString(v any) bool { _, ok := v.(string); return ok }

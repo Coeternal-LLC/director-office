@@ -96,7 +96,7 @@ func (c *Cards) printOrder(id string, s *stripe.Session) error {
 		input["ship_to"], part = marker, &priv.Part{Openings: []map[string]any{opening}}
 	}
 	intent, err := c.Office.appendP(map[string]any{"kind": "intent", "operation": "create", "action": CardPrintAction,
-		"role": "service", "system": printSystem, "via": c.Printer.Host(), "outcome": "pending", "reference": id,
+		"role": "service", "system": printSystem, "via": c.Printer.Host(), "outcome": "pending",
 		"refers_to": follows, "input": input}, part)
 	if err != nil {
 		return err

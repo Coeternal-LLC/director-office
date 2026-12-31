@@ -3,10 +3,12 @@ package office
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/approval"
+	"github.com/Coeternal-LLC/director-office/go/internal/directorbrowser"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
@@ -107,6 +109,24 @@ func (o *Office) toolDocs(prop map[string]any) map[string]any {
 					d["limits_enforced_by_code"] = s.Limits
 				}
 				docs[s.Name] = d
+			}
+		}
+	}
+	if routes, ok := o.Service["gateway"].(map[string]any); ok {
+		for name, key := range map[string]string{"gateway_catalog": "catalog", "gateway_draft": "draft"} {
+			if _, requested := named[name]; !requested {
+				if !slices.Contains(omitted, name) {
+					omitted = append(omitted, name)
+				}
+				continue
+			}
+			docs[name] = map[string]any{
+				"system": "signed supplier gateway", "scope": routes[key],
+				"limits_enforced_by_code": map[string]string{
+					"scope_sha256":   "exact configured route digest",
+					"manager_sha256": "SHA-256 of the assigned bearer",
+				},
+				"effect": "Only a subsequent signed gateway_grant can enable this route. New operating parameters retire all previous gateway grants.",
 			}
 		}
 	}
@@ -226,14 +246,18 @@ func (o *Office) directorTools(decisionSeq int) []directorTool {
 			}},
 	}
 	ts = append(ts, o.auditTools(decisionSeq)...)
-	own := map[string]bool{}
+	// A Manager plugin must never act as the Director’s browser, even when
+	// no independently granted browser tool is present.
+	own := map[string]bool{directorbrowser.Name: true}
 	for _, t := range ts {
 		own[t.spec.Name] = true
 	}
 	if o.Manager != nil {
 		for _, set := range o.Manager.Toolsets {
 			for _, s := range set.Specs() {
-				if s.Operation != "read" || own[s.Name] {
+				// The gateway needs a signed Manager intent. A Director call
+				// already owns the Office writer lock and must never re-enter it.
+				if s.Operation != "read" || own[s.Name] || s.Name == "gateway_catalog" {
 					continue // write tools are never offered; a name the office's own tools use keeps the office's
 				}
 				set, s := set, s
