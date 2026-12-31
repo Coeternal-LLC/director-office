@@ -1,5 +1,5 @@
-//! Offline compliance calendar. Input dates and obligations are supplied records,
-//! not verified legal conclusions. No external requests, issues or assignments.
+//! Compliance calendar for offline inspection and signed manager tools.
+//! Dates and obligations come from supplied records. No external effects.
 use std::collections::BTreeMap;
 
 use crate::{approval, entry, str};
@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use serde_json::{Value, json};
 
+mod manager;
 #[cfg(test)]
 mod tests;
 
@@ -22,10 +23,11 @@ const FIELDS: [&str; 10] = [
     "proof",
     "notes",
 ];
-const CALENDAR_ACTIONS: [&str; 4] = [
+const CALENDAR_ACTIONS: [&str; 5] = [
     "add_obligation",
     "update_obligation",
     "record_proof",
+    "claim_evidence",
     "list_obligations",
 ];
 fn valid_id(id: &str) -> bool {
@@ -118,11 +120,20 @@ fn normalize(fields: &Value, today: Option<NaiveDate>) -> Result<Value> {
     Ok(o)
 }
 
+#[derive(Clone, Copy)]
+enum View {
+    Offline,
+    Manager,
+}
+
 struct Item {
     fields: Value,
     seeded: bool,
     retired: bool,
     proofs: Vec<Value>,
+    claims: Vec<Value>,
+    // A later edit that restores old terms must not reactivate old claims.
+    current_claim_start: usize,
     changes: Vec<Value>,
 }
 
@@ -148,11 +159,25 @@ impl Item {
         .map(Some)
     }
 
-    fn row(&self, today: NaiveDate) -> Result<Value> {
+    fn row(&self, today: NaiveDate, view: View) -> Result<Value> {
         let mut row = self.fields.clone();
         row["origin"] = if self.seeded { "seed" } else { "manager" }.into();
         row["proofs"] = json!(self.proofs);
-        row["changes"] = json!(self.changes);
+        let (earlier, current) = self.claims.split_at(self.current_claim_start);
+        match view {
+            View::Offline => {
+                row["current_claims"] = json!(current);
+                row["earlier_claims"] = json!(earlier);
+                row["changes"] = json!(self.changes);
+            }
+            View::Manager => {
+                row["current_claim_count"] = current.len().into();
+                row["earlier_claim_count"] = earlier.len().into();
+                if let Some(last) = current.last() {
+                    row["latest_current_claim"] = last.clone();
+                }
+            }
+        }
         row["status"] = if let Some(next) = self.next()? {
             let lead = row["lead_days"].as_u64().context("missing lead time")?;
             let left = (next - today).num_days();
@@ -212,6 +237,8 @@ impl Calendar {
                 seeded: today.is_none(),
                 retired: false,
                 proofs: vec![],
+                claims: vec![],
+                current_claim_start: 0,
                 changes: vec![],
             },
         );
@@ -246,6 +273,10 @@ impl Calendar {
             match action {
                 "add_obligation" => cal.add_obligation(o, at),
                 "record_proof" => cal.record_proof(&out["proof"], &entries[..seq]),
+                "claim_evidence" => {
+                    ensure!(out["status"] == "unverified", "unsupported evidence status");
+                    cal.claim(&out["claim"], &entries[..seq])
+                }
                 "update_obligation" => {
                     let fields = o.as_object().context("missing obligation")?;
                     ensure!(
@@ -314,16 +345,19 @@ impl Calendar {
         if retire {
             ensure!(next == item.fields, "retire separately from edits");
             item.retired = true;
+            item.current_claim_start = item.claims.len();
         } else {
             let next = normalize(&next, Some(today))?;
             ensure!(next != item.fields, "nothing changed");
-            if !item.proofs.is_empty() {
+            if ["due", "repeat", "proof", "source", "title"]
+                .iter()
+                .any(|k| next[*k] != item.fields[*k])
+            {
                 ensure!(
-                    ["due", "repeat", "proof", "source", "title"]
-                        .iter()
-                        .all(|k| next[*k] == item.fields[*k]),
+                    item.proofs.is_empty(),
                     "cannot change a proven series, retire and add a new obligation"
                 );
+                item.current_claim_start = item.claims.len();
             }
             item.fields = next;
         }
@@ -376,16 +410,21 @@ impl Calendar {
                 && !str(&binding["receipt"]).trim().is_empty(),
             "result does not prove this entity, obligation, occurrence and requirement"
         );
+        item.current_claim_start = item.claims.len();
         item.proofs
             .push(json!({"id":id,"due":due,"evidence":reference,"summary":claim["summary"]}));
         Ok(())
     }
 
     pub fn list_obligations(&self, today: NaiveDate) -> Result<Value> {
+        self.report(today, View::Offline)
+    }
+
+    fn report(&self, today: NaiveDate, view: View) -> Result<Value> {
         let mut rows = self
             .items
             .values()
-            .map(|o| o.row(today))
+            .map(|o| o.row(today, view))
             .collect::<Result<Vec<_>>>()?;
         fn sort_key(row: &Value) -> (bool, &str, &str) {
             (
@@ -395,7 +434,11 @@ impl Calendar {
             )
         }
         rows.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-        Ok(json!({"mode":"local_preview","as_of":today.to_string(),"obligations":rows}))
+        let mode = match view {
+            View::Offline => "local_preview",
+            View::Manager => "manager_log",
+        };
+        Ok(json!({"mode":mode,"as_of":today.to_string(),"obligations":rows}))
     }
 }
 

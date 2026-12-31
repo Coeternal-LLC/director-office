@@ -255,9 +255,9 @@ func (o *Office) directorTools(decisionSeq int) []directorTool {
 	if o.Manager != nil {
 		for _, set := range o.Manager.Toolsets {
 			for _, s := range set.Specs() {
-				// The gateway needs a signed Manager intent. A Director call
+				// Gateway and calendar reads need a signed Manager intent. A Director call
 				// already owns the Office writer lock and must never re-enter it.
-				if s.Operation != "read" || own[s.Name] || s.Name == "gateway_catalog" {
+				if s.Operation != "read" || own[s.Name] || s.Name == "gateway_catalog" || s.Name == "list_obligations" {
 					continue // write tools are never offered; a name the office's own tools use keeps the office's
 				}
 				set, s := set, s

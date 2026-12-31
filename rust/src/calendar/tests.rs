@@ -249,3 +249,136 @@ fn identifiers_and_evidence_are_canonical() -> Result<()> {
     cal.record_proof(&claim(), &[receipt()])?;
     Ok(())
 }
+
+#[test]
+fn claims_never_advance_or_close_the_open_occurrence() -> Result<()> {
+    let today = day("2027-02-01");
+    let mut cal = Calendar::from_seed(&json!({"obligations":[item()]}))?;
+    let mut candidate = claim();
+    let mut source = receipt();
+    for ev in [
+        "seq:99",
+        "seq:00",
+        "record:operator/bad#x",
+        "tx:0xBAD",
+        "invented",
+    ] {
+        candidate["evidence"] = ev.into();
+        assert!(cal.claim(&candidate, &[source.clone()]).is_err());
+    }
+    candidate = claim();
+    source["outcome"] = "failure".into();
+    assert!(cal.claim(&candidate, &[source.clone()]).is_err());
+    source["outcome"] = "success".into();
+    source["action"] = "manager tool: list_obligations".into();
+    assert!(cal.claim(&candidate, &[source]).is_err());
+    candidate["due"] = "2027-03-03".into();
+    assert!(cal.claim(&candidate, &[receipt()]).is_err());
+
+    // Even a matching receipt is only a claim on this manager path.
+    cal.claim(&claim(), &[receipt()])?;
+    assert!(cal.claim(&claim(), &[receipt()]).is_err());
+    candidate = claim();
+    candidate["evidence"] = format!("tx:0x{}", "a".repeat(64)).into();
+    cal.claim(&candidate, &[])?;
+    let row = &cal.list_obligations(today)?["obligations"][0];
+    assert_eq!(row["status"], "overdue");
+    assert_eq!(row["next_due"], "2027-01-31");
+    assert_eq!(row["proofs"], json!([]));
+    assert_eq!(row["current_claims"][1]["status"], "unverified");
+    Ok(())
+}
+
+#[test]
+fn only_the_exact_current_intent_can_commit() -> Result<()> {
+    use crate::{Core, jcs};
+    let dir = tempfile::tempdir()?;
+    let charter = dir.path().join("charter");
+    std::fs::write(&charter, "sample")?;
+    let mut core = Core::fixture(&dir.path().join("office"), charter)?;
+    assert!(core.calendar_tool("").is_err());
+    core.service["compliance"] = true.into();
+    let request = json!({"charter":{"sha256":jcs::sha256(b"sample")},"request":{"context":{
+        "proposal":{"kind":"operating_parameters","tools":{"add_obligation":{}}}}}});
+    let grant = || -> Result<()> {
+        let proposal=core.append_locked(json!({"kind":"intent","role":"director","operation":"decide",
+            "action":"Director call","outcome":"pending","input":request,"reference":jcs::hash(&request)?}))?;
+        core.append_locked(
+            json!({"kind":"result","role":"director","operation":"decide","action":"Director call",
+            "outcome":"success","refers_to":{"seq":proposal["seq"],"relation":"completes"},
+            "output":{"content":"DECISION: authorize"}}),
+        )?;
+        Ok(())
+    };
+    grant()?;
+    let task = json!({"operating_parameters":{"seq":2,"in_force":true},"manager_id":"fixture"});
+    core.append_locked(
+        json!({"kind":"intent","role":"manager","operation":"run","action":"manager task",
+        "outcome":"pending","input":task,"reference":jcs::hash(&task)?}),
+    )?;
+    let mut args = item();
+    args["due"] = chrono::Utc::now().date_naive().to_string().into();
+    let input = json!({"task_seq":3,"parameters_seq":2,"tool":"add_obligation","arguments_text":jcs::text(&args)?});
+    let intent=core.append_locked(json!({"kind":"intent","role":"manager","operation":"create","system":"compliance calendar",
+        "action":"manager tool: add_obligation","outcome":"pending","input":input,"reference":jcs::hash(&input)?}))?;
+    let hash = str(&intent["entry_sha256"]);
+    let output = core.calendar_tool(hash)?;
+    let result = json!({"kind":"result","role":"manager","operation":"create","system":"compliance calendar",
+        "action":"manager tool: add_obligation","outcome":"success","refers_to":{"seq":intent["seq"],"relation":"completes"},
+        "output":{"result":output}});
+    let submit = |fields: Value| {
+        core.record(entry::build(
+            core.store.len(),
+            core.store.last().unwrap()["entry_sha256"].clone(),
+            &core.service,
+            fields,
+        ))
+    };
+    let mut changed = result.clone();
+    changed["output"]["result"]["obligation"]["title"] = "Changed before commit".into();
+    assert!(submit(changed).is_err());
+    let mut legacy = result.clone();
+    legacy["action"] = "manager tool: record_proof".into();
+    assert!(submit(legacy).is_err());
+    assert_eq!(core.store.len(), 5);
+    // Reissue byte-for-byte identical parameters. Even when rebased onto
+    // the new head, the old intent and its exact preview are now stale.
+    grant()?;
+    assert!(core.calendar_tool(hash).is_err());
+    assert!(submit(result).is_err());
+    assert_eq!(core.store.len(), 7);
+    Ok(())
+}
+
+#[test]
+fn revising_an_occurrence_separates_earlier_claims_even_after_reversion() -> Result<()> {
+    let today = day("2027-01-01");
+    for (field, revision) in [("due", "2027-02-10"), ("proof", "Signed renewal receipt")] {
+        let mut cal = Calendar::default();
+        cal.add_obligation(&item(), today)?;
+        cal.claim(&claim(), &[receipt()])?;
+        let list = |cal: &mut Calendar| -> Result<Value> {
+            Ok(cal.evaluate("list_obligations", &json!({}), &[], today)?["obligations"][0].clone())
+        };
+        let mut patch =
+            json!({"id":"spirit-renewal","reason":"Receive reminders sooner","lead_days":45});
+        cal.update_obligation(&patch, today)?;
+        assert_eq!(list(&mut cal)?["current_claim_count"], 1);
+        patch = json!({"id":"spirit-renewal","reason":"Correct the schedule",(field):revision});
+        for value in [json!(revision), item()[field].clone()] {
+            patch[field] = value;
+            cal.update_obligation(&patch, today)?;
+            let row = list(&mut cal)?;
+            assert_eq!(row["earlier_claim_count"], 1);
+            assert_eq!(row["current_claim_count"], 0);
+            assert!(row.get("latest_current_claim").is_none());
+        }
+        let full = &cal.list_obligations(today)?["obligations"][0];
+        assert_eq!(full["current_claims"], json!([]));
+        assert_eq!(full["earlier_claims"][0]["claim"], claim());
+        assert_eq!(full["earlier_claims"][0]["proof_required"], item()["proof"]);
+        assert_eq!(full["changes"][1]["update"][field], revision);
+        assert_eq!(full["changes"][2]["update"][field], item()[field]);
+    }
+    Ok(())
+}

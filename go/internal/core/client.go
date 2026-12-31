@@ -205,3 +205,11 @@ func (c *Client) Read(from int) ([]entry.Entry, int, error) {
 	err := c.Call("read", map[string]any{"seq": from}, &result)
 	return result.Rows, result.Length, err
 }
+
+// CalendarTool previews the latest signed manager intent. The writer checks
+// it again at append. Go never submits its own calendar state or date.
+func (c *Client) CalendarTool(intent string) (map[string]any, error) {
+	var result map[string]any
+	err := c.Call("calendar_tool", map[string]any{"intent_sha256": intent}, &result)
+	return result, err
+}
