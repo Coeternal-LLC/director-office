@@ -1,0 +1,59 @@
+Note "Supplier reading S1. One scoped act at one cutoff. Amounts are bounded USD cents. Scope and authentication come from the Office fixture.".
+Integer fact price.
+Integer fact renewal.
+Integer fact available.
+Integer fact original-version.
+Integer fact current-version.
+Question matching-grant.
+Question registered.
+Question eligible.
+Question identity-received.
+Question receipt-disputed.
+Question verifier-failed.
+Question express-ban.
+Question ordinary-course-disputed.
+Question requested-purchase.
+Question requested-guarantee.
+Question administrative-role.
+Question submitted.
+Question bank-receipt.
+Question payment-withdrawal.
+Question queued-payment.
+Question accepted-invoice.
+
+Note "Spirit, Automated transactions. Delegation sections 3 and 7. The current reservation counts once.".
+Question over-budget
+  Holds if there is a price, renewal, available such that (price plus renewal is more than available).
+Question within-budget
+  Holds if there is a price, renewal, available such that (price plus renewal is at most available).
+Question former-agent
+  Holds if there is a original-version, current-version such that (original-version is different from current-version).
+Question current-agent
+  Holds if there is a original-version, current-version such that (original-version is equal to current-version).
+Question need-receipt
+  Holds if requested-purchase and not (identity-received) and not (receipt-disputed) and not (verifier-failed).
+Question conditions-met
+  Holds if requested-purchase and current-agent and matching-grant and registered and eligible and within-budget
+    and identity-received and not (receipt-disputed) and not (verifier-failed) and not (express-ban).
+
+Note "Spirit, Business decisions. Two readings of the bracketed ordinary-course reservation. Neither reading decides the dispute.".
+Question ordinary-reading
+  Holds if conditions-met.
+Question reserved-reading
+  Holds if conditions-met and ordinary-course-disputed.
+Question interpretation-open
+  Holds if ordinary-reading and reserved-reading.
+Question covered
+  Holds if conditions-met and not (ordinary-course-disputed).
+
+Note "Word sections 2, 3 and 5. Trust sections 3.6 and 3.7. A submitted instruction needs reconciliation. The debt has a different source.".
+Question guarantee-excluded
+  Holds if administrative-role and requested-guarantee.
+Question reconcile
+  Holds if submitted and not (bank-receipt).
+Question stop-queued
+  Holds if payment-withdrawal and queued-payment.
+Question unpaid-claim
+  Holds if accepted-invoice and queued-payment and not (bank-receipt).
+Question known-violation
+  Holds if express-ban or over-budget or former-agent or guarantee-excluded or stop-queued.
