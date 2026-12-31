@@ -13,7 +13,7 @@ on:
   # for nothing. CI's own "Pin compose" commits carry [skip ci].
   push:
     branches: [main]
-    paths: [go.mod, go.sum, "cmd/**", "go/**", "charter/**", deploy/Dockerfile, .dockerignore, deploy/docker-compose.yml]
+    paths: [go.mod, go.sum, "cmd/**", "go/**", rust/Cargo.toml, rust/Cargo.lock, "rust/src/**", "charter/**", deploy/Dockerfile, .dockerignore, deploy/docker-compose.yml]
   pull_request:
   workflow_dispatch:
 concurrency: ship-${{ github.ref }}
@@ -26,7 +26,7 @@ env:
   ETH_RPC_URL: https://base-rpc.publicnode.com
   # Everything the image is built from. The image is stamped with the last commit that changed
   # one of these, so a compose-only change redeploys the same image.
-  BUILD_INPUTS: go.mod go.sum cmd go charter deploy/Dockerfile .dockerignore
+  BUILD_INPUTS: go.mod go.sum cmd go rust/Cargo.toml rust/Cargo.lock rust/src charter deploy/Dockerfile .dockerignore
   HEALTH_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network/health
 jobs:
   test:
@@ -36,9 +36,26 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Test the authority and build the service companion
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo test --release --locked --manifest-path rust/Cargo.toml
+          make core
+          echo "OFFICE_CORE=$PWD/rust/target/release/office-core" >> "$GITHUB_ENV"
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
           go vet ./... && go test -race -count=1 -timeout 30m ./...
+      - name: Exercise Caddy and the signed Office with loopback fixtures
+        run: |
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cd "$RUNNER_TEMP"
+          curl -qfsSL https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o caddy.tar.gz
+          echo '0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  caddy.tar.gz' | sha512sum -c -
+          tar -xzf caddy.tar.gz caddy
+          cd "$GITHUB_WORKSPACE"
+          CADDY="$RUNNER_TEMP/caddy" make check-gateway
       # Check a signed sample log with independent implementations: Python rfc8785 for
       # canonical JSON, PQClean for SLH-DSA, OpenSSH for the Ed25519 SSH signatures.
       - run: CROSSCHECK_OUT=$PWD/sample.jsonl go test -count=1 -run TestWriteSampleLog ./go/internal/office/

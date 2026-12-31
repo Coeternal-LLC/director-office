@@ -2,7 +2,21 @@
 
 The always-on service that houses Coeternal's Director: it receives requests, calls the Director model, and writes the company log. The Director is the model; this is its office. Dry-run stage.
 
-Written in Go: one static binary, standard library plus Cloudflare's circl for SLH-DSA, in an image built from `scratch` that rebuilds to the same digest (see `deploy/README.md`).
+The Go application handles HTTP, model calls, vendor integrations and Caddy. One [Rust core](rust/) signs and checks the company log and authorizes the local supplier gateway. The two run together in the candidate image. This branch is under review and has no deployment approval.
+
+## Build and check
+
+Use Go from `go.mod` and Rust 1.100.1 on Linux or macOS. Run these commands from the repository root.
+
+```sh
+make build
+make test
+make check-gateway CADDY=/absolute/path/to/caddy
+```
+
+`target/bin/` contains `director-office`, its sibling `office-core` and the independent Go `verify` command. Set `OFFICE_CORE` to an absolute path if you keep the pair in different directories. For manual `go test ./...` runs, build the pair first and set `OFFICE_CORE="$PWD/target/bin/office-core"`.
+
+The gateway checks use Python 3 and stock Caddy 2.11.9. They create temporary local services for the model, dstack and supplier and use synthetic credentials. They cover concurrent approval use, a dropped response, restart, withdrawal and expiry. They do not publish a product or place an order. See the [branch index](docs/branch-index.md) and [core limits](rust/README.md#limits) before reviewing a deployment.
 
 ## What it does
 - `POST /decide` with `{"question": ..., "context": {...}}`, by a named caller
@@ -104,7 +118,7 @@ Also checks a record repo (company and operator entries together, [docs/record.m
 
 ## Layout
 
-The Go module stays at the repository root to preserve the published `go run` commands. Run `go test ./...` from here. The `cmd/` directories contain the six entry points. Their implementations live under [go/](go/), with shared packages in `go/internal/`. The [Rust workspace](rust/) has its own build and test commands. Charter inputs, deployment files, operational scripts and documentation stay at the root.
+The Go module stays at the repository root to preserve the published `go run` commands. Run `go test ./...` from here. The `cmd/` directories contain the public entry points. Their implementations live under [go/](go/), with shared packages in `go/internal/`. The [Rust workspace](rust/) has its own build and test commands. Charter inputs, deployment files, operational scripts and documentation stay at the root.
 
 - `go/server`: the HTTP service; `main.go` sets it up, `routes.go` holds the routes, `toolset_*.go` switch toolsets in
 - `cmd/verify`: check a log; `cmd/mirror`: copy new entries into a company-log clone after checking them

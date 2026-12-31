@@ -41,6 +41,14 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Test the authority and build the service companion
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo test --release --locked --manifest-path rust/Cargo.toml
+          make core
+          echo "OFFICE_CORE=$PWD/rust/target/release/office-core" >> "$GITHUB_ENV"
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
           go vet ./... && go test -race -count=1 -timeout 30m ./...
