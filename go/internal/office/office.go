@@ -111,6 +111,14 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 		return nil, err
 	}
 	pe := plain.(map[string]any)
+	// Bind the public, screened intent. External identifiers belong in its
+	// input or the result. The independent verifier checks the same value.
+	if pe["kind"] == "intent" && pe["input"] != nil {
+		pe["reference"], err = jcs.Hash(pe["input"])
+		if err != nil {
+			return nil, err
+		}
+	}
 	pe["entry_sha256"], pe["signatures"] = "", []any{}
 	if p := entry.CheckFields(pe); len(p) > 0 {
 		return nil, fmt.Errorf("refusing to write a malformed entry: %v", p)
