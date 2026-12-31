@@ -19,11 +19,11 @@ How the office grows one feature at a time, with each feature on its own branch,
 
 ## Adding a toolset
 A toolset is one feature's tools for the manager. The manager loop, the log format and the other toolsets stay untouched.
-- Package `internal/toolsets/<name>`, implementing `tools.Toolset` (internal/tools)
+- Package `go/internal/toolsets/<name>`, implementing `tools.Toolset` (go/internal/tools)
   - `init()` calls `tools.Register("<name>", New)`
   - `New` reads its own settings through the `tools.Env` it is given, prefixed with the toolset's name (`PRINTIFY_API_KEY`), and returns `nil, "<why>"` when they are absent, so the toolset is off by default
   - `Notes()` is the toolset's rules for the manager, appended to the brief under its name
-- One file `cmd/director-office/toolset_<name>.go` that imports the package
+- One file `go/server/toolset_<name>.go` that imports the package
 - Tests in the package, with the outside service faked by `httptest`
 - Docs in `docs/toolsets/<name>.md`, not the README
 - Secrets, if any, as one block under `# toolset: <name>`, in name order, in each of:
@@ -44,20 +44,20 @@ A toolset is one feature's tools for the manager. The manager loop, the log form
 ## Feature sets
 - `feature/records`: two layers of company records
   - a complete private record (encrypted, available to the state on request) and the public log derived from it
-  - the only branch that changes the office core (internal/office, internal/entry, internal/store, the mirror)
+  - the only branch that changes the office core (go/internal/office, go/internal/entry, go/internal/store, the mirror)
   - toolsets need no change: whatever they mark `tools.Private` moves into the private record
 - `feature/design`: designs from an image model, stored by the office and referenced by id
 - `feature/printify`: print on demand through Printify's API, products unpublished until allowed
 - `feature/certificate`: a digital certificate product, sold by the office for testnet USDC and issued as a signed log entry
-  - adds the shop (internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
+  - adds the shop (go/internal/office/shop.go, /shop routes) and the order-scoped private record, so it touches the office core in new files only
 - `feature/browser`: a hosted browser (Cloudflare Browser Run), read only first, then handoff to Word for steps that need a person
 - `feature/computer`: a Linux shell for the manager (Cloudflare Sandbox in Coeternal Core, `ops/manager-computer`)
   - every step reports workspace hashes, changed paths, leftover processes and outgoing requests
   - the sandbox holds no credentials; its egress proxy adds the Manager's short-lived Cloudflare token
   - adds `tools.UsesLog` exactly as `feature/certificate` does, so the two merge cleanly
 - `feature/stripe`: card payments in USD through Stripe's hosted Checkout, Word as seller of record (docs/cards.md)
-  - not a toolset: buyer-facing routes (cmd/director-office/cards.go) and the order entries (internal/office/cards.go), new files only, plus a `cards` block in the secret slots
-- `feature/approvals`: how the office reads the Director's say over the manager (internal/approval)
+  - not a toolset: buyer-facing routes (go/server/cards.go) and the order entries (go/internal/office/cards.go), new files only, plus a `cards` block in the secret slots
+- `feature/approvals`: how the office reads the Director's say over the manager (go/internal/approval)
   - per-action approvals: a Director decision of exactly "authorize" on a proposal, matched to the call's terms, used once
   - operating parameters: the Director's standing limits; the manager loop offers and runs only the tools they permit, and passes each its limits
   - shop limits: the manager sets the shops' price caps (toolset `limits`) within ceilings in the parameters; a shop with none set refuses to sell

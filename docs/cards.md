@@ -2,7 +2,7 @@
 
 Shirts paid for in US dollars through Stripe's hosted Checkout. Coeternal Word LLC is the seller of record and holds the Stripe account; the designs are licensed from Coeternal Spirit LLC. USDC sales by Spirit are separate and do not pass through here.
 
-Sandbox only: `internal/stripe` refuses any key that is not a test key and any object Stripe returns in live mode. Switching to live is its own reviewed change.
+Sandbox only: `go/internal/stripe` refuses any key that is not a test key and any object Stripe returns in live mode. Switching to live is its own reviewed change.
 
 ## Flow
 - The storefront posts `price_id` to `POST /cards/checkout`
@@ -37,7 +37,7 @@ Sandbox only: `internal/stripe` refuses any key that is not a test key and any o
   - result completing it: the Printify order id (`external_id` is the order id), or why not
   - `unknown` when Printify did not answer: it is not retried, since Printify may have taken it; a person checks by external id
 - paid orders that never got a print order (the office stopped in between) are placed at startup by `PrintPending`
-- printing uses its own small client (internal/printorder), since the Printify toolset is not on main yet; once it is, this can move onto that client
+- printing uses its own small client (go/internal/printorder), since the Printify toolset is not on main yet; once it is, this can move onto that client
 - `Cards.OnPaid` is still called once per paid order, after printing
 
 ## Settings

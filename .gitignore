@@ -7,3 +7,5 @@ __pycache__/
 /mirror
 node_modules/
 .wrangler/
+/rust/target/
+/target/

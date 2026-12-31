@@ -36,7 +36,7 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
 - at most three failed attempts per order before the office stops trying on its own
 
 ## Private record
-- `internal/shop/private.go`: one AES-256-GCM file per order under `/data/private/orders`, key from dstack domain `coeternal/company/private-record/v1`
+- `go/internal/shop/private.go`: one AES-256-GCM file per order under `/data/private/orders`, key from dstack domain `coeternal/company/private-record/v1`
 - commitments are HMACs under a second key from the same seed, so short texts cannot be guessed against the public log
 - the order-scoped start of feature/records; that branch widens it to every withheld value and adds export
 

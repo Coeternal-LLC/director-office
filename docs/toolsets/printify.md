@@ -12,7 +12,7 @@ The manager can search Printify's catalog, upload the company's designs, make un
 - `printify_get_order`, `printify_cancel_order` (unpaid orders)
 
 ## Approval
-- each product needs a Director decision, checked by `internal/approval`, the office's shared approval check
+- each product needs a Director decision, checked by `go/internal/approval`, the office's shared approval check
 - the request to the Director (`POST /decide`, or the decide workflow) puts the proposal in `context.proposal`:
   - `kind: "printify_product"`, `title`, `description` (optional), `blueprint_id`, `print_provider_id`, `variant_ids`, `price_cents`, `design`, `position`
   - price at most the operating parameters' `max_price_cents` for `printify_create_product` (see docs/operating-parameters.md); design one of the company's

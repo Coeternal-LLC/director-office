@@ -10,7 +10,7 @@ Every Director call (`POST /decide`, board reviews) gets three things. All are r
 
 ## User message: `{request, office_context}`
 - `request`: the question and context, as the asker wrote them
-- `office_context`: built by the office's code (`officeContext` in internal/office/director.go), never by the asker
+- `office_context`: built by the office's code (`officeContext` in go/internal/office/director.go), never by the asker
   - `now`; `office` (version, app id, compose hash)
   - `operating_parameters` in force (or why none are)
   - `shop_limits` and the seq that set each

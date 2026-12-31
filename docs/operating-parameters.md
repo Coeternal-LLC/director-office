@@ -14,7 +14,7 @@ Standing limits and choices the Director sets: what the manager may do, which mo
   - a malformed set permits nothing; the office does not fall back to an older one
   - an unknown `manager` or `audit` key, or a value of the wrong type, makes the set malformed
   - a set without `manager.model` stops the manager; one without `audit` leaves audits checks-only and unlimited
-- read and checked by `internal/approval` (`InForce`), the same code that reads per-action approvals
+- read and checked by `go/internal/approval` (`InForce`), the same code that reads per-action approvals
 
 ## What the office does
 - with none in force, nothing is permitted

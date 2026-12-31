@@ -7,10 +7,10 @@ ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS=-mod=readonly GOTOOLCHAIN=loca
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd/ cmd/
-COPY internal/ internal/
+COPY go/ go/
 ARG SERVICE_VERSION=dev
 RUN go build -trimpath -buildvcs=false \
-      -ldflags "-s -w -buildid= -X github.com/Coeternal-LLC/director-office/internal/config.Version=${SERVICE_VERSION}" \
+      -ldflags "-s -w -buildid= -X github.com/Coeternal-LLC/director-office/go/internal/config.Version=${SERVICE_VERSION}" \
       -o /out/director-office ./cmd/director-office
 
 FROM scratch
