@@ -18,6 +18,7 @@ Run `make build` and `make test` first. The tools are in `target/bin`. The signe
 | [Site grants](../../go/grantcheckcmd/) | `grant-check go/grantcheckcmd/testdata/reserved.json --strict` must return 2. The read-only example still needs runtime evidence. | This inspects a template. It grants no access and establishes no actual account permissions. |
 | [Customer support](../../go/supportdraftcmd/) | Check a synthetic individual answer and each allowed template in [Go](../../go/internal/correspondence/). Check the [Rust outbox](../../rust/src/reply.rs) for altered drafts, withdrawal, retries and provider receipts. | Supply verified inbox and archive evidence, persist the reservation, then connect credentials and delivery. Connected drafting remains disabled. |
 | [Store and counter](../../go/internal/storefront/README.md) | Test [order intake](../../go/internal/storefront/), [payment observation](../../go/internal/counter/) and [private order replay](../../rust/src/sale.rs). | Supply a verified catalog, a durable authority and independent payment evidence. The new handlers are unmounted. |
+| [Wallet checkout #46](wallet-store.md) | Run the print quote, payment timing and interrupted hold scenarios in the storefront tests. | Offline comparison only. Print orders remain USD only and no wallet authority is installed. |
 
 ## Remaining source work
 
