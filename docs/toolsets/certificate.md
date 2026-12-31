@@ -4,9 +4,10 @@ A digital certificate sold for testnet USDC and issued as a signed company log e
 
 ## Path
 - Director authorizes
-  - `/decide` with `context.product_proposal`: `{"kind": "certificate", "title", "description", "price_cents", "max_supply"}`
+  - `/decide` with `context.product_proposal`: `{"kind": "certificate", "parameters_seq", "expires_ms", "title", "description", "price_cents", "max_supply"}`
   - the question asks for `DECISION: authorize` or `DECISION: decline`
 - Manager creates the product
+  - include the current operating parameters decision sequence as `parameters_seq` and a future Unix millisecond deadline as `expires_ms`. A replacement edition ends this grant, even if its terms are identical.
   - tool `create_certificate_product` with `authorization_seq` (the Director's result) and the title, price and supply
   - refused in code unless that seq is a successful Director result deciding `authorize`, on a certificate proposal, with matching terms, not used before
   - the product id is `cert-` plus the start of the call's intent hash; the log is the catalog

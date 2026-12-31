@@ -192,7 +192,7 @@ func TestUnexpectedErrorStillClosesIntent(t *testing.T) {
 	o, path := newOffice(t, nil)
 	o.Model = &brokenModel{}
 	_, result, err := o.Decide("test", map[string]any{"question": "a", "context": map[string]any{}})
-	if err != nil || result["outcome"] != "failure" || result["model_call"].(map[string]any)["error"] != "boom" {
+	if err != nil || result["outcome"] != "failure" || result["model_call"].(map[string]any)["error"] != "decision unavailable" {
 		t.Fatalf("%v %v", err, result)
 	}
 	if st := entry.Status(load(t, path)); st[0] != "completed by 1" {

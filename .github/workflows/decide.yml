@@ -1,5 +1,5 @@
 # Ask the Director a question as the caller "claude". The bearer token lives only in the
-# CLAUDE_TRIGGER_TOKEN secret; the office knows it by its sha256 (TRIGGER_TOKENS_SHA256 in the
+# environment-specific caller secret; the office knows it by its sha256 (TRIGGER_TOKENS_SHA256 in the
 # compose file) and records the caller name in the intent entry.
 #
 # Anyone who can start workflows in this repo can use it; each run records who started it.
@@ -32,30 +32,25 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/staging-wake.yml
-    secrets:
-      PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
   decide:
     needs: wake
-    if: ${{ !cancelled() && needs.wake.result != 'failure' }}
+    if: ${{ !cancelled() && ((inputs.office == 'production' && needs.wake.result == 'skipped') || (inputs.office == 'staging' && needs.wake.result == 'success')) }}
+    environment: ${{ inputs.office }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Call /decide
         env:
-          TOKEN: ${{ secrets.CLAUDE_TRIGGER_TOKEN }}
+          TOKEN: ${{ secrets[inputs.office == 'staging' && 'STAGING_CLAUDE_TRIGGER_TOKEN' || 'CLAUDE_TRIGGER_TOKEN'] }}
           QUESTION: ${{ inputs.question }}
           CONTEXT: ${{ inputs.context }}
         run: |
           set -euo pipefail
-          [ -n "$TOKEN" ] || { echo "::error::CLAUDE_TRIGGER_TOKEN is not set"; exit 1; }
+          [[ -n "$TOKEN" && "$TOKEN" != *[[:space:]]* ]] || { echo "::error::missing caller credential"; exit 1; }
+          umask 077
+          trap 'rm -f out.json' EXIT
           body=$(jq -n --arg q "$QUESTION" --argjson c "$CONTEXT" '{question: $q, context: $c}')
-          code=$(curl -s -o out.json -w '%{http_code}' --max-time 700 -X POST "$OFFICE_URL/decide" \
+          code=$(curl -qgs -o out.json -w '%{http_code}' --max-time 700 -X POST "$OFFICE_URL/decide" \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$body")
-          jq . out.json || cat out.json
-          {
-            echo "### ${{ inputs.office }}: HTTP $code"
-            echo '```json'
-            jq '{outcome, intent_seq, result_seq, entry_sha256, receipt_id, decision: (.output.content // null)}' out.json 2>/dev/null || cat out.json
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Office returned HTTP $code" >> "$GITHUB_STEP_SUMMARY"
           [ "$code" = 200 ] && jq -e '.outcome == "success"' out.json >/dev/null

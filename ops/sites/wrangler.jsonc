@@ -1,0 +1,10 @@
+{
+  "name":"office-sites",
+  "main":"index.mjs",
+  "compatibility_date":"2026-10-01",
+  "workers_dev":false,
+  "preview_urls":false,
+  "vars":{"CONTROL":"control.example.invalid","SITES":"{}"},
+  "durable_objects":{"bindings":[{"name":"INVENTORY","class_name":"Inventory"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Inventory"]}]
+}

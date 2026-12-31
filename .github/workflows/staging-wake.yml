@@ -8,21 +8,24 @@ name: staging-wake
 on:
   workflow_dispatch:
   workflow_call:
-    secrets:
-      PHALA_CLOUD_API_KEY:
-        required: true
+concurrency:
+  group: staging
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   wake:
+    environment: staging
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - run: npm install --prefix deploy/ci --no-audit --no-fund --silent
+      - run: npm ci --prefix deploy/ci --ignore-scripts --no-audit --no-fund
       - run: ops/staging-power/staging.sh wake
         env:
-          PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
+          PHALA_CLOUD_API_KEY: ${{ secrets.STAGING_PHALA_CLOUD_API_KEY }}

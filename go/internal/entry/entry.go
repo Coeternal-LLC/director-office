@@ -188,14 +188,12 @@ func AttestedKeys(entries []Entry) map[string]bool {
 }
 
 // VerifyChain returns problems; empty means intact. With checkSignatures, every entry must carry
-// a valid signature for each algorithm in signing.Algs, by a key an attestation entry names.
+// a valid signature for each algorithm in signing.Algs, by a key the current service attestation names.
 func VerifyChain(entries []Entry, checkSignatures bool) []string {
 	var problems []string
 	var prev any
 	var keys map[string]bool
-	if checkSignatures {
-		keys = AttestedKeys(entries)
-	}
+
 	for i, e := range entries {
 		label := fmt.Sprintf("seq %v", jsonish(e["seq"]))
 		problems = append(problems, CheckFields(e)...)
@@ -221,7 +219,7 @@ func VerifyChain(entries []Entry, checkSignatures bool) []string {
 		if e["kind"] == "result" && e["action"] == AnchorAction && e["outcome"] != "failure" {
 			r, _ := e["refers_to"].(map[string]any)
 			out, _ := e["output"].(map[string]any)
-			if t, ok := Int(r["seq"]); !ok || t >= len(entries) ||
+			if t, ok := Int(r["seq"]); !ok || t >= i ||
 				Str(out["data"]) != "0x"+hex.EncodeToString([]byte(AnchorPrefix))+Str(entries[t]["reference"]) {
 				problems = append(problems, label+": anchor transaction data does not carry its intent's record hash")
 			}
@@ -236,6 +234,9 @@ func VerifyChain(entries []Entry, checkSignatures bool) []string {
 			}
 		}
 		if checkSignatures {
+			if ev, _ := e["evidence"].(map[string]any); e["kind"] == "attestation" && e["role"] == "service" && e["outcome"] == "success" && ev["signing_keys"] != nil {
+				keys = AttestedKeys(entries[i : i+1])
+			}
 			good := map[string]bool{}
 			sigs, _ := e["signatures"].([]any)
 			for _, s := range sigs {

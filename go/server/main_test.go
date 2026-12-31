@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/config"
+	"github.com/Coeternal-LLC/director-office/go/internal/core"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/mirror"
@@ -93,6 +95,7 @@ func start(t *testing.T, cfg config.Config) (*server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.close)
 	h := httptest.NewServer(s.routes())
 	t.Cleanup(h.Close)
 	return s, h
@@ -169,6 +172,7 @@ func TestEndToEndInFakeTEE(t *testing.T) {
 
 	// Restart: same keys, so a boot attestation with a fresh quote; the chain continues.
 	srv.Close()
+	s.close()
 	s2, srv2 := start(t, cfg)
 	if s2.office.Store.Len() != 4 || s2.keys[1].PublicKey != s.keys[1].PublicKey {
 		t.Fatal("restart should add exactly one boot attestation and keep the SLH-DSA key")
@@ -193,10 +197,17 @@ func TestEndToEndInFakeTEE(t *testing.T) {
 
 	// A tampered source is refused, and nothing is written.
 	srv2.Close()
+	s2.close()
 	path := filepath.Join(data, "entries.jsonl")
 	raw, _ := os.ReadFile(path)
 	os.WriteFile(path, bytes.Replace(raw, []byte("DECISION: retain"), []byte("DECISION: replace"), 1), 0o600)
-	_, srv3 := start(t, cfg)
+	if bad, err := newServer(cfg); err == nil {
+		bad.close()
+		t.Fatal("accepted tampered history")
+	}
+	// Preserve the independent mirror check against a deliberately damaged copy.
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { data, _ := os.ReadFile(path); w.Write(data) }))
+	defer srv3.Close()
 	fresh := t.TempDir()
 	_, err = mirror.Run(srv3.URL, fresh, true)
 	var check *mirror.CheckError
@@ -213,18 +224,12 @@ func TestRefusesToRunUnsignedInsideTEE(t *testing.T) {
 	cfg := testConfig(t, t.TempDir(), socket, fakeModel(t))
 	// Make key derivation fail: the data dir's keys path is a file, so the SLH-DSA key can't be stored.
 	os.WriteFile(filepath.Join(cfg.DataDir, "keys"), []byte("x"), 0o600)
-	s, srv := start(t, cfg)
-	if s.startupErr == "" {
-		t.Fatal("expected a startup error")
+	if s, err := newServer(cfg); err == nil {
+		s.close()
+		t.Fatal("opened unsigned writer in a TEE")
 	}
-	if code, h := getJSON(t, srv.URL+"/health"); code != 503 || h["ok"] != false {
-		t.Fatalf("health %d %v", code, h)
-	}
-	if code, _ := decide(t, srv.URL, "secret", `{"question":"q"}`); code != 503 {
-		t.Fatalf("decide got %d, want 503", code)
-	}
-	if s.office.Store.Len() != 0 {
-		t.Fatal("wrote entries without signing keys inside a TEE")
+	if info, err := os.Stat(filepath.Join(cfg.DataDir, "entries.jsonl")); err == nil && info.Size() != 0 {
+		t.Fatal("wrote without signing keys")
 	}
 }
 
@@ -261,6 +266,12 @@ func TestNamedCallersRecordedInIntent(t *testing.T) {
 		body, _ := json.Marshal(result["model_call"].(map[string]any)["request_body"])
 		if strings.Contains(string(body), tc.caller) {
 			t.Fatalf("caller name %q leaked into the model request", tc.caller)
+		}
+	}
+	for _, name := range []string{"review_of", "github_grant", "github_grant_revoke"} {
+		code, _ := decide(t, srv.URL, "secret", `{"question":"q","context":{"`+name+`":{}}}`)
+		if code != 422 {
+			t.Fatalf("reserved procedure %s: %d", name, code)
 		}
 	}
 	for _, bad := range []string{"", "secretx", "Bearer"} {
@@ -411,4 +422,92 @@ func TestChatPrivacy(t *testing.T) {
 	post(`{"question":"hello"}`, 200)
 	s.startupErr = "synthetic internal error"
 	post(`{"question":"hello"}`, 503)
+}
+
+func TestAuthorityUnavailableIsNotAnEmptyJournal(t *testing.T) {
+	s, srv := start(t, testConfig(t, t.TempDir(), "", fakeModel(t)))
+	assertUnavailable := func() {
+		t.Helper()
+		for _, path := range []string{"/health", "/entries", "/entries/latest"} {
+			if status, body := getJSON(t, srv.URL+path); status != 503 || body["entries"] != nil || body["ok"] != false {
+				t.Fatalf("%s appeared usable: %d %v", path, status, body)
+			}
+		}
+	}
+	if err := os.Rename(filepath.Join(s.cfg.DataDir, "entries.jsonl"), filepath.Join(s.cfg.DataDir, "displaced")); err != nil {
+		t.Fatal(err)
+	}
+	assertUnavailable()
+	s.close()
+	assertUnavailable()
+}
+
+func TestCannotReopenSignedLogWithoutSigner(t *testing.T) {
+	socket, _ := fakeDstack(t)
+	cfg := testConfig(t, t.TempDir(), socket, fakeModel(t))
+	s, h := start(t, cfg)
+	h.Close()
+	s.close()
+	cfg.DstackSocket = filepath.Join(cfg.DataDir, "missing.sock")
+	if unsigned, err := newServer(cfg); err == nil {
+		unsigned.close()
+		t.Fatal("signed journal reopened unsigned")
+	}
+}
+
+func TestReadOnlyScheduleVerifiesSignedPrefix(t *testing.T) {
+	socket, _ := fakeDstack(t)
+	s, _ := start(t, testConfig(t, t.TempDir(), socket, fakeModel(t)))
+	seed := map[string]any{"obligations": []any{map[string]any{
+		"id": "example", "entity": "spirit", "title": "Review sample", "owner": "manager", "due": "2027-01-01", "source": "Fixture schedule", "proof": "Test receipt",
+	}}}
+	rows, err := s.office.Store.CheckedAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := rows[0]["entry_sha256"]
+	view, err := core.Calendar(seed, "2027-01-01", rows)
+	if err != nil || view["log_head"] != head {
+		t.Fatalf("signed inspection: %v %v", view, err)
+	}
+	rows[0]["action"] = "substituted"
+	if _, err = core.Calendar(seed, "2027-01-01", rows); err == nil {
+		t.Fatal("modified history accepted")
+	}
+	if s.office.Store.Len() != 1 || s.office.Store.Last()["entry_sha256"] != head {
+		t.Fatal("read-only inspection changed the Office")
+	}
+}
+
+func TestDrainActiveCallback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	draining := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stop()
+		select {
+		case <-draining:
+			if r.Context().Err() != nil {
+				t.Error("callback canceled early")
+			}
+			w.WriteHeader(204)
+		case <-time.After(3 * time.Second):
+			t.Error("intake still open")
+		}
+	})}
+	server.RegisterOnShutdown(func() { close(draining) })
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, server, listener) }()
+	resp, err := http.Get("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if err := <-done; err != nil || resp.StatusCode != 204 || waitFor(ctx, time.Second) {
+		t.Fatal(err, resp.StatusCode)
+	}
 }

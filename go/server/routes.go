@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/office"
@@ -27,8 +28,22 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (s *server) health(w http.ResponseWriter, _ *http.Request) {
+	_, count, err := s.office.Store.Page(-1, 0)
+	if err != nil {
+		unavailable(w)
+		return
+	}
 	status, body := http.StatusOK, map[string]any{"ok": s.startupErr == "", "version": s.cfg.ServiceVersion,
-		"model": s.model.Describe(), "entries": s.office.Store.Len(), "signed": len(s.keys) > 0}
+		"model": s.model.Describe(), "entries": count, "signed": len(s.keys) > 0}
+	if s.ops != nil {
+		body["ordinary_service"] = s.ops.permit("")
+	}
+	if s.gate != nil {
+		body["gateway"] = s.gate.Alive()
+	}
+	if (s.authority != nil && !s.authority.Alive()) || (s.gate != nil && !s.gate.Alive()) {
+		status, body["ok"] = 503, false
+	}
 	if s.startupErr != "" {
 		status, body["error"] = http.StatusServiceUnavailable, s.startupErr
 	}
@@ -47,6 +62,14 @@ func (s *server) identity(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) entries(w http.ResponseWriter, r *http.Request) {
+	select {
+	case s.pages <- struct{}{}:
+		defer func() { <-s.pages }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	from, limit := 0, 1000
 	if v := r.URL.Query().Get("from"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -64,21 +87,57 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
+	lines, count, err := s.office.Store.Page(from, limit)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	// Slow readers can retain a slot while making progress, up to 90s.
+	// Reset once per 128 KiB, including within a single large record.
+	control := http.NewResponseController(w)
+	end := time.Now().Add(90 * time.Second)
+	budget := 0
 	w.Header().Set("Content-Type", "application/jsonl")
-	w.Header().Set("X-Entry-Count", strconv.Itoa(s.office.Store.Len()))
-	for _, line := range s.office.Store.Lines(from, limit) {
-		w.Write(append(line, '\n'))
+	w.Header().Set("X-Entry-Count", strconv.Itoa(count))
+	for _, line := range lines {
+		for len(line) > 0 {
+			if budget == 0 {
+				deadline := time.Now().Add(10 * time.Second)
+				if deadline.After(end) {
+					deadline = end
+				}
+				_ = control.SetWriteDeadline(deadline)
+				budget = 128 << 10
+			}
+			n := min(budget, len(line))
+			if _, err := w.Write(line[:n]); err != nil {
+				return
+			}
+			line, budget = line[n:], budget-n
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return
+		}
 	}
 }
 
 func (s *server) latest(w http.ResponseWriter, _ *http.Request) {
-	n := s.office.Store.Len()
-	if n == 0 {
+	last, err := s.office.Store.CheckedLast()
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if last == nil {
 		http.Error(w, `{"detail":"no entries yet"}`, http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(s.office.Store.Lines(n-1, 1)[0])
+	b, err := jcs.Encode(last)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	w.Write(b)
 }
 
 func (s *server) decide(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +154,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": s.startupErr})
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 1<<20))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error()})
 		return
@@ -112,9 +171,21 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 			"detail": `body must be {"question": string, "context": object}`})
 		return
 	}
+	for _, name := range []string{"review_of", "github_grant", "github_grant_revoke"} {
+		if _, reserved := ctx[name]; reserved {
+			writeJSON(w, 422, map[string]string{"detail": "use the dedicated Office procedure"})
+			return
+		}
+	}
+	if proposal, ok := ctx["proposal"].(map[string]any); ok && (proposal["kind"] == "gateway_grant" || proposal["kind"] == "gateway_revoke") {
+		if s.gate == nil || s.authority.Call("gateway_check", proposal, nil) != nil {
+			writeJSON(w, 422, map[string]any{"detail": "invalid gateway proposal"})
+			return
+		}
+	}
 	intent, result, err := s.office.Decide(caller, map[string]any{"question": q, "context": ctx})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
 		return
 	}
 	mc, _ := result["model_call"].(map[string]any)
@@ -131,7 +202,7 @@ func (s *server) anchorNow(w http.ResponseWriter, r *http.Request) {
 	}
 	intent, result, why, err := s.office.Anchor(true)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
 		return
 	}
 	if why != "" {
@@ -149,14 +220,14 @@ func (s *server) managerInfo() any {
 	m, err := s.office.CurrentManager()
 	if err != nil {
 		out := s.office.Manager.Describe()
-		out["enabled"], out["toolsets_off"], out["why_no_model"] = true, s.toolsetsOff, err.Error()
+		out["enabled"], out["toolsets_off"], out["why_no_model"] = true, s.toolsetsOff, "manager configuration or history unavailable"
 		return out
 	}
 	out := m.Describe()
 	out["enabled"], out["toolsets_off"] = true, s.toolsetsOff
 	if id, err := m.ID(); err == nil {
 		st := s.office.Standing(id)
-		out["id"], out["standing"] = id, map[string]any{"replaced": st.Replaced, "last_review_seq": st.ReviewSeq,
+		out["id"], out["standing"] = id, map[string]any{"replaced": st.Replaced, "last_review_seq": st.ReviewSeq, "suspended_by_seq": st.SuspendedBySeq,
 			"last_decision": st.Decision}
 	}
 	return out
@@ -192,7 +263,7 @@ func (s *server) audit(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&body); err != nil && err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "body: " + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid audit request"})
 			return
 		}
 	}
@@ -218,7 +289,7 @@ func (s *server) managerTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "manager is not available: " + s.managerErr + s.startupErr})
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 1<<20))
 	v, derr := jcs.Decode(raw)
 	body, _ := v.(map[string]any)
 	task, tok := body["task"].(string)
@@ -232,7 +303,7 @@ func (s *server) managerTask(w http.ResponseWriter, r *http.Request) {
 	}
 	intent, result, err := s.office.ManagerTask(caller, task, ctx)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
@@ -251,16 +322,24 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent, result, why, err := s.office.Review(caller)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
-		return
+	next, remaining, problem := s.office.ReviewBacklog()
+	out := map[string]any{"next": next, "remaining": remaining, "backlog_unknown": problem != nil && next < 0}
+	if problem != nil {
+		// ReviewBacklog returns only fixed messages and a log sequence.
+		out["backlog_problem"] = problem.Error()
 	}
-	if why != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"skipped": why})
-		return
+	status := http.StatusOK
+	switch {
+	case err != nil:
+		status = http.StatusInternalServerError
+		out["detail"] = "operation unconfirmed, check the record before retrying"
+	case why != "":
+		out["skipped"] = why
+	default:
+		out["intent_seq"], out["result_seq"] = intent["seq"], result["seq"]
+		out["outcome"], out["decision"], out["output"] = result["outcome"], office.Decision(result), result["output"]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
-		"outcome": result["outcome"], "decision": office.Decision(result), "output": result["output"]})
+	writeJSON(w, status, out)
 }
 
 // authenticate returns the caller whose token hash matches. Every configured hash is compared, in
@@ -296,8 +375,17 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func (s *server) routes() *http.ServeMux {
+func unavailable(w http.ResponseWriter) {
+	writeJSON(w, 503, map[string]any{"ok": false, "detail": "Office journal unavailable"})
+}
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	if s.ops != nil {
+		mux.HandleFunc("POST /operations", s.operation)
+	}
+	mux.HandleFunc("GET /gateway/scopes", s.gatewayRoute)
+	mux.HandleFunc("GET /gateway/outstanding", s.gatewayRoute)
+	mux.HandleFunc("POST /gateway/reconcile", s.gatewayRoute)
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /identity", s.identity)
 	mux.HandleFunc("GET /entries", s.entries)
@@ -310,20 +398,46 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /manager/task", s.managerTask)
 	mux.HandleFunc("POST /review", s.review)
 	mux.HandleFunc("POST /audit", s.audit)
-	mux.HandleFunc("GET /github/app", func(w http.ResponseWriter, _ *http.Request) { s.githubAppStatus(w, nil) })
-	mux.HandleFunc("GET /github/app/setup", s.githubAppSetup)
-	mux.HandleFunc("GET /github/app/callback", s.githubAppCallback)
-	mux.HandleFunc("GET /github/grants", s.githubGrants)
-	mux.HandleFunc("POST /github/grants", s.proposeGrant)
-	mux.HandleFunc("POST /github/grants/revoke", s.revokeGrant)
-	mux.HandleFunc("POST /github/token", s.issueToken)
+	if s.ops == nil {
+		mux.HandleFunc("GET /github/app", func(w http.ResponseWriter, _ *http.Request) { s.githubAppStatus(w, nil) })
+		mux.HandleFunc("GET /github/app/setup", s.githubAppSetup)
+		mux.HandleFunc("GET /github/app/callback", s.githubAppCallback)
+		mux.HandleFunc("GET /github/grants", s.githubGrants)
+		mux.HandleFunc("POST /github/grants", s.proposeGrant)
+		mux.HandleFunc("POST /github/grants/revoke", s.revokeGrant)
+		mux.HandleFunc("POST /github/token", s.issueToken)
+	}
 	mux.HandleFunc("GET /shop/products", s.shopProducts)
 	mux.HandleFunc("POST /shop/orders", s.shopPlaceOrder)
 	mux.HandleFunc("GET /shop/orders/{id}", s.shopOrder)
 	mux.HandleFunc("GET /designs/{file}", serveDesign)
 	s.cardRoutes(mux)
 	s.chatRoutes(mux)
-	return mux
+	var routes http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.ops != nil && !s.ops.permit("") {
+			switch r.URL.Path {
+			case "/health", "/identity", "/entries", "/entries/latest", "/operations", "/private", "/gateway/outstanding", "/gateway/reconcile":
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+	if s.commerce != nil {
+		routes = s.commerce.handler(s.authority, routes)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.authority != nil && !s.authority.Alive() {
+			unavailable(w)
+			return
+		}
+		if len(r.Header.Values("Authorization")) > 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		routes.ServeHTTP(w, r)
+	})
 }
 
 // privateInfo says whether entries' private files are being written, and to whom.
@@ -383,7 +497,7 @@ func (s *server) collectNow(w http.ResponseWriter, r *http.Request) {
 		}
 		e, err := s.office.Collect(src)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error(), "done": out})
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying", "done": out})
 			return
 		}
 		ev, _ := e["evidence"].(map[string]any)

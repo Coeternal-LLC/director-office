@@ -35,7 +35,7 @@ func Canonicalize(doc []byte) ([]byte, error) {
 func Decode(doc []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(doc))
 	d.UseNumber()
-	v, err := decodeValue(d)
+	v, err := decodeValue(d, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -45,13 +45,16 @@ func Decode(doc []byte) (any, error) {
 	return v, nil
 }
 
-func decodeValue(d *json.Decoder) (any, error) {
+func decodeValue(d *json.Decoder, depth int) (any, error) {
 	t, err := d.Token()
 	if err != nil {
 		return nil, err
 	}
 	switch t := t.(type) {
 	case json.Delim:
+		if depth >= 128 {
+			return nil, errors.New("jcs: excessive nesting")
+		}
 		switch t {
 		case '{':
 			m := map[string]any{}
@@ -64,7 +67,7 @@ func decodeValue(d *json.Decoder) (any, error) {
 				if _, dup := m[k]; dup {
 					return nil, fmt.Errorf("jcs: duplicate key %q", k)
 				}
-				if m[k], err = decodeValue(d); err != nil {
+				if m[k], err = decodeValue(d, depth+1); err != nil {
 					return nil, err
 				}
 			}
@@ -73,7 +76,7 @@ func decodeValue(d *json.Decoder) (any, error) {
 		case '[':
 			a := []any{}
 			for d.More() {
-				v, err := decodeValue(d)
+				v, err := decodeValue(d, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -275,4 +278,73 @@ func FormatNumber(f float64) (string, error) {
 		}
 	}
 	return sign + out, nil
+}
+
+// Exact rejects ambiguous keys and alternate spellings, unknown fields, and
+// numbers which would change in the signed canonical representation.
+func Exact(b []byte, out any) error {
+	if !utf8.Valid(b) {
+		return errors.New("ambiguous or incomplete JSON")
+	}
+	canonical, err := Canonicalize(b)
+	if err != nil || !pairedEscapes(b) || !safeNumbers(b) {
+		return errors.New("ambiguous or incomplete JSON")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(out) != nil {
+		return errors.New("ambiguous or incomplete JSON")
+	}
+	rendered, err := Marshal(out)
+	if err != nil || !bytes.Equal(canonical, rendered) {
+		return errors.New("ambiguous or incomplete JSON")
+	}
+	return nil
+}
+
+// encoding/json replaces lone UTF-16 surrogates with U+FFFD. Never submit
+// altered customer text to the core. Syntax has already been checked by JCS.
+func pairedEscapes(raw []byte) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if raw[i] != 'u' {
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		i += 4
+		if unit < 0xd800 || unit > 0xdfff {
+			continue
+		}
+		if unit > 0xdbff || i+6 >= len(raw) || string(raw[i+1:i+3]) != `\u` {
+			return false
+		}
+		low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+		if low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
+}
+
+// Provider responses can have opaque identifiers. Exact is for our own
+// instructions, where an integer must survive every runtime losslessly.
+func safeNumbers(b []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	for {
+		v, err := d.Token()
+		if err != nil {
+			return err == io.EOF
+		}
+		if n, ok := v.(json.Number); ok {
+			f, e := n.Float64()
+			if e != nil || math.Abs(f) >= 1<<53 {
+				return false
+			}
+		}
+	}
 }

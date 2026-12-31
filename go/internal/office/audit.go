@@ -1,6 +1,7 @@
 package office
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -57,24 +58,31 @@ func (c Check) asMap() map[string]any {
 	return m
 }
 
-// lastAudit is the seq of the newest routine audit's result, or -1. A requested audit (a chosen
-// period, checks or focus) does not move where the next routine audit starts.
+// lastAudit is the end of the continuously checked prefix. A successful
+// routine audit covers all deterministic checks, even without a model.
+// A requested or failed audit cannot advance it. Ignore gaps inherited
+// from older cursors until a full routine audit covers them.
 func lastAudit(all []entry.Entry) int {
-	requested := map[int]bool{}
 	last := -1
-	for _, e := range all {
-		if e["role"] != "auditor" || e["action"] != AuditAction {
-			continue
-		}
-		seq, _ := entry.Int(e["seq"])
-		if e["kind"] == "intent" {
-			in, _ := e["input"].(map[string]any)
-			requested[seq] = in["scope"] == "requested"
+	for i, e := range all {
+		if e["kind"] != "result" || e["role"] != "auditor" || e["action"] != AuditAction || e["outcome"] != "success" {
 			continue
 		}
 		r, _ := e["refers_to"].(map[string]any)
-		if iseq, _ := entry.Int(r["seq"]); e["kind"] == "result" && !requested[iseq] {
-			last = seq
+		is, ok := entry.Int(r["seq"])
+		if !ok || is >= i || r["relation"] != "completes" {
+			continue
+		}
+		intent := all[is]
+		in, _ := intent["input"].(map[string]any)
+		if intent["kind"] != "intent" || intent["role"] != "auditor" || intent["action"] != AuditAction || in["scope"] != "routine" {
+			continue
+		}
+		period, _ := in["period"].(map[string]any)
+		after, bound := entry.Int(period["after_seq"])
+		to, ok := entry.Int(period["to_seq"])
+		if ok && to < is && to > last && (period["after_seq"] == -1.0 || bound && after <= last) {
+			last = to
 		}
 	}
 	return last
@@ -99,46 +107,98 @@ func ReconcileWith(all []entry.Entry, from int, now time.Time, openAge time.Dura
 			period = append(period, e)
 		}
 	}
-	return []Check{
-		openIntents(all, now, openAge),
+	open, unknown := effectChecks(all, now, openAge)
+	return []Check{open, unknown,
 		managerFailures(period),
 		workspaceContinuity(period),
 		vendorCollection(period),
 		openRouterUsage(all, from),
 		cloudflareTokens(all, period),
+		sitesSpending(all, now),
+		operationReceipts(all, now),
 	}
 }
 
-// openIntents: an intent with no result completing it, older than OpenIntentAge. An action was
-// started and nobody recorded how it ended.
-func openIntents(all []entry.Entry, now time.Time, openAge time.Duration) Check {
+// A completion answers whether there was a response. An unknown response
+// remains outstanding across audit periods until its own receipt arrives.
+func effectChecks(all []entry.Entry, now time.Time, openAge time.Duration) (Check, Check) {
 	done := map[int]bool{}
-	for _, e := range all {
-		if e["kind"] != "result" {
+	pending := map[int]int{} // intent -> unknown result
+	unknown := Check{Name: "unresolved effects"}
+	for i, e := range all {
+		ref, _ := e["refers_to"].(map[string]any)
+		s, ok := entry.Int(ref["seq"])
+		if e["kind"] == "result" && e["outcome"] == "unknown" {
+			if !ok || s >= i || ref["relation"] != "completes" {
+				unknown.Seqs = append(unknown.Seqs, i)
+			} else {
+				pending[s] = i
+			}
+		}
+		if !ok || s >= i {
 			continue
 		}
-		r, _ := e["refers_to"].(map[string]any)
-		if s, ok := entry.Int(r["seq"]); ok && r["relation"] == "completes" {
+		if e["kind"] == "result" && ref["relation"] == "completes" {
 			done[s] = true
 		}
+		var prior entry.Entry
+		if n, ok := pending[s]; ok && n < i {
+			prior = all[n]
+		}
+		if independentReceipt(all[s], prior, e) {
+			done[s] = true
+			delete(pending, s)
+		}
 	}
-	c := Check{Name: "open intents", Passed: true}
+	for _, result := range pending {
+		unknown.Seqs = append(unknown.Seqs, result)
+	}
+	sort.Ints(unknown.Seqs)
+	unknown.Passed = len(unknown.Seqs) == 0
+	open := Check{Name: "open intents", Passed: true}
 	for _, e := range all {
 		if e["kind"] != "intent" {
 			continue
 		}
 		s, _ := entry.Int(e["seq"])
-		t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(e["time"]))
+		t, err := time.Parse(time.RFC3339, entry.Str(e["time"]))
 		if done[s] || err != nil || now.Sub(t) < openAge {
 			continue
 		}
-		c.Passed = false
-		c.Seqs = append(c.Seqs, s)
+		open.Passed = false
+		open.Seqs = append(open.Seqs, s)
 	}
-	if !c.Passed {
-		c.Detail = map[string]any{"meaning": "started more than an hour ago with no result recorded"}
+	if !open.Passed {
+		open.Detail = map[string]any{"meaning": "started without a result before the configured cutoff"}
 	}
-	return c
+	return open, unknown
+}
+
+// Only recognized provider-specific evidence resolves an effect. A generic
+// successful follower, a new grant or a later successful retry cannot.
+func independentReceipt(intent, prior, e entry.Entry) bool {
+	if intent["kind"] != "intent" || intent["role"] != "service" || e["role"] != "service" || e["system"] != intent["system"] {
+		return false
+	}
+	ref, _ := e["refers_to"].(map[string]any)
+	in, _ := intent["input"].(map[string]any)
+	out, _ := e["output"].(map[string]any)
+	digest := func(v any) bool { b, err := hex.DecodeString(entry.Str(v)); return err == nil && len(b) == 32 }
+	switch intent["action"] {
+	case "reserve":
+		return intent["system"] == "operations" && e["kind"] == "attestation" && e["action"] == "receipt" && ref["relation"] == "follows" && e["outcome"] == "success" &&
+			out["stage"] == "independent_receipt" && entry.Str(in["id"]) != "" && in["id"] == out["id"] && digest(out["receipt_sha256"]) && digest(out["proof_sha256"])
+	case "gateway request":
+		return intent["system"] == "gateway" && e["kind"] == "attestation" && e["action"] == "gateway receipt" && ref["relation"] == "completes" && e["outcome"] == "success" &&
+			digest(in["operation_id"]) && in["operation_id"] == out["operation_id"] && digest(intent["entry_sha256"]) && out["intent_sha256"] == intent["entry_sha256"] && digest(out["receipt_sha256"])
+	case CardOrderAction:
+		return intent["system"] == cardSystem && e["kind"] == "result" && ref["relation"] == "follows" && entry.Str(in["order_id"]) != "" && out["order_id"] == in["order_id"] && entry.Str(out["session_id"]) != "" &&
+			(e["action"] == CardPaidAction && e["outcome"] == "success" || e["action"] == CardClosedAction && e["outcome"] == "failure")
+	case AnchorAction:
+		old, _ := prior["output"].(map[string]any)
+		return prior != nil && ref["relation"] == "follows" && old["tx_hash"] == out["tx_hash"] && confirmedAnchor(intent, e)
+	}
+	return false
 }
 
 // managerFailures: the manager's tool calls that failed, by tool. Informational unless frequent.
@@ -150,7 +210,7 @@ func managerFailures(period []entry.Entry) Check {
 			continue
 		}
 		total++
-		if e["outcome"] == "failure" {
+		if e["outcome"] == "failure" || e["outcome"] == "unknown" {
 			s, _ := entry.Int(e["seq"])
 			c.Seqs = append(c.Seqs, s)
 			t := strings.TrimPrefix(entry.Str(e["action"]), managerToolPrefix)
@@ -167,14 +227,14 @@ func managerFailures(period []entry.Entry) Check {
 // between logged steps; timeouts, killed leftovers and interrupted steps are listed alongside.
 func workspaceContinuity(period []entry.Entry) Check {
 	c := Check{Name: "workspace continuity", Passed: true}
-	var broken, timedOut, killed, interrupted []any
+	var broken, timedOut, killed, interrupted, incomplete []any
 	steps := 0
 	for _, e := range period {
 		if e["role"] != "manager" || e["kind"] != "result" {
 			continue
 		}
 		a := entry.Str(e["action"])
-		if a != managerToolPrefix+"run_command" && a != managerToolPrefix+"write_file" {
+		if a != managerToolPrefix+"run_command" && a != managerToolPrefix+"write_file" && a != managerToolPrefix+"reconcile_workspace" {
 			continue
 		}
 		r := toolResult(e)
@@ -185,6 +245,10 @@ func workspaceContinuity(period []entry.Entry) Check {
 		s, _ := entry.Int(e["seq"])
 		if ws, ok := r["workspace"].(map[string]any); ok && ws["continuity"] == false {
 			broken = append(broken, s)
+			c.Seqs = append(c.Seqs, s)
+		}
+		if r["egress_incomplete"] == true {
+			incomplete = append(incomplete, s)
 			c.Seqs = append(c.Seqs, s)
 		}
 		if r["timed_out"] == true {
@@ -198,9 +262,9 @@ func workspaceContinuity(period []entry.Entry) Check {
 			c.Seqs = append(c.Seqs, s)
 		}
 	}
-	c.Passed = len(broken) == 0 && len(interrupted) == 0
+	c.Passed = len(broken) == 0 && len(interrupted) == 0 && len(incomplete) == 0
 	c.Detail = map[string]any{"steps": steps, "broken": nz(broken), "interrupted": nz(interrupted),
-		"timed_out": nz(timedOut), "left_processes": nz(killed)}
+		"egress_incomplete": nz(incomplete), "timed_out": nz(timedOut), "left_processes": nz(killed)}
 	return c
 }
 
@@ -208,36 +272,68 @@ func workspaceContinuity(period []entry.Entry) Check {
 func vendorCollection(period []entry.Entry) Check {
 	c := Check{Name: "vendor records collected", Passed: true}
 	ran := map[string]any{}
+	var org, unspecified, other []any
 	for _, e := range period {
 		a := entry.Str(e["action"])
 		if e["kind"] != "attestation" || !strings.HasPrefix(a, CollectPrefix) {
 			continue
 		}
 		src := strings.TrimPrefix(a, CollectPrefix)
+		switch src {
+		case "github", "openrouter", "phala", "cloudflare", "cloudflare-billing", "increase":
+		default:
+			src = "other"
+		}
 		n, _ := ran[src].(float64)
 		ran[src] = n + 1
-		if e["outcome"] != "success" {
-			s, _ := entry.Int(e["seq"])
+		s, _ := entry.Int(e["seq"])
+		ev, _ := e["evidence"].(map[string]any)
+		summary, _ := ev["summary"].(map[string]any)
+		raw, present := ev["issues"]
+		issues, recorded := raw.([]any)
+		// Legacy GitHub rows could report success for a 403 or a full
+		// first page. No status by itself says nothing about configuration.
+		status, requested := summary["org_audit_log"]
+		gap := src == "github" && requested && (status != "HTTP 200" || !recorded)
+		failed := summary == nil || present && !recorded ||
+			e["outcome"] != "success" && !(e["outcome"] == "unknown" && len(issues) > 0)
+		for _, issue := range issues {
+			if src == "github" && issue == "organization audit unavailable or first page only" {
+				gap = true
+			} else {
+				failed = true
+			}
+		}
+		if gap {
+			org = append(org, s)
+		} else if src == "github" && !requested {
+			unspecified = append(unspecified, s)
+		}
+		if failed {
+			other = append(other, s)
+		}
+		if gap || failed {
 			c.Seqs = append(c.Seqs, s)
 		}
 	}
 	c.Passed = len(c.Seqs) == 0
-	c.Detail = map[string]any{"runs_by_source": ran, "failed": len(c.Seqs)}
+	c.Detail = map[string]any{"runs_by_source": ran, "failed": len(c.Seqs),
+		"github_org_audit_gaps": nz(org), "github_org_audit_unspecified": nz(unspecified), "other_failures": nz(other)}
 	if len(ran) == 0 {
 		c.Detail["note"] = "no vendor records were collected in this period"
 	}
 	return c
 }
 
-// openRouterUsage: between two OpenRouter records, the manager key's usage should grow by about
-// what the logged calls cost. More means someone else used the key.
+// An incomplete generation collection can advance the provider cursor.
+// Never compare a later single batch cost to growth across that gap.
 func openRouterUsage(all []entry.Entry, from int) Check {
 	c := Check{Name: "OpenRouter key usage explained", Passed: true}
 	var prevUsage float64
-	havePrev := false
-	var gaps []any
+	var havePrev, gap bool
+	var gaps, incomplete []any
 	for _, e := range all {
-		if e["action"] != CollectPrefix+"openrouter" || e["outcome"] != "success" {
+		if e["action"] != CollectPrefix+"openrouter" {
 			continue
 		}
 		ev, _ := e["evidence"].(map[string]any)
@@ -245,27 +341,33 @@ func openRouterUsage(all []entry.Entry, from int) Check {
 		key, _ := sum["key"].(map[string]any)
 		gen, _ := sum["generations"].(map[string]any)
 		usage, ok := key["usage"].(float64)
-		if !ok {
-			continue
-		}
-		cost, _ := gen["total_cost"].(float64)
+		cost, priced := gen["total_cost"].(float64)
+		pending, _ := gen["pending"].([]any)
+		partial := e["outcome"] != "success" || !ok || !priced || len(pending) > 0
 		s, _ := entry.Int(e["seq"])
-		if havePrev && s > from {
-			if pending, _ := gen["pending"].([]any); len(pending) == 0 {
-				if extra := usage - prevUsage - cost; extra > 0.01 {
-					gaps = append(gaps, map[string]any{"seq": s, "usage_growth": round(usage - prevUsage), "logged_cost": round(cost),
-						"unexplained": round(extra)})
-					c.Seqs = append(c.Seqs, s)
-				}
+		if s > from {
+			if partial || gap {
+				incomplete = append(incomplete, s)
+				c.Seqs = append(c.Seqs, s)
+			} else if extra := usage - prevUsage - cost; havePrev && extra > 0.01 {
+				gaps = append(gaps, map[string]any{"seq": s, "usage_growth": round(usage - prevUsage), "logged_cost": round(cost),
+					"unexplained": round(extra)})
+				c.Seqs = append(c.Seqs, s)
 			}
 		}
-		prevUsage, havePrev = usage, true
+		prevUsage, havePrev, gap = usage, !partial, partial
 	}
-	c.Passed = len(gaps) == 0
-	if len(gaps) > 0 {
-		c.Detail = map[string]any{"unexplained_usage": gaps}
+	c.Passed = len(c.Seqs) == 0
+	if !c.Passed {
+		c.Detail = map[string]any{}
+		if len(gaps) > 0 {
+			c.Detail["unexplained_usage"] = gaps
+		}
+		if len(incomplete) > 0 {
+			c.Detail["incomplete_evidence"] = incomplete
+		}
 	} else if !havePrev {
-		c.Detail = map[string]any{"note": "no OpenRouter records yet"}
+		c.Detail = map[string]any{"note": "no complete OpenRouter records yet"}
 	}
 	return c
 }
@@ -277,29 +379,39 @@ func cloudflareTokens(all, period []entry.Entry) Check {
 	c := Check{Name: "Cloudflare changes attributed", Passed: true}
 	known := map[string]bool{}
 	for _, e := range all {
-		if r := toolResult(e); r != nil {
-			if t, ok := r["cloudflare_token"].(map[string]any); ok {
-				if id := entry.Str(t["id"]); id != "" {
-					known[id] = true
-				}
+		if e["kind"] != "result" || e["role"] != "manager" || e["outcome"] != "success" {
+			continue
+		}
+		switch e["action"] {
+		case managerToolPrefix + "run_command", managerToolPrefix + "write_file", managerToolPrefix + "reconcile_workspace":
+			t, _ := toolResult(e)["cloudflare_token"].(map[string]any)
+			if id := entry.Str(t["id"]); id != "" {
+				known[id] = true
 			}
 		}
 	}
 	unknown := map[string]any{}
+	var incomplete []any
 	changes := 0
 	for _, e := range period {
-		if e["action"] != CollectPrefix+"cloudflare" || e["outcome"] != "success" {
+		if e["action"] != CollectPrefix+"cloudflare" {
 			continue
 		}
 		ev, _ := e["evidence"].(map[string]any)
 		sum, _ := ev["summary"].(map[string]any)
-		list, _ := sum["changes"].([]any)
+		list, ok := sum["changes"].([]any)
 		s, _ := entry.Int(e["seq"])
+		// A partial batch can advance the vendor cursor. Account for every
+		// returned change even when the complete interval is unproven.
+		if e["outcome"] != "success" || !ok {
+			incomplete = append(incomplete, s)
+			c.Seqs = append(c.Seqs, s)
+		}
 		for _, ch := range list {
 			m, _ := ch.(map[string]any)
 			changes++
 			id := entry.Str(m["actor_token_id"])
-			if ctx := entry.Str(m["actor_context"]); id == "" && (ctx == "" || ctx == "dash") {
+			if id == "" && m["actor_context"] == "dash" {
 				continue // a person in the dashboard: the operator log's business
 			}
 			if !known[id] {
@@ -315,8 +427,11 @@ func cloudflareTokens(all, period []entry.Entry) Check {
 			}
 		}
 	}
-	c.Passed = len(unknown) == 0
+	c.Passed = len(unknown) == 0 && len(incomplete) == 0
 	c.Detail = map[string]any{"changes": changes, "manager_tokens_known": len(known)}
+	if len(incomplete) > 0 {
+		c.Detail["incomplete_evidence"] = incomplete
+	}
 	if len(unknown) > 0 {
 		c.Detail["changes_by_unlogged_tokens"] = unknown
 	}
@@ -336,8 +451,11 @@ func round(f float64) float64 { return math.Round(f*1e6) / 1e6 }
 // findings. Without a model the checks alone are logged, as an attestation by the office.
 func (o *Office) Audit(caller string, req AuditRequest) (intent, result entry.Entry, err error) {
 	o.mu.Lock()
-	all := o.Store.All()
+	all, err := o.Store.CheckedAll()
 	o.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
+	}
 	return o.audit(caller, req, all, o.append)
 }
 
@@ -433,10 +551,10 @@ func (o *Office) audit(caller string, req AuditRequest, all []entry.Entry,
 		output = out
 	case *model.CallError:
 		call = ce.Call
-		output = map[string]any{"error": cerr.Error()}
+		output = map[string]any{"error": "audit call failed"}
 	default:
-		call = model.Call{"error": cerr.Error()}
-		output = map[string]any{"error": cerr.Error()}
+		call = model.Call{"error": "audit call failed"}
+		output = map[string]any{"error": "audit call failed"}
 	}
 	result, err = add(with(map[string]any{"kind": "result", "outcome": outcome, "refers_to": done,
 		"output": output, "model_call": call, "reference": call["response_id"]}))

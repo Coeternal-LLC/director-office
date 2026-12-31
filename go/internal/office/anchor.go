@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,8 +44,9 @@ type Anchorer struct {
 	Interval time.Duration
 	HTTP     *http.Client
 
-	mu     sync.Mutex
-	status map[string]any
+	publish sync.Mutex // serialize broadcasts without blocking unrelated evidence
+	mu      sync.Mutex
+	status  map[string]any
 }
 
 func ChainName(id uint64) string {
@@ -105,7 +109,10 @@ func hostOf(u string) string {
 
 func (a *Anchorer) repoHead(repo string) map[string]any {
 	out := map[string]any{"repo": repo, "ref": "main", "commit": nil}
-	req, _ := http.NewRequest("GET", a.GitHub+"/repos/"+repo+"/commits/main", nil)
+	req, err := http.NewRequest("GET", a.GitHub+"/repos/"+repo+"/commits/main", nil)
+	if err != nil {
+		return out
+	}
 	req.Header.Set("Accept", "application/vnd.github.sha")
 	req.Header.Set("User-Agent", "coeternal-director-office")
 	c := a.HTTP
@@ -114,19 +121,74 @@ func (a *Anchorer) repoHead(repo string) map[string]any {
 	}
 	r, err := c.Do(req)
 	if err != nil {
-		out["error"] = err.Error()
+		out["error"] = "head request failed"
 		return out
 	}
 	defer r.Body.Close()
-	var buf [128]byte
-	n, _ := r.Body.Read(buf[:])
-	sha := string(buf[:n])
-	if r.StatusCode != 200 || len(sha) != 40 {
-		out["error"] = fmt.Sprintf("HTTP %d", r.StatusCode)
+	buf, err := io.ReadAll(io.LimitReader(r.Body, 43))
+	sha := strings.TrimSuffix(strings.TrimSuffix(string(buf), "\n"), "\r")
+	if err != nil || r.StatusCode != http.StatusOK || len(sha) != 40 {
 		return out
 	}
-	out["commit"] = sha
+	if _, err := hex.DecodeString(sha); err == nil {
+		out["commit"] = strings.ToLower(sha)
+	}
 	return out
+}
+
+func (a *Anchorer) heads() ([]any, string) {
+	var heads []any
+	for _, repo := range a.Heads {
+		h := a.repoHead(repo)
+		if h["commit"] == nil {
+			why := "incomplete repository head for " + repo
+			a.setStatus("last_check", why)
+			return nil, why
+		}
+		heads = append(heads, h)
+	}
+	return heads, ""
+}
+
+func txHash(value any) bool {
+	h := entry.Str(value)
+	if len(h) != 66 || !strings.HasPrefix(h, "0x") {
+		return false
+	}
+	_, err := hex.DecodeString(h[2:])
+	return err == nil
+}
+
+// A reported submission error does not establish a revert. A receipt
+// must match the locally computed hash and the original record.
+func confirmedAnchor(intent, result entry.Entry) bool {
+	out, _ := result["output"].(map[string]any)
+	ev, _ := intent["evidence"].(map[string]any)
+	return result["kind"] == "result" && result["action"] == AnchorAction && txHash(out["tx_hash"]) &&
+		(ev["tx_hash"] == nil || ev["tx_hash"] == out["tx_hash"]) && txHash(out["block_hash"]) &&
+		out["data"] == eth.Hex([]byte(AnchorPrefix))+entry.Str(intent["reference"]) &&
+		(result["outcome"] == "success" && out["status"] == "0x1" || result["outcome"] == "failure" && out["status"] == "0x0")
+}
+
+// Include ambiguous legacy failures. Older results carry the transaction
+// hash only after dispatch. A missing hash requires independent recovery.
+func pendingAnchor(all []entry.Entry) (entry.Entry, entry.Entry) {
+	latest := map[int]entry.Entry{}
+	for i := len(all) - 1; i >= 0; i-- {
+		e := all[i]
+		if e["action"] != AnchorAction {
+			continue
+		}
+		if e["kind"] == "result" {
+			r, _ := e["refers_to"].(map[string]any)
+			if s, ok := entry.Int(r["seq"]); ok && s < i && latest[s] == nil {
+				latest[s] = e
+			}
+		} else if e["kind"] == "intent" && !confirmedAnchor(e, latest[i]) {
+			return e, latest[i]
+		}
+	}
+	return nil, nil
 }
 
 // lastAnchor returns the most recent anchor intent whose result succeeded, and that result.
@@ -137,7 +199,7 @@ func lastAnchor(all []entry.Entry) (intent, result entry.Entry) {
 			continue
 		}
 		ref, _ := e["refers_to"].(map[string]any)
-		if s, ok := entry.Int(ref["seq"]); ok && s < len(all) {
+		if s, ok := entry.Int(ref["seq"]); ok && s < i && all[s]["action"] == AnchorAction && confirmedAnchor(all[s], e) {
 			return all[s], e
 		}
 	}
@@ -176,13 +238,19 @@ func (o *Office) Anchor(force bool) (intent, result entry.Entry, skipped string,
 	if a == nil {
 		return nil, nil, "anchoring is off", nil
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
+	a.publish.Lock()
+	defer a.publish.Unlock()
 
-	all := o.Store.All()
+	all, err := o.Store.CheckedAll()
+	if err != nil {
+		return nil, nil, "", err
+	}
 	head := latestOwnHead(all)
 	if head == nil {
 		return nil, nil, "log is empty", nil
+	}
+	if pending, prev := pendingAnchor(all); pending != nil {
+		return o.reconcileAnchor(pending, prev)
 	}
 	prevIntent, prevResult := lastAnchor(all)
 	if !force && prevResult != nil {
@@ -194,9 +262,9 @@ func (o *Office) Anchor(force bool) (intent, result entry.Entry, skipped string,
 	seq, _ := entry.Int(head["seq"])
 	record := map[string]any{"schema": AnchorSchema, "chain_id": a.ChainID,
 		"company_log": map[string]any{"seq": seq, "entry_sha256": head["entry_sha256"]}}
-	var heads []any
-	for _, repo := range a.Heads {
-		heads = append(heads, a.repoHead(repo))
+	heads, why := a.heads()
+	if why != "" {
+		return nil, nil, why, nil
 	}
 	record["heads"] = heads
 	plainRec, err := jcs.Plain(record)
@@ -225,56 +293,98 @@ func (o *Office) Anchor(force bool) (intent, result entry.Entry, skipped string,
 		return nil, nil, why, nil
 	}
 
-	common := map[string]any{"operation": "publish", "action": AnchorAction, "role": "service",
-		"system": ChainName(a.ChainID), "via": hostOf(a.RPC.URL)}
-	with := func(extra map[string]any) map[string]any {
-		m := map[string]any{}
-		for k, v := range common {
-			m[k] = v
-		}
-		for k, v := range extra {
-			m[k] = v
-		}
-		return m
-	}
-	intent, err = o.appendEntry(with(map[string]any{"kind": "intent", "outcome": "pending", "input": record,
-		"reference": hex.EncodeToString(digest[:])}))
+	// The transaction commits to the input. Store its identity alongside
+	// that input in the signed intent to avoid a circular reference.
+	raw, hash, err := a.Account.Sign(tx)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	out, outcome := a.send(tx)
-	iseq, _ := entry.Int(intent["seq"])
+	h := eth.Hex(hash)
+	ev := map[string]any{"chain_id": tx.ChainID, "from": a.Account.Hex(), "to": eth.ChecksumAddress(tx.To),
+		"nonce": tx.Nonce, "data": eth.Hex(tx.Data), "tx_hash": h, "explorer": explorer(tx.ChainID) + h}
+	o.mu.Lock()
+	intent, err = o.appendEntry(map[string]any{"operation": "publish", "action": AnchorAction, "role": "service", "system": ChainName(a.ChainID),
+		"via": hostOf(a.RPC.URL), "kind": "intent", "outcome": "pending", "input": record, "reference": hex.EncodeToString(digest[:]), "evidence": ev})
+	o.mu.Unlock()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	committed, _ := intent["evidence"].(map[string]any)
+	if committed["tx_hash"] != h || committed["nonce"] != float64(tx.Nonce) || intent["reference"] != hex.EncodeToString(digest[:]) {
+		return intent, nil, "", fmt.Errorf("anchor identity changed before broadcast")
+	}
+	out := maps.Clone(committed)
+	outcome := a.send(raw, out)
+	result, err = o.finishAnchor(intent, out, outcome, "completes")
+	return intent, result, "", err
+}
+
+func (o *Office) finishAnchor(intent entry.Entry, out map[string]any, outcome, relation string) (entry.Entry, error) {
+	a := o.Anchorer
 	var amount any
 	if f, ok := out["fee_eth"].(string); ok {
 		amount = f + " ETH"
 	}
-	result, err = o.appendEntry(with(map[string]any{"kind": "result", "outcome": outcome,
-		"refers_to": map[string]any{"seq": iseq, "relation": "completes"}, "reference": out["tx_hash"],
-		"amount": amount, "output": out}))
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	result, err := o.appendEntry(map[string]any{"operation": "publish", "action": AnchorAction, "role": "service", "system": intent["system"],
+		"via": hostOf(a.RPC.URL), "kind": "result", "outcome": outcome, "refers_to": map[string]any{"seq": intent["seq"], "relation": relation},
+		"reference": out["tx_hash"], "amount": amount, "output": out})
 	if err == nil {
-		a.setStatus("last_check", "anchored", "last_anchor", map[string]any{"seq": result["seq"],
-			"outcome": outcome, "tx_hash": out["tx_hash"]})
+		a.setStatus("last_check", "anchor "+outcome, "last_anchor", map[string]any{"seq": result["seq"], "outcome": outcome, "tx_hash": out["tx_hash"]})
 	}
+	return result, err
+}
+
+// A subsequent check only looks up the original transaction. Even force
+// cannot prepare another nonce while a previous effect is uncertain.
+func (o *Office) reconcileAnchor(intent, prior entry.Entry) (entry.Entry, entry.Entry, string, error) {
+	a := o.Anchorer
+	ev, _ := intent["evidence"].(map[string]any)
+	if ev["tx_hash"] == nil {
+		ev, _ = prior["output"].(map[string]any)
+	}
+	out := maps.Clone(ev)
+	why := "awaiting confirmation of earlier anchor"
+	if !txHash(out["tx_hash"]) || out["chain_id"] != float64(a.ChainID) || out["from"] != a.Account.Hex() ||
+		out["data"] != eth.Hex([]byte(AnchorPrefix))+entry.Str(intent["reference"]) {
+		return nil, nil, "earlier anchor requires independent reconciliation", nil
+	}
+	chain, err := a.RPC.ChainID()
+	if err != nil || !chain.IsUint64() || chain.Uint64() != a.ChainID {
+		return nil, nil, why, nil
+	}
+	outcome := a.receipt(out)
+	if outcome == "" || outcome == "unknown" {
+		a.setStatus("last_check", why)
+		return nil, nil, why, nil
+	}
+	delete(out, "error")
+	relation := "completes"
+	if prior != nil {
+		relation = "follows"
+	}
+	result, err := o.finishAnchor(intent, out, outcome, relation)
 	return intent, result, "", err
 }
 
 func (a *Anchorer) prepare(data []byte) (*eth.Tx, string) {
 	id, err := a.RPC.ChainID()
 	if err != nil {
-		return nil, "RPC unreachable: " + err.Error()
+		return nil, "RPC unreachable"
 	}
-	if id.Uint64() != a.ChainID {
+	if !id.IsUint64() || id.Uint64() != a.ChainID {
 		return nil, fmt.Sprintf("RPC is on chain %s, want %d", id, a.ChainID)
 	}
 	from := a.Account.Address
 	gas, err := a.RPC.EstimateGas(from, from, data)
 	if err != nil {
-		return nil, "cannot estimate gas: " + err.Error()
+		return nil, "cannot estimate gas"
 	}
 	gas = gas + gas/5
 	base, err := a.RPC.BaseFee()
 	if err != nil {
-		return nil, "cannot read base fee: " + err.Error()
+		return nil, "cannot read base fee"
 	}
 	tip, err := a.RPC.PriorityFee()
 	if err != nil || tip.Sign() == 0 {
@@ -283,7 +393,7 @@ func (a *Anchorer) prepare(data []byte) (*eth.Tx, string) {
 	maxFee := new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip)
 	bal, err := a.RPC.Balance(from)
 	if err != nil {
-		return nil, "cannot read balance: " + err.Error()
+		return nil, "cannot read balance"
 	}
 	a.setStatus("balance_eth", eth.FormatEther(bal))
 	// Leave room for the L1 data fee Base adds on top of gas: require three times the gas cost.
@@ -294,45 +404,47 @@ func (a *Anchorer) prepare(data []byte) (*eth.Tx, string) {
 	}
 	nonce, err := a.RPC.PendingNonce(from)
 	if err != nil {
-		return nil, "cannot read nonce: " + err.Error()
+		return nil, "cannot read nonce"
 	}
 	return &eth.Tx{ChainID: a.ChainID, Nonce: nonce, MaxPriorityFeePerGas: tip, MaxFeePerGas: maxFee, Gas: gas,
 		To: from, Value: new(big.Int), Data: data}, ""
 }
 
-// send signs and broadcasts tx and waits up to two minutes for its receipt.
-func (a *Anchorer) send(tx *eth.Tx) (map[string]any, string) {
-	raw, hash, err := a.Account.Sign(tx)
-	out := map[string]any{"chain_id": tx.ChainID, "from": a.Account.Hex(), "to": eth.ChecksumAddress(tx.To),
-		"nonce": tx.Nonce, "data": eth.Hex(tx.Data), "tx_hash": nil}
-	if err != nil {
-		out["error"] = err.Error()
-		return out, "failure"
-	}
-	h := eth.Hex(hash)
-	out["tx_hash"], out["explorer"] = h, explorer(tx.ChainID)+h
-	if got, err := a.RPC.SendRaw(raw); err != nil {
-		out["error"] = err.Error()
-		return out, "failure"
-	} else if got != h {
-		out["rpc_tx_hash"] = got // keep both; the hash we computed is the one that counts
+// The signed intent is durable before the only broadcast attempt.
+func (a *Anchorer) send(raw []byte, out map[string]any) string {
+	if got, err := a.RPC.SendRaw(raw); err != nil || got != out["tx_hash"] {
+		out["error"] = "broadcast outcome unconfirmed"
+		return "unknown"
 	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
-		r, err := a.RPC.Receipt(h)
-		if err == nil && r != nil {
-			fee := r.Fee()
-			out["block_number"], out["block_hash"], out["status"] = r.BlockNumber, r.BlockHash, r.Status
-			out["fee_wei"], out["fee_eth"] = fee.String(), eth.FormatEther(fee)
-			if r.Status == "0x1" {
-				return out, "success"
-			}
-			return out, "failure"
+		if outcome := a.receipt(out); outcome != "" {
+			return outcome
 		}
 		time.Sleep(2 * time.Second)
 	}
-	out["error"] = "not in a block after two minutes; it may still land"
-	return out, "unknown"
+	out["error"] = "not in a block after two minutes. It may still land"
+	return "unknown"
+}
+
+// An empty status means pending. An inconsistent receipt must never be
+// interpreted as a confirmed revert permitting another transaction.
+func (a *Anchorer) receipt(out map[string]any) string {
+	h := entry.Str(out["tx_hash"])
+	r, err := a.RPC.Receipt(h)
+	if err != nil || r == nil {
+		return ""
+	}
+	if r.TransactionHash != h || !txHash(r.BlockHash) || r.BlockNumber == "" || (r.Status != "0x0" && r.Status != "0x1") {
+		return "unknown"
+	}
+	fee := r.Fee()
+	out["block_number"], out["block_hash"], out["status"] = r.BlockNumber, r.BlockHash, r.Status
+	out["fee_wei"], out["fee_eth"] = fee.String(), eth.FormatEther(fee)
+	if r.Status == "0x1" {
+		return "success"
+	}
+	return "failure"
 }
 
 // AnchorData is the transaction data an anchor of this record carries.
@@ -360,26 +472,42 @@ func (o *Office) RecordHeads() (entry.Entry, string, error) {
 	if a == nil || len(a.Heads) == 0 {
 		return nil, "no repos to watch", nil
 	}
-	var heads []any
-	for _, repo := range a.Heads {
-		heads = append(heads, a.repoHead(repo))
+	recent := func(all []entry.Entry) (entry.Entry, string) {
+		for i := len(all) - 1; i >= 0; i-- {
+			if all[i]["action"] != HeadsAction {
+				continue
+			}
+			if t, err := time.Parse(time.RFC3339, entry.Str(all[i]["time"])); err == nil && time.Since(t) < HeadsInterval {
+				return nil, "heads recorded less than " + HeadsInterval.String() + " ago"
+			}
+			return all[i], ""
+		}
+		return nil, ""
+	}
+	all, err := o.Store.CheckedAll()
+	if err != nil {
+		return nil, "", err
+	}
+	if _, why := recent(all); why != "" {
+		return nil, why, nil
+	}
+	heads, why := a.heads()
+	if why != "" {
+		return nil, why, nil
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	all := o.Store.All()
-	for i := len(all) - 1; i >= 0; i-- {
-		if all[i]["action"] != HeadsAction {
-			continue
-		}
-		if t, err := time.Parse("2006-01-02T15:04:05.000-07:00", entry.Str(all[i]["time"])); err == nil &&
-			time.Since(t) < HeadsInterval {
-			return nil, "heads recorded less than " + HeadsInterval.String() + " ago", nil
-		}
-		ev, _ := all[i]["evidence"].(map[string]any)
+	all, err = o.Store.CheckedAll()
+	if err != nil {
+		return nil, "", err
+	}
+	if prev, why := recent(all); why != "" {
+		return nil, why, nil
+	} else if prev != nil {
+		ev, _ := prev["evidence"].(map[string]any)
 		if sameHeads(map[string]any{"heads": ev["heads"]}, map[string]any{"heads": plainList(heads)}) {
 			return nil, "heads unchanged", nil
 		}
-		break
 	}
 	e, err := o.appendEntry(map[string]any{"kind": "attestation", "operation": "attest", "action": HeadsAction,
 		"role": "service", "system": "GitHub", "via": hostOf(a.GitHub), "outcome": "success",

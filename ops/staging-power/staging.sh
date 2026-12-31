@@ -15,6 +15,7 @@
 # Needs PHALA_CLOUD_API_KEY, jq, curl and the pinned Phala CLI (deploy/ci).
 set -euo pipefail
 
+: "${PHALA_CLOUD_API_KEY:?staging provider key required}"
 APP_ID=deefd97fe8236f7f3f67b8e239aef8c36af8b494
 OFFICE_URL=${OFFICE_URL:-https://$APP_ID-8080.dstack-pha1-prod5.phala.network}
 PHALA=${PHALA:-deploy/ci/node_modules/.bin/phala}
@@ -26,7 +27,7 @@ AUTOMATIC='["anchor log heads", "repo heads seen"]'
 say() { echo "$1"; if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >> "$GITHUB_STEP_SUMMARY"; fi; }
 die() { echo "::error::$1" >&2; exit 1; }
 
-cvm() { "$PHALA" api "/cvms/app_$APP_ID" --json; }
+cvm() { "$PHALA" api "/cvms/app_$APP_ID" --json 2>/dev/null; }
 status() {
   local s
   s=$(cvm | jq -r '[.. | objects | .status? | strings][0] // empty') || true
@@ -43,7 +44,7 @@ start() {
       running) return 0 ;;
       stopped)
         echo "staging is stopped; starting it"
-        "$PHALA" api -X POST "/cvms/app_$APP_ID/start" >/dev/null || echo "Phala refused the start; trying again"
+        "$PHALA" api -X POST "/cvms/app_$APP_ID/start" >/dev/null 2>&1 || echo "Phala refused the start; trying again"
         ;;
       *) echo "staging is $s; waiting" ;;
     esac
@@ -90,7 +91,7 @@ idle() {
     return 0
   fi
   # shutdown lets the containers stop cleanly; the disk, keys and address stay.
-  "$PHALA" api -X POST "/cvms/app_$APP_ID/shutdown" >/dev/null
+  "$PHALA" api -X POST "/cvms/app_$APP_ID/shutdown" >/dev/null 2>&1
   say "Staging was idle for $IDLE_HOURS h or more; shut it down. The staging-wake workflow starts it again."
 }
 

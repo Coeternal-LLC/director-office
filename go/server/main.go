@@ -18,21 +18,28 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"github.com/Coeternal-LLC/director-office/go/internal/collect"
 	"github.com/Coeternal-LLC/director-office/go/internal/config"
+	"github.com/Coeternal-LLC/director-office/go/internal/core"
 	"github.com/Coeternal-LLC/director-office/go/internal/dstack"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/eth"
+	"github.com/Coeternal-LLC/director-office/go/internal/gateway"
 	"github.com/Coeternal-LLC/director-office/go/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
@@ -41,15 +48,18 @@ import (
 	"github.com/Coeternal-LLC/director-office/go/internal/signing"
 	"github.com/Coeternal-LLC/director-office/go/internal/store"
 	"github.com/Coeternal-LLC/director-office/go/internal/tools"
+	"github.com/Coeternal-LLC/director-office/go/internal/toolsets/compliance"
 )
 
-// Key derivation domain for the Ed25519 entry signing key. Changing it changes the key.
-const entrySigningDomain = "coeternal/company/entry-signing/v1"
-
 type server struct {
+	pages      chan struct{}
+	ops        *operations
+	commerce   *commerce
+	authority  *core.Client
+	gate       *gateway.Gateway
 	cfg        config.Config
 	office     *office.Office
-	model      *model.Client
+	model      office.Model
 	app        map[string]any
 	keys       []signing.Key
 	startupErr string // set when the office cannot sign inside a TEE; /decide is refused
@@ -83,7 +93,7 @@ func appInfo(dc *dstack.Client) map[string]any {
 	}
 	info, err := dc.Info()
 	if err != nil {
-		return map[string]any{"in_tee": true, "error": err.Error()}
+		return map[string]any{"in_tee": true, "error": "guest identity unavailable"}
 	}
 	out := map[string]any{"in_tee": true}
 	for _, k := range []string{"app_id", "instance_id", "app_name", "compose_hash", "device_id", "key_provider_info", "os_image_hash"} {
@@ -110,14 +120,14 @@ func evidence(dc *dstack.Client, keys []signing.Key, accounts []any, app map[str
 	}
 	canon, err := jcs.Marshal(bound)
 	if err != nil {
-		out["quote_error"] = err.Error()
+		out["quote_error"] = "guest quote unavailable"
 		return out
 	}
 	rd := sha256.Sum256(canon)
 	out["quote_report_data"] = hex.EncodeToString(rd[:])
 	q, err := dc.Attest(rd[:])
 	if err != nil {
-		out["quote_error"] = err.Error()
+		out["quote_error"] = "guest quote unavailable"
 		return out
 	}
 	out["quote"], out["quote_format"] = q, "dstack.attest.v1"
@@ -125,45 +135,69 @@ func evidence(dc *dstack.Client, keys []signing.Key, accounts []any, app map[str
 }
 
 func newServer(cfg config.Config) (*server, error) {
-	st, err := store.Open(cfg.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("opening company log: %w", err)
-	}
 	dc := dstack.New(cfg.DstackSocket)
-	s := &server{cfg: cfg, model: directorModel(cfg), app: appInfo(dc)}
-	// The office's own secrets never enter an entry or a private file.
+	director, err := configuredDirector(cfg, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{pages: make(chan struct{}, 4), cfg: cfg, model: director, app: appInfo(dc)}
 	guard := &private.Guard{}
 	guard.AddEnv(os.Environ())
-	var signer *signing.Signer
+	settings, err := gateway.Load(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	service := map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}
+	conf := core.Config{Data: cfg.DataDir, Charter: cfg.CharterPath, Service: service, Checkpoint: os.Getenv("GATEWAY_STATE_DIR"), Bootstrap: os.Getenv("GATEWAY_BOOTSTRAP_HEAD")}
 	if dc.Available() {
-		signer, err = func() (*signing.Signer, error) {
-			seed, err := dc.GetKey(entrySigningDomain, "ed25519")
-			if err != nil {
-				return nil, err
-			}
-			guard.AddBytes(seed)
-			slhPath := filepath.Join(cfg.DataDir, "keys", signing.SLHDSA+".sk")
-			slh, err := signing.LoadOrCreateSLHKey(slhPath)
-			if err != nil {
-				return nil, err
-			}
-			if b, err := os.ReadFile(slhPath); err == nil {
-				guard.AddBytes(b)
-			}
-			return signing.NewSigner(seed, slh)
-		}()
-		if err != nil {
-			s.startupErr = "cannot set up entry signing in the TEE: " + err.Error()
-			log.Print(s.startupErr)
+		conf.SignerSocket = cfg.DstackSocket
+	}
+	if err = s.controls(&conf, os.Getenv); err != nil {
+		return nil, err
+	}
+	if s.commerce, err = newCommerce(os.Getenv); err != nil {
+		return nil, err
+	}
+	if s.commerce != nil {
+		conf.Commerce = s.commerce.config
+		if s.ops != nil {
+			s.commerce.permit = s.ops.permit
 		}
 	}
-	if signer != nil {
-		s.keys = signer.PublicKeys()
+	if os.Getenv("COMPLIANCE") == "on" {
+		if !dc.Available() {
+			return nil, fmt.Errorf("calendar tools require a signing Office")
+		}
+		service["compliance"] = true
 	}
-	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Signer: signer, Guard: guard,
-		Service: map[string]any{"version": cfg.ServiceVersion, "app_id": s.app["app_id"], "compose_hash": s.app["compose_hash"]}}
+	if settings != nil {
+		if conf.Checkpoint == "" || !dc.Available() {
+			return nil, fmt.Errorf("gateway requires a signed Office and a checkpoint")
+		}
+		service["gateway"] = settings.Routes()
+		conf.GatewaySecret = settings.BootstrapSecret()
+		settings.Protect(func(v string) { guard.Add(v) })
+	}
+	s.authority, s.keys, err = core.Open(conf)
+	if err != nil {
+		return nil, fmt.Errorf("Office authority startup: %w", err)
+	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			s.close()
+		}
+	}()
+	if err = s.mountAdapters(os.Getenv); err != nil {
+		return nil, err
+	}
+	st, err := store.FromCore(s.authority)
+	if err != nil {
+		return nil, err
+	}
+	s.office = &office.Office{CharterPath: cfg.CharterPath, Model: s.model, Store: st, Guard: guard, Service: service}
 	if rs, names, err := private.LoadRecipients(cfg.RecipientsPath); err != nil {
-		s.privateErr = "private files off, so withheld values are not kept: " + err.Error()
+		s.privateErr = "private files off, check the configured recipients"
 		log.Print(s.privateErr)
 	} else {
 		s.office.Private = &office.PrivateFiles{Dir: filepath.Join(cfg.DataDir, "private"), Recipients: rs, Names: names}
@@ -171,6 +205,7 @@ func newServer(cfg config.Config) (*server, error) {
 	if dc.Available() {
 		s.tsKeys = dc.GetKey
 	}
+	s.attachDirectorBrowser(os.Getenv)
 	s.setUpManager(cfg, os.Getenv)
 	// The auditor model is an operating parameter, chosen by the Director; the office holds only
 	// the endpoint and its key.
@@ -185,28 +220,37 @@ func newServer(cfg config.Config) (*server, error) {
 		}
 	}
 	s.office.AuditSetup = office.AuditFromParameters(newAuditor)
-	s.setUpGitHub(cfg, dc)
-	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
-	if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
-		log.Printf("cards: off: %s", s.cardsOff)
-	} else if s.cards.Printer != nil {
-		go func() { // print orders a stop left unplaced
-			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
-				log.Printf("cards: placed %d pending print orders: %v", n, err)
+	if s.ops != nil {
+		original := s.office.AuditSetup
+		s.office.AuditSetup = func(all []entry.Entry, req office.AuditRequest, now time.Time) (office.AuditPlan, error) {
+			plan, err := original(all, req, now)
+			if !s.ops.permit("") || !approval.Appointed(all, "auditor") {
+				plan.Auditor = nil
 			}
-		}()
+			return plan, err
+		}
+	}
+	if s.ops == nil {
+		s.setUpGitHub(cfg, dc)
+	}
+	s.sources = collectSources(cfg, os.Getenv, s.office, s.app["app_id"])
+	if s.ops != nil || s.commerce != nil {
+		s.cardsOff = "separate commerce profile"
+		s.shopOff = s.cardsOff
+	} else if s.cards, s.cardsSecret, s.cardsOff = newCards(s.office, os.Getenv); s.cards == nil {
+		log.Printf("cards: off: %s", s.cardsOff)
 	}
 	accounts := append([]any{}, s.tsAccounts...)
-	if dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
+	if s.ops == nil && dc.Available() && s.startupErr == "" && !cfg.AnchorOff {
 		if a, err := newAnchorer(dc, cfg, guard); err != nil {
-			s.anchorErr = "anchoring off: " + err.Error()
+			s.anchorErr = "anchoring off, signing account unavailable"
 			log.Print(s.anchorErr)
 		} else {
 			s.office.Anchorer = a
 			accounts = append(accounts, a.Evidence())
 		}
 	}
-	if s.startupErr == "" {
+	if s.startupErr == "" && s.ops == nil && s.commerce == nil {
 		s.shop, s.shopOff = newShop(s.office, dc, cfg.DataDir, os.Getenv)
 		if s.shop == nil {
 			log.Print("shop off: " + s.shopOff)
@@ -215,10 +259,42 @@ func newServer(cfg config.Config) (*server, error) {
 		}
 	}
 	if s.startupErr == "" {
-		if _, err := s.office.AttestStartup(evidence(dc, s.keys, accounts, s.app)); err != nil {
-			s.attestErr = err.Error()
-			log.Printf("startup attestation failed: %v", err)
+		ev := evidence(dc, s.keys, accounts, s.app)
+		if s.ops != nil && (ev["quote"] == nil || s.office.Private == nil) {
+			return nil, fmt.Errorf("controlled startup requires identity evidence and private record recipients")
 		}
+		if _, err := s.office.AttestStartup(ev); err != nil {
+			s.attestErr = "attestation not recorded"
+			log.Print(s.attestErr)
+		}
+	}
+	if s.attestErr != "" {
+		return nil, fmt.Errorf("startup attestation failed")
+	}
+	if settings != nil {
+		s.gate, err = settings.Serve(&access{client: s.authority, config: settings})
+		if err != nil {
+			return nil, err
+		}
+		outstanding, err := s.gate.Outstanding()
+		if err != nil {
+			return nil, err
+		}
+		if len(outstanding) > 0 {
+			go func() {
+				for _, n := range outstanding {
+					_, _ = s.gate.Reconcile(n)
+				}
+			}()
+		}
+	}
+	initialized = true
+	if s.startupErr == "" && s.cards != nil && s.cards.Printer != nil {
+		go func() { // print orders a stop left unplaced
+			if n, err := s.cards.PrintPending(); n > 0 || err != nil {
+				log.Printf("cards: recovered %d pending orders, needs reconciliation=%t", n, err != nil)
+			}
+		}()
 	}
 	return s, nil
 }
@@ -234,7 +310,7 @@ func (s *server) giveKeys(on []tools.Toolset) []tools.Toolset {
 				continue
 			}
 			if err := u.UseKeys(s.tsKeys); err != nil {
-				s.toolsetsOff[ts.Name()] = "cannot derive its key in the TEE: " + err.Error()
+				s.toolsetsOff[ts.Name()] = "TEE key unavailable"
 				continue
 			}
 		}
@@ -248,38 +324,36 @@ func (s *server) giveKeys(on []tools.Toolset) []tools.Toolset {
 	return kept
 }
 
-// directorModel is the Director's model client, from the office settings.
-func directorModel(cfg config.Config) *model.Client {
-	params := map[string]any{
-		"reasoning_effort": cfg.ReasoningEffort,
-		"max_tokens":       float64(cfg.MaxTokens),
-		"temperature":      cfg.Temperature,
-		"seed":             float64(cfg.Seed),
-	}
-	if cfg.ModelProvider != nil {
-		params["provider"] = cfg.ModelProvider
-	}
-	return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ModelBaseURL, APIKey: cfg.ModelAPIKey, Model: cfg.ModelName,
-		Params: params, Timeout: cfg.ModelTimeout}, nil)
-}
-
-// setUpManager builds the toolsets that are on and, if there are any and a manager key is set,
-// the manager. Toolsets register themselves; the toolset_*.go files in this directory import them.
 func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 	on, off, err := tools.Build(env)
 	s.toolsetsOff = off
+	if s.ops != nil || s.commerce != nil {
+		kept := on[:0]
+		for _, ts := range on {
+			switch ts.Name() {
+			case "compliance", "gateway", "computer":
+				kept = append(kept, ts)
+			default:
+				off[ts.Name()] = "outside controlled profile"
+			}
+		}
+		on = kept
+	}
 	if err == nil {
 		on = s.giveKeys(on)
 	}
 	switch {
 	case err != nil:
-		s.managerErr = err.Error()
+		s.managerErr = "manager off, invalid tool configuration"
 	case cfg.ManagerAPIKey == "":
 		s.managerErr = "manager off: MANAGER_API_KEY is not set"
 	case len(on) == 0:
 		s.managerErr = "manager off: no toolset is on"
 	default:
 		for _, ts := range on {
+			if calendar, ok := ts.(*compliance.Toolset); ok {
+				calendar.UseCalendar(s.authority.CalendarTool)
+			}
 			if u, ok := ts.(tools.UsesLog); ok {
 				u.UseLog(s.office.Store)
 			}
@@ -291,6 +365,9 @@ func (s *server) setUpManager(cfg config.Config, env tools.Env) {
 				return model.NewEndpoint(model.Endpoint{BaseURL: cfg.ManagerBaseURL, APIKey: cfg.ManagerAPIKey,
 					Model: id, Params: cfg.ManagerParams, Timeout: cfg.ModelTimeout}, nil)
 			}}
+	}
+	if s.ops != nil && s.office.Manager != nil {
+		s.office.Manager.Eligible = func(rows []entry.Entry) bool { return s.ops.permit("") && approval.Appointed(rows, "manager") }
 	}
 	if s.managerErr != "" {
 		log.Print(s.managerErr)
@@ -313,58 +390,119 @@ func newAnchorer(dc *dstack.Client, cfg config.Config, guard *private.Guard) (*o
 		Heads: cfg.AnchorHeads, GitHub: cfg.GitHubAPI, Interval: cfg.AnchorInterval}, nil
 }
 
-// anchorLoop checks every few minutes and anchors when the heads changed and the interval passed.
-func (s *server) anchorLoop() {
+func waitFor(ctx context.Context, delay time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(delay):
+		return ctx.Err() == nil
+	}
+}
+
+// Check for changed heads until shutdown begins.
+func (s *server) anchorLoop(ctx context.Context) {
 	every := 10 * time.Minute
 	if s.office.Anchorer.Interval < every {
 		every = s.office.Anchorer.Interval
 	}
-	time.Sleep(time.Minute)
-	for {
+	for delay := time.Minute; waitFor(ctx, delay); delay = every {
 		if _, why, err := s.office.RecordHeads(); err != nil {
-			log.Printf("repo heads: %v", err)
+			log.Print("repo head observation failed")
 		} else if why != "" && why != "heads unchanged" && !strings.HasPrefix(why, "heads recorded less") {
 			log.Printf("repo heads skipped: %s", why)
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		if _, _, why, err := s.office.Anchor(false); err != nil {
-			log.Printf("anchor: %v", err)
+			log.Print("anchor unconfirmed, check signed intent and chain receipt")
 		} else if why != "" {
 			log.Printf("anchor skipped: %s", why)
 		}
-		time.Sleep(every)
 	}
 }
 
 func Main() {
+	if len(os.Args) == 2 && os.Args[1] == "--gateway-child" {
+		if err := gateway.RunChild(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--no-fulfillment" {
+			log.Fatal("usage: director-office [--no-fulfillment]")
+		}
+		for _, name := range []string{"PRINTIFY_API_TOKEN", "PRINTFUL_API_KEY", "PRINTIFY_SHOP_ID", "PRINTIFY_MANUAL_APPROVAL", "TEST_SHIP_TO", "DESIGN_OPENROUTER_KEY", "DESIGN_MODEL", "COMPUTER_TOKEN"} {
+			if err := os.Unsetenv(name); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := os.Setenv("CARDS_PRINT", "off"); err != nil {
+			log.Fatal(err)
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		// Parse errors can include the supplied value. Report only the
+		// setting name from the fixed prefix produced by config.Load.
+		field, _, _ := strings.Cut(err.Error(), ":")
+		log.Fatalf("invalid configuration for %s", field)
 	}
 	s, err := newServer(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer s.close()
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		s.close()
+		log.Fatal("cannot listen on the configured Office address")
+	}
 	if s.office.Anchorer != nil {
 		log.Printf("anchoring to %s from %s every %s", office.ChainName(cfg.AnchorChainID),
 			s.office.Anchorer.Account.Hex(), cfg.AnchorInterval)
-		go s.anchorLoop()
+		go s.anchorLoop(ctx)
 	}
 	if s.shop != nil {
 		log.Printf("shop open on %s", office.ChainName(s.shop.ChainID))
-		go s.shopLoop()
+		go s.shopLoop(ctx)
 	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: cfg.ModelTimeout + 2*time.Minute}
 	log.Printf("director-office %s listening on %s; %d entries; signed=%v", cfg.ServiceVersion, cfg.Listen,
 		s.office.Store.Len(), len(s.keys) > 0)
-	log.Fatal(srv.ListenAndServe())
+	if s.gate != nil {
+		srv.RegisterOnShutdown(func() { _ = s.gate.Close() })
+	}
+	if err := serve(ctx, srv, listener); err != nil {
+		s.close()
+		log.Fatal("service interrupted, reconcile pending operations")
+	}
+}
+
+// A planned stop closes intake first. Keep the writer and admitted HTTP
+// callbacks alive for the operation window plus the cleanup allowance.
+func serve(ctx context.Context, srv *http.Server, l net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		drain, cancel := context.WithTimeout(context.Background(), 195*time.Second)
+		defer cancel()
+		return srv.Shutdown(drain)
+	}
 }
 
 // collectSources are the vendor records the office can collect with keys it already holds, such
 // as the manager's OpenRouter key. A source without its key is left out.
 func collectSources(cfg config.Config, getenv func(string) string, o *office.Office, appID any) []collect.Source {
 	var out []collect.Source
-	if cfg.ManagerAPIKey != "" && strings.Contains(cfg.ManagerBaseURL, "openrouter.ai") {
+	if cfg.ManagerAPIKey != "" && collect.IsOpenRouter(cfg.ManagerBaseURL) {
 		out = append(out, &collect.OpenRouter{Base: cfg.ManagerBaseURL, Key: cfg.ManagerAPIKey, Calls: o.OpenRouterCalls})
 	}
 	list := func(name, def string) []string {
@@ -397,8 +535,6 @@ func collectSources(cfg config.Config, getenv func(string) string, o *office.Off
 		out = append(out, &collect.GitHub{Base: cfg.GitHubAPI, Token: tok, Org: "Coeternal-LLC", MaxLogs: 20,
 			Repos: list("GITHUB_REPOS", "Coeternal-LLC/director-office,Coeternal-LLC/company-log")})
 	}
-	if tok, acct := getenv("CLOUDFLARE_AUDIT_TOKEN"), getenv("CLOUDFLARE_ACCOUNT_ID"); tok != "" && acct != "" {
-		out = append(out, &collect.Cloudflare{Base: "https://api.cloudflare.com/client/v4", Token: tok, Account: acct})
-	}
+	out = append(out, workspaceSources(getenv, o)...)
 	return out
 }

@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 )
 
 const (
@@ -42,7 +44,9 @@ func New(key string) (*Client, error) {
 	if !IsTestKey(key) {
 		return nil, errors.New("only Stripe test keys (sk_test_ or rk_test_) are accepted; live mode is its own reviewed change")
 	}
-	return &Client{key: key, base: APIBase, HTTP: &http.Client{Timeout: 30 * time.Second,
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &Client{key: key, base: APIBase, HTTP: &http.Client{Transport: transport, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -83,6 +87,8 @@ func (c *Client) do(method, path string, form url.Values, idemKey string, out an
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if idemKey != "" {
+		req.GetBody = nil
+		req.Close = true
 		req.Header.Set("Idempotency-Key", idemKey)
 	}
 	resp, err := c.HTTP.Do(req)
@@ -90,9 +96,12 @@ func (c *Client) do(method, path string, form url.Values, idemKey string, out an
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
 	if err != nil {
 		return err
+	}
+	if len(raw) > 4<<20 {
+		return errors.New("stripe response too large")
 	}
 	if resp.StatusCode/100 != 2 {
 		var env struct {
@@ -103,6 +112,16 @@ func (c *Client) do(method, path string, form url.Values, idemKey string, out an
 		}
 		env.Error.Status = resp.StatusCode
 		return env.Error
+	}
+	parsed, err := jcs.Decode(raw)
+	if err != nil {
+		return errors.New("invalid Stripe response")
+	}
+	if strings.HasPrefix(path, "/v1/checkout/sessions") || strings.HasPrefix(path, "/v1/prices/") {
+		o, _ := parsed.(object)
+		if o["livemode"] != false {
+			return mismatch
+		}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("stripe: decoding %s %s: %w", method, path, err)
@@ -329,6 +348,11 @@ func VerifyWebhook(payload []byte, header, secret string, now time.Time) (*Event
 	if !match {
 		return nil, errors.New("signature does not match")
 	}
+	parsed, err := jcs.Decode(payload)
+	obj, _ := parsed.(object)
+	if err != nil || obj["livemode"] != false {
+		return nil, mismatch
+	}
 	var e Event
 	if err := json.Unmarshal(payload, &e); err != nil {
 		return nil, fmt.Errorf("decoding event: %w", err)
@@ -350,7 +374,8 @@ func Sign(payload []byte, secret string, t time.Time) string {
 // WithTestServer points a client at a local fake Stripe (an httptest server); tests only. Any
 // other host is refused, so the key can never be sent anywhere but Stripe or the local machine.
 func (c *Client) WithTestServer(base string) *Client {
-	if !strings.HasPrefix(base, "http://127.0.0.1:") {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || base != "http://"+u.Host {
 		panic("stripe: WithTestServer takes a local httptest URL only")
 	}
 	cp := *c

@@ -13,7 +13,7 @@ on:
   # for nothing. CI's own "Pin compose" commits carry [skip ci].
   push:
     branches: [main]
-    paths: [go.mod, go.sum, "cmd/**", "go/**", "charter/**", deploy/Dockerfile, .dockerignore, deploy/docker-compose.yml]
+    paths: [go.mod, go.sum, "cmd/**", "go/**", rust/Cargo.toml, rust/Cargo.lock, "rust/src/**", "charter/**", deploy/Dockerfile, .dockerignore, deploy/docker-compose.yml]
   pull_request:
   workflow_dispatch:
 concurrency: ship-${{ github.ref }}
@@ -26,7 +26,7 @@ env:
   ETH_RPC_URL: https://base-rpc.publicnode.com
   # Everything the image is built from. The image is stamped with the last commit that changed
   # one of these, so a compose-only change redeploys the same image.
-  BUILD_INPUTS: go.mod go.sum cmd go charter deploy/Dockerfile .dockerignore
+  BUILD_INPUTS: go.mod go.sum cmd go rust/Cargo.toml rust/Cargo.lock rust/src charter deploy/Dockerfile .dockerignore
   HEALTH_URL: https://3e3b98d2063fe0568e0ad99763e49527023dac72-8080.dstack-base-prod5.phala.network/health
 jobs:
   test:
@@ -36,9 +36,30 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Test the authority and build the service companion
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo test --release --locked --manifest-path rust/Cargo.toml
+          make core
+          mkdir "$RUNNER_TEMP/evaluator"
+          sh tools/linux-l4.sh "$RUNNER_TEMP/evaluator"
+          L4_BIN="$RUNNER_TEMP/evaluator/l4" make check-l4
+          echo "L4_BIN=$RUNNER_TEMP/evaluator/l4" >> "$GITHUB_ENV"
+          echo "OFFICE_CORE=$PWD/rust/target/release/office-core" >> "$GITHUB_ENV"
       - run: |
           unformatted=$(gofmt -l .); [ -z "$unformatted" ] || { echo "::error::run gofmt on: $unformatted"; exit 1; }
           go vet ./... && go test -race -count=1 -timeout 30m ./...
+      - name: Exercise Caddy and the signed Office with loopback fixtures
+        run: |
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cd "$RUNNER_TEMP"
+          curl -qfsSL https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o caddy.tar.gz
+          echo '0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  caddy.tar.gz' | sha512sum -c -
+          tar -xzf caddy.tar.gz caddy
+          cd "$GITHUB_WORKSPACE"
+          CADDY="$RUNNER_TEMP/caddy" make check-gateway
       # Check a signed sample log with independent implementations: Python rfc8785 for
       # canonical JSON, PQClean for SLH-DSA, OpenSSH for the Ed25519 SSH signatures.
       - run: CROSSCHECK_OUT=$PWD/sample.jsonl go test -count=1 -run TestWriteSampleLog ./go/internal/office/
@@ -57,6 +78,7 @@ jobs:
       attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      version: ${{ steps.revision.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -64,8 +86,11 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       # The build commit (the last one that changed a build input) names the image and fixes
       # every timestamp in it, so a rebuild gives the same digest.
-      - run: |
+      - id: revision
+        run: |
           rev=$(git log -1 --format=%H -- $BUILD_INPUTS)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "version=$rev" >> "$GITHUB_OUTPUT"
           echo "BUILD_REV=$rev" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct $rev)" >> "$GITHUB_ENV"
           echo "build commit $rev" >> "$GITHUB_STEP_SUMMARY"
@@ -129,6 +154,8 @@ jobs:
       - if: env.HAVE_KEYS != 'true'
         run: echo "::notice::DEPLOY_PRIVATE_KEY or PHALA_CLOUD_API_KEY not set; image built but not deployed"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # main only takes changes through pull requests (ruleset "Protect Main"). Until the office
       # can mint a narrow GitHub App token for this job, the pin waits for a person: the job
       # pushes it to a ship/pin-… branch and stops without deploying. Merging that branch into
@@ -139,8 +166,10 @@ jobs:
         if: env.HAVE_KEYS == 'true'
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
+          PIN_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
           sed -i "s#director-office@sha256:[0-9a-f]\{64\}#director-office@${DIGEST}#" "$COMPOSE"
           if git diff --quiet; then
             echo "compose already pins ${DIGEST}"
@@ -152,7 +181,10 @@ jobs:
           git config user.email "noreply@github.com"
           git checkout -b "$branch"
           git commit -am "Pin compose to ${DIGEST}" -m "Built by ship run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} for ${GITHUB_SHA}. Merging this deploys production."
-          git push --force origin "$branch"
+          # Only this push receives a Git credential. No persisted token in the provider checkout.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PIN_TOKEN" | base64 -w0)" \
+            git push origin "$branch"
           link="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
           echo "::warning::Not deployed. Open and merge the pin PR to deploy: ${link}"
           echo "- **Not deployed.** Open and merge the pin PR to deploy: ${link}" >> "$GITHUB_STEP_SUMMARY"
@@ -162,25 +194,26 @@ jobs:
         with:
           node-version: "22"
       - if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
-        run: npm install --prefix deploy/ci --no-audit --no-fund --silent
+        run: npm ci --prefix deploy/ci --ignore-scripts --no-audit --no-fund
       - name: Register compose hash on-chain and update the CVM
         if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
         env:
+          DIGEST: ${{ needs.build.outputs.digest }}
           PHALA_CLOUD_API_KEY: ${{ secrets.PHALA_CLOUD_API_KEY }}
           PRIVATE_KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
-        # phala 1.2.9 reads the key only from --private-key when updating an existing CVM.
-        # pipefail so a CLI error fails this step instead of the health check.
-        run: |
-          set -o pipefail
-          deploy/ci/node_modules/.bin/phala deploy --cvm-id "$CVM" -c "$COMPOSE" --private-key "$PRIVATE_KEY" --wait --timeout 300 --json | tee deploy.json
-          if jq -e 'has("error")' deploy.json >/dev/null; then echo "::error::phala deploy failed: $(jq -r .error deploy.json)"; exit 1; fi
-          jq -r 'to_entries[] | select(.value|type=="string" or type=="number" or type=="boolean") | "- \(.key): \(.value)"' deploy.json >> "$GITHUB_STEP_SUMMARY" || true
+        id: update
+        run: bash deploy/ci/update.sh
       - name: Health check
         if: env.HAVE_KEYS == 'true' && steps.pin.outputs.pinned == 'true'
+        env:
+          EXPECTED_APP: ${{ steps.update.outputs.app }}
+          EXPECTED_COMPOSE: ${{ steps.update.outputs.compose }}
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
         run: |
           for i in $(seq 1 30); do
-            r=$(curl -s -m 10 "$HEALTH_URL" || true)
-            case "$r" in *'"ok":true'*) echo "$r"; echo "health: $r" >> "$GITHUB_STEP_SUMMARY"; exit 0;; esac
+            if bash deploy/ci/health.sh; then
+              echo "Production build and compose identity confirmed." >> "$GITHUB_STEP_SUMMARY"; exit 0
+            fi
             sleep 20
           done
-          echo "service did not become healthy: $r"; exit 1
+          echo "service did not confirm expected health and compose"; exit 1

@@ -87,7 +87,7 @@ func int64Of(v any) (int64, bool) {
 func init() {
 	approval.RegisterKind("certificate",
 		`Approves exactly one product, and only when the Director's DECISION line is exactly "authorize"; any other answer approves nothing.`,
-		"The proposal sits in the request's context as product_proposal, with kind \"certificate\". create_certificate_product must repeat its title, price and supply exactly; any difference is refused.",
+		"The proposal sits in the request's context as product_proposal, with kind \"certificate\", the current parameters_seq and a future expiry in Unix milliseconds (expires_ms). create_certificate_product must repeat its title, price and supply exactly; any difference is refused.",
 		"An approval makes at most one product; a second product needs a new approval.",
 		"The price must be at most the shop limit certificate_max_price_cents, which the manager sets within the operating parameters; with none set, no product can be created. Supply is 1 to 100, in code.",
 		"Every listing and certificate carries a fixed notice: sample, testnet only, paid in testnet USDC, no monetary value, no rights. The manager can delist a product at any time; orders already placed are honored.")
@@ -96,14 +96,7 @@ func init() {
 // Decision reads the DECISION line of a Director result; the same rule as office.Decision
 // (go/internal/office checks that the two agree).
 func Decision(result entry.Entry) string {
-	out, _ := result["output"].(map[string]any)
-	for _, line := range strings.Split(entry.Str(out["content"]), "\n") {
-		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*`"))
-		if rest, ok := strings.CutPrefix(line, "DECISION:"); ok {
-			return strings.ToLower(strings.TrimSpace(strings.Trim(rest, "*` .")))
-		}
-	}
-	return ""
+	return approval.Decision(result)
 }
 
 // Authorized returns the product proposal the Director authorized in the result at seq, or why
@@ -111,37 +104,16 @@ func Decision(result entry.Entry) string {
 // decision is "authorize", answering a request whose context holds a certificate proposal, and
 // no product may have been created from it already.
 func Authorized(all []entry.Entry, seq int) (map[string]any, error) {
-	if seq < 0 || seq >= len(all) {
-		return nil, fmt.Errorf("authorization_seq %d is not in the log", seq)
-	}
-	res := all[seq]
-	if res["kind"] != "result" || res["role"] != "director" || res["operation"] != "decide" {
-		return nil, fmt.Errorf("seq %d is not a Director decision", seq)
-	}
-	if res["outcome"] != "success" {
-		return nil, fmt.Errorf("the Director call at seq %d did not succeed", seq)
-	}
-	if d := Decision(res); d != "authorize" {
-		return nil, fmt.Errorf("the Director's decision at seq %d is %q, not \"authorize\"", seq, d)
-	}
-	ref, _ := res["refers_to"].(map[string]any)
-	is, ok := entry.Int(ref["seq"])
-	if !ok || is < 0 || is >= len(all) {
-		return nil, fmt.Errorf("seq %d does not complete a request", seq)
-	}
-	in, _ := all[is]["input"].(map[string]any)
-	req, _ := in["request"].(map[string]any)
-	ctx, _ := req["context"].(map[string]any)
-	prop, _ := ctx[ProposalKey].(map[string]any)
-	if prop == nil || prop["kind"] != "certificate" {
-		return nil, fmt.Errorf("the request at seq %d holds no certificate product proposal", is)
+	g, err := approval.ForWrite(all, seq, ProposalKey, "certificate", "create_certificate_product")
+	if err != nil {
+		return nil, err
 	}
 	for _, p := range Products(all) {
 		if p.AuthorizationSeq == int64(seq) {
 			return nil, fmt.Errorf("product %s was already created from the authorization at seq %d", p.ID, seq)
 		}
 	}
-	return prop, nil
+	return g.Proposal, nil
 }
 
 // CheckProposal reports what is wrong with a proposal's terms; nil means none. maxPrice is the

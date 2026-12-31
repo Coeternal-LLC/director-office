@@ -118,14 +118,14 @@ func TestAuditLogsChecksAndFindings(t *testing.T) {
 			t.Fatal(strings.Join(p, "; "))
 		}
 	}
-	// The next audit covers only what came after this one.
+	// Resume after the cutoff, including entries written during the audit.
 	intent2, _, err := auditWith(o, "claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	period := intent2["input"].(map[string]any)["period"].(map[string]any)
-	if period["after_seq"] != result["seq"] {
-		t.Fatalf("period %v after %v", period, result["seq"])
+	if period["after_seq"] != 0.0 {
+		t.Fatalf("period %v after initial entry", period)
 	}
 }
 
@@ -159,7 +159,7 @@ func TestRequestedAuditKeepsTheRoutineStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, routine, err := auditWith(o, "claude", nil, AuditRequest{})
+	_, _, err := auditWith(o, "claude", nil, AuditRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +184,8 @@ func TestRequestedAuditKeepsTheRoutineStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := intent3["input"].(map[string]any)["period"].(map[string]any); p["after_seq"] != routine["seq"] {
-		t.Fatalf("routine audit period %v, want after %v", p, routine["seq"])
+	if p := intent3["input"].(map[string]any)["period"].(map[string]any); p["after_seq"] != 2.0 {
+		t.Fatalf("routine audit period %v, want after 2", p)
 	}
 	all := o.Store.All()
 	list := ListAudits(all, 10)
@@ -279,5 +279,121 @@ func TestOpenIntentThreshold(t *testing.T) {
 	}
 	if c := byName(ReconcileWith(all, -1, now, 5*time.Minute), "open intents"); c.Passed {
 		t.Fatal("ten minutes old is past five minutes")
+	}
+}
+
+type interleavedAudit struct {
+	fakeModel
+	during func()
+}
+
+func (a *interleavedAudit) Complete(messages []map[string]any) (model.Call, error) {
+	a.during()
+	return a.fakeModel.Complete(messages)
+}
+
+func TestAuditIncludesConcurrentFailureAfterFailedAudit(t *testing.T) {
+	o, _ := newOffice(t, nil)
+	in, err := o.append(map[string]any{"kind": "intent", "operation": "run", "role": "manager", "system": "test", "action": managerToolPrefix + "run_command", "outcome": "pending"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &interleavedAudit{during: func() {
+		if _, err := o.append(map[string]any{"kind": "result", "operation": "run", "role": "manager", "system": "test", "action": managerToolPrefix + "run_command", "outcome": "failure", "refers_to": map[string]any{"seq": in["seq"], "relation": "completes"}}); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if _, _, err := auditWith(o, "test", a, AuditRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, result, err := auditWith(o, "test", &fakeModel{fail: true}, AuditRequest{}); err != nil || result["outcome"] != "failure" {
+		t.Fatal(err, result)
+	}
+	if lastAudit(o.Store.All()) != 0 {
+		t.Fatal("audit advanced past snapshot or after failed audit")
+	}
+	next, _, err := auditWith(o, "test", nil, AuditRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range next["input"].(map[string]any)["checks"].([]any) {
+		c := item.(map[string]any)
+		if c["name"] == "manager tool failures" && c["passed"] == false && fmt.Sprint(c["seqs"]) == "[2]" {
+			return
+		}
+	}
+	t.Fatal("missed concurrent failure")
+}
+
+func TestUnresolvedEffectsNeedMatchingEvidence(t *testing.T) {
+	receipt := map[string]any{"id": "one", "stage": "independent_receipt", "receipt_sha256": strings.Repeat("a", 64), "proof_sha256": strings.Repeat("b", 64)}
+	rows := []entry.Entry{
+		{"seq": 0.0, "kind": "intent", "action": "reserve", "role": "service", "system": "operations", "input": map[string]any{"id": "one"}},
+		{"seq": 1.0, "kind": "result", "outcome": "unknown", "action": "outcome", "role": "service", "system": "operations", "refers_to": map[string]any{"seq": 0.0, "relation": "completes"}},
+		{"seq": 2.0, "kind": "attestation", "action": "receipt", "role": "service", "system": "operations", "outcome": "success", "refers_to": map[string]any{"seq": 0.0, "relation": "follows"}, "output": receipt},
+	}
+	unresolved := func() bool { return !byName(Reconcile(rows, 2, time.Now()), "unresolved effects").Passed }
+	if unresolved() {
+		t.Fatal("ignored receipt")
+	}
+	receipt["id"] = "two"
+	if !unresolved() {
+		t.Fatal("another operation's receipt closed this one")
+	}
+	receipt["id"] = "one"
+	rows[2]["action"] = "other"
+	if !unresolved() {
+		t.Fatal("unrelated attestation")
+	}
+	rows[1]["role"], rows[1]["action"] = "manager", managerToolPrefix+"print"
+	if managerFailures(rows).Passed {
+		t.Fatal("unknown manager effect was not counted")
+	}
+}
+
+func TestPartialOpenRouterCursorCannotImplyUnexplainedSpend(t *testing.T) {
+	row := func(seq, usage, cost float64, outcome string) entry.Entry {
+		return entry.Entry{"seq": seq, "action": CollectPrefix + "openrouter", "outcome": outcome, "evidence": map[string]any{"summary": map[string]any{
+			"key": map[string]any{"usage": usage}, "generations": map[string]any{"total_cost": cost, "pending": []any{}},
+		}}}
+	}
+	rows := []entry.Entry{row(0, 5, 5, "success"), row(1, 9, 3, "unknown"), row(2, 10, 2, "success")}
+	for _, start := range []int{-1, 1} {
+		c := openRouterUsage(rows, start)
+		if c.Passed || c.Detail["unexplained_usage"] != nil || c.Detail["incomplete_evidence"] == nil {
+			t.Fatal(c)
+		}
+	}
+	if c := openRouterUsage(append(rows, row(3, 12, 1, "success")), 2); c.Passed || c.Detail["unexplained_usage"] == nil {
+		t.Fatal("lost later true discrepancy", c)
+	}
+}
+
+func TestCloudflarePartialAttribution(t *testing.T) {
+	batch := func(seq int, outcome string, changes ...any) entry.Entry {
+		return entry.Entry{"kind": "attestation", "role": "service", "action": CollectPrefix + "cloudflare", "seq": float64(seq), "outcome": outcome,
+			"evidence": entry.Entry{"summary": entry.Entry{"changes": changes}}}
+	}
+	report := func(name string) entry.Entry {
+		return entry.Entry{"kind": "result", "role": "manager", "action": managerToolPrefix + name, "outcome": "success", "output": entry.Entry{"result": entry.Entry{"cloudflare_token": entry.Entry{"id": "known"}}}}
+	}
+	token := func(id string) entry.Entry { return entry.Entry{"actor_context": "api_token", "actor_token_id": id} }
+	clean := batch(2, "success", entry.Entry{"actor_context": "dash"})
+	for _, tc := range []struct{ tool, id, unexpected string }{
+		{"run_command", "known", ""},
+		{"write_file", "other", "other"},
+		{"other_tool", "known", "known"},
+		{"run_command", "", "(token id not reported)"},
+	} {
+		all := []entry.Entry{report(tc.tool), batch(1, "unknown", token(tc.id)), clean}
+		c := cloudflareTokens(all, all[1:])
+		unlogged, _ := c.Detail["changes_by_unlogged_tokens"].(map[string]any)
+		if c.Passed || len(c.Seqs) != 1 || c.Seqs[0] != 1 || c.Detail["changes"] != 2 || c.Detail["incomplete_evidence"] == nil ||
+			tc.unexpected == "" && len(unlogged) != 0 || tc.unexpected != "" && unlogged[tc.unexpected] != 1.0 {
+			t.Fatal(tc, c)
+		}
+		if !cloudflareTokens(all, all[2:]).Passed {
+			t.Fatal("partial batch moved into an unrelated later period")
+		}
 	}
 }

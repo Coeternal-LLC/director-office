@@ -1,13 +1,15 @@
 // Package printify is a small client for Printify's API v1 (api.printify.com/v1): the catalog,
-// image uploads, products (with their mockups), shipping costs and orders. Sending an order to
-// production, which is when Printify charges for it, is deliberately absent.
+// image uploads, products (with their mockups), shipping costs and orders. Production is available only
+// to the separately approved merchant path, never as a manager tool.
 package printify
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,14 +27,14 @@ type Client struct {
 
 func New(base, token, shop string) (*Client, error) {
 	u, err := url.Parse(base)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("printify base %q is not a URL", base)
+	if err != nil || base != Base && !(u.Scheme == "http" && base == "http://"+u.Host && net.ParseIP(u.Hostname()).IsLoopback()) || shop != "" && checkID(shop) != nil {
+		return nil, fmt.Errorf("expected assigned Printify shop")
 	}
 	if token == "" {
 		return nil, fmt.Errorf("printify needs an API token")
 	}
 	return &Client{Base: strings.TrimRight(base, "/"), Token: token, Shop: shop,
-		HTTP: &http.Client{Timeout: 90 * time.Second}}, nil
+		HTTP: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (c *Client) Host() string { u, _ := url.Parse(c.Base); return u.Host }
@@ -70,31 +72,22 @@ func (c *Client) do(method, path string, body, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return err
-	}
 	if resp.StatusCode/100 != 2 {
-		msg := strings.TrimSpace(string(b))
-		var ej struct {
-			Message string `json:"message"`
-			Error   string `json:"error"`
-			Errors  any    `json:"errors"`
-		}
-		if json.Unmarshal(b, &ej) == nil && (ej.Message != "" || ej.Error != "") {
-			msg = strings.TrimSpace(ej.Message + " " + ej.Error)
-			if ej.Errors != nil {
-				e, _ := json.Marshal(ej.Errors)
-				msg += " " + string(e)
-			}
-		}
-		if len(msg) > 600 {
-			msg = msg[:600] + "…"
-		}
-		return &Error{Status: resp.StatusCode, Message: msg}
+		// Even an API error message may repeat delivery details.
+		return &Error{Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
 	}
-	if out == nil || len(b) == 0 {
+	if out == nil {
 		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
+	if err != nil || len(b) > 16<<20 {
+		return fmt.Errorf("invalid Printify response")
+	}
+	if len(b) == 0 {
+		return nil
+	}
+	if _, err := jcs.Decode(b); err != nil {
+		return fmt.Errorf("invalid Printify JSON")
 	}
 	return json.Unmarshal(b, out)
 }
@@ -211,7 +204,7 @@ func (c *Client) ShippingCost(a Address, its []LineItem) (M, error) {
 }
 
 // CreateOrder submits an order. In a shop with manual approval it waits on hold, uncharged,
-// until it is sent to production, which this client cannot do.
+// until separately released.
 func (c *Client) CreateOrder(externalID, label string, a Address, its []LineItem) (M, error) {
 	body := M{"external_id": externalID, "label": label, "line_items": lines(its), "shipping_method": 1,
 		"send_shipping_notification": false, "address_to": a}
@@ -241,4 +234,25 @@ func checkID(id string) error {
 		return fmt.Errorf("id %q is not valid", id)
 	}
 	return nil
+}
+
+// FindOrder reconciles a lost reply by the buyer order's external reference.
+func (c *Client) FindOrder(id string) (M, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	var out M
+	err := c.do("GET", "/v1/shops/"+c.Shop+"/orders.json?external_id="+url.QueryEscape(id), nil, &out)
+	return out, err
+}
+
+// SendToProduction is chargeable. Only the separately reviewed merchant
+// release may invoke it on a still-matching, manually held order.
+func (c *Client) SendToProduction(id string) (M, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	var out M
+	err := c.do("POST", "/v1/shops/"+c.Shop+"/orders/"+id+"/send_to_production.json", M{}, &out)
+	return out, err
 }

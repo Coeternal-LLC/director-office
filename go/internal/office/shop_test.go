@@ -29,6 +29,9 @@ type tokenChain struct {
 	head      uint64
 	transfers []transfer
 	calls     int
+	hideLogs  bool
+	dropSend  bool
+	sends     int
 	// For sweeps: ETH balances, used EIP-3009 nonces, mined transactions, the token's domain.
 	eth       map[[20]byte]int64
 	usedNonce map[string]bool
@@ -79,6 +82,10 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(eth.Quantity(new(big.Int).SetUint64(c.head)))
 	case "eth_getLogs":
 		c.calls++
+		if c.hideLogs {
+			reply([]any{})
+			return
+		}
 		f := req.Params[0].(map[string]any)
 		from, _ := eth.ParseQuantity(f["fromBlock"].(string))
 		to, _ := eth.ParseQuantity(f["toBlock"].(string))
@@ -99,7 +106,7 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, map[string]any{"address": f["address"], "topics": []any{eth.TransferTopic,
 				eth.AddressTopic(t.from), eth.AddressTopic(t.to)},
-				"data":        eth.Quantity(big.NewInt(t.amount)),
+				"data":        fmt.Sprintf("0x%064x", t.amount),
 				"blockNumber": eth.Quantity(new(big.Int).SetUint64(t.block)), "transactionHash": t.tx,
 				"logIndex": fmt.Sprintf("0x%x", i), "removed": false})
 		}
@@ -136,6 +143,7 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a, _ := eth.ParseAddress(req.Params[0].(string))
 		reply(eth.Quantity(new(big.Int).SetUint64(c.txNonce[a])))
 	case "eth_sendRawTransaction":
+		c.sends++
 		raw, _ := hex.DecodeString(strings.TrimPrefix(req.Params[0].(string), "0x"))
 		fail := func(msg string) {
 			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": msg}})
@@ -172,6 +180,10 @@ func (c *tokenChain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h := eth.Hex(eth.Keccak256(raw))
 		c.transfers = append(c.transfers, transfer{from: ta.From, to: ta.To, amount: ta.Value.Int64(), block: c.head, tx: h})
 		c.mined[h] = "0x1"
+		if c.dropSend {
+			w.Write([]byte("{"))
+			return
+		}
 		reply(h)
 	case "eth_getTransactionReceipt":
 		h := req.Params[0].(string)
@@ -213,7 +225,9 @@ func TestCertificateSlice(t *testing.T) {
 	if _, err := o.AttestStartup(evidence(signer(t).PublicKeys(), "")); err != nil {
 		t.Fatal(err)
 	}
-	proposal := map[string]any{"kind": "certificate", "title": "Witness", "description": "You saw it first.",
+	edition := permit(t, o, map[string]any{"set_shop_limit": map[string]any{"certificate_max_price_cents": 100}, "create_certificate_product": nil,
+		"read_authorization": nil, "list_certificate_products": nil, "delist_certificate_product": nil})
+	proposal := map[string]any{"kind": "certificate", "parameters_seq": edition, "expires_ms": time.Now().Add(time.Hour).UnixMilli(), "title": "Witness", "description": "You saw it first.",
 		"price_cents": 100, "max_supply": 2}
 	_, auth, err := o.Decide("claude", map[string]any{"question": "Authorize this product? Answer DECISION: authorize or DECISION: decline.",
 		"context": map[string]any{shop.ProposalKey: proposal}})
@@ -250,7 +264,6 @@ func TestCertificateSlice(t *testing.T) {
 		{"role": "assistant", "content": "Created the Witness certificate."},
 	})
 	o.Manager = &Manager{Model: mc, Toolsets: []tools.Toolset{cert}, BriefPath: brief, MaxSteps: 6}
-	permitAll(t, o)
 	if _, res, err := o.ManagerTask("claude", "Create the authorized product.", map[string]any{}); err != nil || res["outcome"] != "success" {
 		t.Fatalf("manager: %v %v", err, res)
 	}

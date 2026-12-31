@@ -219,7 +219,7 @@ func Check(file map[string]any, e entry.Entry) []string {
 	}
 	for _, c := range Markers(e["output"]) {
 		if !opened[c] {
-			p = append(p, fmt.Sprintf("seq %v: withheld value %s has no opening", e["seq"], c[:12]))
+			p = append(p, fmt.Sprintf("seq %v: withheld value %.12s has no opening", e["seq"], c))
 		}
 	}
 	resps, _ := file["responses"].([]any)
@@ -243,7 +243,7 @@ func Check(file map[string]any, e entry.Entry) []string {
 		delete(want, entry.Str(rm["response_sha256"]))
 	}
 	for h := range want {
-		p = append(p, fmt.Sprintf("seq %v: no body for fetched response %s", e["seq"], h[:12]))
+		p = append(p, fmt.Sprintf("seq %v: no body for fetched response %.12s", e["seq"], h))
 	}
 	if file["request_body"] != nil {
 		mc, _ := e["model_call"].(map[string]any)
@@ -287,7 +287,7 @@ func (g *Guard) AddEnv(environ []string) {
 			continue
 		}
 		u := strings.ToUpper(k)
-		for _, w := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSPHRASE", "CREDENTIAL"} {
+		for _, w := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSPHRASE", "CREDENTIAL", "RECORDS_RESEND_", "_BEARER", "RPC_URL"} {
 			if strings.Contains(u, w) && !strings.HasSuffix(u, "_SHA256") {
 				g.Add(v)
 				break

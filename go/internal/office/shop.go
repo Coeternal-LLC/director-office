@@ -102,6 +102,8 @@ type order struct {
 	resultSeq  int // -1 while open
 	outcome    string
 	commitment string
+	chain      int
+	asset      string
 }
 
 func readOrders(all []entry.Entry) []*order {
@@ -120,6 +122,8 @@ func readOrders(all []entry.Entry) []*order {
 			insc, _ := in["inscription"].(map[string]any)
 			o := &order{seq: seq, id: entry.Str(in["order_id"]), productID: entry.Str(prod["id"]), resultSeq: -1,
 				commitment: entry.Str(insc["commitment"])}
+			o.chain, _ = entry.Int(pay["chain_id"])
+			o.asset = entry.Str(pay["token"])
 			o.amount, _ = new(big.Int).SetString(entry.Str(pay["amount_base_units"]), 10)
 			o.payTo, _ = eth.ParseAddress(entry.Str(pay["to"]))
 			fb, _ := entry.Int(in["from_block"])
@@ -255,6 +259,9 @@ func (s *Shop) PlaceOrder(productID, inscription string) (map[string]any, string
 	if err != nil {
 		return nil, "", err
 	}
+	if err := s.testChain(); err != nil {
+		return nil, "", err
+	}
 	head, err := s.RPC.BlockNumber()
 	if err != nil {
 		return nil, "", fmt.Errorf("reading the chain: %w", err)
@@ -357,10 +364,16 @@ func (s *Shop) Watch(maxChunks int) error {
 	if len(open) == 0 {
 		return nil
 	}
+	if err := s.testChain(); err != nil {
+		return err
+	}
 	minFrom := open[0].fromBlock
 	byAddr := map[[20]byte]*order{}
 	var addrs [][20]byte
 	for _, o := range open {
+		if !s.bound(o) || byAddr[o.payTo] != nil {
+			return fmt.Errorf("order belongs to a different shop, network or asset")
+		}
 		minFrom = min(minFrom, o.fromBlock)
 		byAddr[o.payTo] = o
 		addrs = append(addrs, o.payTo)
@@ -381,26 +394,28 @@ func (s *Shop) Watch(maxChunks int) error {
 			return err
 		}
 		for _, l := range logs {
-			key := l.TransactionHash + "/" + l.LogIndex
-			if l.Removed || s.seen[key] || len(l.Topics) != 3 {
+			if l.Removed {
+				continue
+			}
+			key, dest, blk, amt, e := s.transfer(l, s.cursor, to)
+			if e != nil {
+				return e
+			}
+			o := byAddr[dest]
+			if o == nil {
+				return fmt.Errorf("transfer for another address")
+			}
+			if s.seen[key] || blk < o.fromBlock || amt.Sign() == 0 {
 				continue
 			}
 			s.seen[key] = true
-			var dest [20]byte
-			copy(dest[:], hexBytes(l.Topics[2])[12:])
-			o := byAddr[dest]
-			blk, _ := eth.ParseQuantity(l.BlockNumber)
-			amt, _ := eth.ParseQuantity(l.Data)
-			if o == nil || blk == nil || amt == nil || blk.Uint64() < o.fromBlock {
-				continue
-			}
 			p := s.paid[dest]
 			if p == nil {
 				p = &payment{total: new(big.Int), from: addressFromTopic(l.Topics[1])}
 				s.paid[dest] = p
 			}
 			p.total.Add(p.total, amt)
-			p.txs = append(p.txs, map[string]any{"tx_hash": l.TransactionHash, "block": blk.Uint64(),
+			p.txs = append(p.txs, map[string]any{"tx_hash": l.TransactionHash, "block": blk,
 				"from": addressFromTopic(l.Topics[1]), "amount_base_units": amt.String()})
 		}
 		s.cursor = to + 1
@@ -408,6 +423,10 @@ func (s *Shop) Watch(maxChunks int) error {
 	caughtUp := s.cursor > safe
 	for _, o := range open {
 		if p := s.paid[o.payTo]; p != nil && p.total.Cmp(o.amount) >= 0 {
+			balance, err := s.RPC.TokenBalance(s.Token, o.payTo)
+			if err != nil || balance.Cmp(p.total) < 0 {
+				return fmt.Errorf("payment balance and transfer history disagree")
+			}
 			if err := s.issue(o, p); err != nil {
 				return err
 			}
@@ -416,7 +435,24 @@ func (s *Shop) Watch(maxChunks int) error {
 		// The grace and the order of these checks are the buyer-facing payment rule; see
 		// go/internal/shop/payment_rule.go before changing either.
 		if caughtUp && s.now().After(o.expiresAt.Add(shop.ExpiryGrace)) {
-			if err := s.expire(o); err != nil {
+			// A fresh balance can reveal a missing log or a transfer still
+			// confirming. Rewind with deduplication. Never issue from balance.
+			balance, err := s.RPC.TokenBalance(s.Token, o.payTo)
+			if err != nil {
+				return err
+			}
+			observed := new(big.Int)
+			if p := s.paid[o.payTo]; p != nil {
+				observed.Set(p.total)
+			}
+			if balance.Cmp(observed) > 0 && (balance.Cmp(o.amount) >= 0 || s.now().Before(o.expiresAt.Add(shop.ExpiryGrace+shop.PartialWait))) {
+				s.cursor = min(s.cursor, o.fromBlock)
+				continue
+			}
+			if balance.Cmp(observed) > 0 {
+				observed.Set(balance)
+			}
+			if err := s.expire(o, observed); err != nil {
 				return err
 			}
 		}
@@ -424,18 +460,54 @@ func (s *Shop) Watch(maxChunks int) error {
 	return nil
 }
 
-func hexBytes(s string) []byte {
-	b, _ := hex.DecodeString(strings.TrimPrefix(s, "0x"))
-	if len(b) < 32 {
-		b = append(make([]byte, 32-len(b)), b...)
+func (s *Shop) testChain() error {
+	if s.ChainID != 84532 || s.Token == ([20]byte{}) || s.Confirmations == 0 {
+		return fmt.Errorf("test shop not configured")
 	}
-	return b
+	id, err := s.RPC.ChainID()
+	if err != nil || !id.IsUint64() || id.Uint64() != s.ChainID {
+		return fmt.Errorf("wrong shop network")
+	}
+	return nil
+}
+
+func (s *Shop) bound(o *order) bool {
+	key, err := s.orderAccount(o.id)
+	return err == nil && key.Address == o.payTo && o.chain == int(s.ChainID) && o.asset == eth.ChecksumAddress(s.Token) && o.amount.Sign() > 0 && !o.expiresAt.IsZero()
 }
 
 func addressFromTopic(t string) string {
-	var a [20]byte
-	copy(a[:], hexBytes(t)[12:])
+	if len(t) != 66 || !strings.HasPrefix(t, "0x000000000000000000000000") {
+		return ""
+	}
+	a, err := eth.ParseAddress("0x" + t[26:])
+	if err != nil {
+		return ""
+	}
 	return eth.ChecksumAddress(a)
+}
+
+func (s *Shop) transfer(l eth.Log, from, to uint64) (key string, dest [20]byte, block uint64, amount *big.Int, err error) {
+	err = fmt.Errorf("invalid transfer evidence")
+	if len(l.Topics) != 3 || !strings.EqualFold(l.Topics[0], eth.TransferTopic) || !strings.EqualFold(l.Address, eth.ChecksumAddress(s.Token)) || addressFromTopic(l.Topics[1]) == "" {
+		return
+	}
+	dest, e := eth.ParseAddress(addressFromTopic(l.Topics[2]))
+	if e != nil || len(l.TransactionHash) != 66 || len(l.Data) != 66 {
+		return
+	}
+	for _, v := range []string{l.Data, l.BlockNumber, l.TransactionHash, l.LogIndex} {
+		if len(v) < 3 || len(v) > 66 || !strings.HasPrefix(v, "0x") || strings.Trim(v[2:], "0123456789abcdefABCDEF") != "" {
+			return
+		}
+	}
+	b, _ := eth.ParseQuantity(l.BlockNumber)
+	i, _ := eth.ParseQuantity(l.LogIndex)
+	if !b.IsUint64() || !i.IsUint64() || b.Uint64() < from || b.Uint64() > to {
+		return
+	}
+	n, _ := eth.ParseQuantity(l.Data)
+	return strings.ToLower(l.TransactionHash) + "/" + i.String(), dest, b.Uint64(), n, nil
 }
 
 // issue logs the paid order's result: the certificate.
@@ -451,6 +523,9 @@ func (s *Shop) issue(o *order, p *payment) error {
 			serial++
 		}
 	}
+	if int64(serial) > prod.MaxSupply || o.amount.Cmp(shop.BaseUnits(prod.PriceCents)) != 0 {
+		return fmt.Errorf("changed certificate terms")
+	}
 	amount := shop.FormatUSDC(p.total) + " " + s.TokenName
 	cert := map[string]any{"format": shop.CertificateFormat, "serial": serial, "of": prod.MaxSupply, "notice": shop.Notice,
 		"product": map[string]any{"id": prod.ID, "title": prod.Title, "product_seq": prod.ProductSeq,
@@ -460,6 +535,9 @@ func (s *Shop) issue(o *order, p *payment) error {
 		"payment": map[string]any{"chain_id": s.ChainID, "token": eth.ChecksumAddress(s.Token), "to": eth.ChecksumAddress(o.payTo),
 			"transfers": p.txs, "amount_base_units": p.total.String(), "amount": amount},
 		"inscription": map[string]any{"withheld": "private", "commitment": o.commitment}}
+	if extra := new(big.Int).Sub(p.total, o.amount); extra.Cmp(shop.BaseUnits(1)) >= 0 {
+		cert["payment"].(map[string]any)["review_excess_base_units"] = extra.String()
+	}
 	_, err := s.Office.append(map[string]any{"kind": "result", "operation": "create", "action": shop.OrderAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": "success",
 		"refers_to": map[string]any{"seq": o.seq, "relation": "completes"}, "reference": p.txs[len(p.txs)-1].(map[string]any)["tx_hash"],
@@ -467,11 +545,15 @@ func (s *Shop) issue(o *order, p *payment) error {
 	return err
 }
 
-func (s *Shop) expire(o *order) error {
+func (s *Shop) expire(o *order, observed *big.Int) error {
+	out := map[string]any{"expired": true, "detail": "not paid before " + o.expiresAt.UTC().Format(time.RFC3339)}
+	if observed.Cmp(shop.BaseUnits(1)) >= 0 {
+		out["review_partial_base_units"] = observed.String()
+	}
 	_, err := s.Office.append(map[string]any{"kind": "result", "operation": "create", "action": shop.OrderAction,
 		"role": "service", "system": s.system(), "via": s.via(), "outcome": "failure",
 		"refers_to": map[string]any{"seq": o.seq, "relation": "completes"},
-		"output":    map[string]any{"expired": true, "detail": "not paid before " + o.expiresAt.UTC().Format(time.RFC3339)}})
+		"output":    out})
 	return err
 }
 

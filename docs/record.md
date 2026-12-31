@@ -61,14 +61,20 @@ Only imported entries may be unsigned. An operator covers them with a signed att
 ```
 go run github.com/Coeternal-LLC/director-office/cmd/verify@latest -signatures <record repo dir>
 ```
-- every writer's chain is complete and in order, every hash checks out
+- each supplied writer prefix is contiguous and its hashes check out
 - company entries are signed by keys the company's own attestations name
 - operator entries are signed by keys the registry names for that operator at the time
 - every unsigned entry is imported and covered by a later signed attestation
 - every `refers_to` points at an entry that exists
 
-`verify -certificates CHARTER` also rechecks each adoption certificate in a charter checkout at the
-commit the entry names, and reports certificates for other commits without rechecking them.
+A valid prefix may still omit later entries. Compare the end of each writer’s chain to a separately witnessed head for the cutoff. Verify the first operator registry entry against a trusted SHA-256 value obtained outside this copy of the record.
+
+```sh
+go run ./cmd/verify -signatures -operator-root "$REGISTRY_SHA256" "$RECORD"
+go run ./cmd/verify -signatures -operator-root "$REGISTRY_SHA256" -certificates "$CHARTER" "$RECORD"
+```
+
+Certificate checking requires a clean, trusted charter checkout at the revision named in the record, with trusted Lean dependencies and toolchain. A different revision, no adoption, a missing root or an invalid signature check fails. The checker reconstructs the statement from local definitions and compares the recorded source as data. See [the implementation](../go/verifycmd/certificates.go).
 
 ## Importing history
 ```

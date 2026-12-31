@@ -21,6 +21,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -69,14 +70,14 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	rpc := eth.NewRPC(envOr(env, "SHOP_RPC_URL", "https://sepolia.base.org"))
 	id, err := rpc.ChainID()
 	if err != nil {
-		return nil, "reading the chain id: " + err.Error()
+		return nil, "reading the chain id failed"
 	}
 	if id.Uint64() != baseSepolia {
 		return nil, fmt.Sprintf("SHOP_RPC_URL is chain %s; the shop runs on Base Sepolia (%d) only", id, baseSepolia)
 	}
 	token, err := eth.ParseAddress(envOr(env, "SHOP_TOKEN", baseSepoliaUSDC))
 	if err != nil {
-		return nil, "SHOP_TOKEN: " + err.Error()
+		return nil, "SHOP_TOKEN failed"
 	}
 	conf, err1 := strconv.ParseUint(envOr(env, "SHOP_CONFIRMATIONS", "3"), 10, 64)
 	ttl, err2 := time.ParseDuration(envOr(env, "SHOP_ORDER_TTL", "1h"))
@@ -86,15 +87,15 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	}
 	payRoot, err := dc.GetKey(shopPayDomain, "secp256k1")
 	if err != nil {
-		return nil, "deriving the shop's address root: " + err.Error()
+		return nil, "deriving the shop's address root failed"
 	}
 	vaultSeed, err := dc.GetKey(privateRecordRoot, "secp256k1")
 	if err != nil {
-		return nil, "deriving the private record key: " + err.Error()
+		return nil, "deriving the private record key failed"
 	}
 	vault, err := shop.NewVault(filepath.Join(dataDir, "private", "orders"), vaultSeed)
 	if err != nil {
-		return nil, "opening the private record: " + err.Error()
+		return nil, "opening the private record failed"
 	}
 	sh := &office.Shop{Office: o, RPC: rpc, ChainID: baseSepolia, Token: token, TokenName: "USDC", PayRoot: payRoot,
 		Vault: vault, Confirmations: conf, TTL: ttl, MaxOpen: maxOpen}
@@ -102,33 +103,35 @@ func newShop(o *office.Office, dc *dstack.Client, dataDir string, env tools.Env)
 	// wrong name or version can never produce authorizations the token would reject or misread.
 	tseed, err := dc.GetKey(office.TreasuryDomain, "secp256k1")
 	if err != nil {
-		log.Printf("shop: sweeping off: deriving the treasury key: %v", err)
+		log.Print("shop: treasury key unavailable")
 		return sh, ""
 	}
 	treasury, err := eth.NewAccount(tseed)
 	if err != nil {
-		log.Printf("shop: sweeping off: %v", err)
+		log.Print("shop: treasury configuration unavailable")
 		return sh, ""
 	}
 	want := eth.DomainSeparator(envOr(env, "SHOP_TOKEN_NAME", "USDC"), envOr(env, "SHOP_TOKEN_VERSION", "2"), baseSepolia, token)
 	got, err := rpc.TokenDomainSeparator(token)
 	if err != nil || !bytes.Equal(got, want) {
-		log.Printf("shop: sweeping off: the token's domain separator does not match (%v)", err)
+		log.Print("shop: token domain mismatch")
 		return sh, ""
 	}
 	sh.Treasury, sh.DomainSeparator = treasury, want
 	return sh, ""
 }
 
-func (s *server) shopLoop() {
-	for {
+func (s *server) shopLoop(ctx context.Context) {
+	for delay := time.Duration(0); waitFor(ctx, delay); delay = 15 * time.Second {
 		if err := s.shop.Watch(30); err != nil {
-			log.Printf("shop: %v", err)
+			log.Print("shop: payment observation failed")
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		if err := s.shop.Sweep(); err != nil {
-			log.Printf("shop sweep: %v", err)
+			log.Print("shop: sweep unconfirmed")
 		}
-		time.Sleep(15 * time.Second)
 	}
 }
 
@@ -156,7 +159,7 @@ func shopError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": ue.Msg})
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+	writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
 }
 
 func (s *server) shopProducts(w http.ResponseWriter, _ *http.Request) {
@@ -170,7 +173,7 @@ func (s *server) shopPlaceOrder(w http.ResponseWriter, r *http.Request) {
 	if !s.shopReady(w) {
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 16<<10))
 	v, derr := jcs.Decode(raw)
 	body, _ := v.(map[string]any)
 	pid, pok := body["product_id"].(string)

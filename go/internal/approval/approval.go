@@ -14,10 +14,12 @@ package approval
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 )
@@ -45,17 +47,49 @@ type Grant struct {
 // none. The same rule as office.Decision and shop.Decision.
 func Decision(result entry.Entry) string {
 	out, _ := result["output"].(map[string]any)
+	var verdict string
+	found := false
 	for _, line := range strings.Split(entry.Str(out["content"]), "\n") {
 		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*`"))
 		if rest, ok := strings.CutPrefix(line, "DECISION:"); ok {
-			return strings.ToLower(strings.TrimSpace(strings.Trim(rest, "*` .")))
+			if found {
+				return ""
+			}
+			found = true
+			verdict = strings.ToLower(strings.TrimSpace(strings.Trim(rest, "*` .")))
 		}
 	}
-	return ""
+	return verdict
 }
 
 // Find returns the grant at seq, or why that entry does not approve a proposal of this kind.
 func Find(all []entry.Entry, seq int, kind string) (Grant, error) {
+	return find(all, seq, ProposalKey, kind)
+}
+
+// ForWrite checks a one-use product grant against the current delegation.
+// Historical decisions still replay through Find. Reinstalling the same
+// parameters does not revive grants issued under an earlier edition.
+func ForWrite(all []entry.Entry, seq int, key, kind, tool string) (Grant, error) {
+	g, err := find(all, seq, key, kind)
+	if err != nil {
+		return Grant{}, err
+	}
+	params, active, err := InForce(all)
+	if err := Refusal(params, active, err, tool); err != nil {
+		return Grant{}, err
+	}
+	ref, _ := all[seq]["refers_to"].(map[string]any)
+	edition, bound := entry.Int(g.Proposal["parameters_seq"])
+	expires, dated := entry.Int(g.Proposal["expires_ms"])
+	if ref["relation"] != "completes" || all[g.RequestSeq]["operation"] != "decide" ||
+		!bound || edition != params.Seq || edition >= g.RequestSeq || !dated || int64(expires) <= time.Now().UnixMilli() {
+		return Grant{}, fmt.Errorf("approval at seq %d requires the current parameters_seq and a future expires_ms", seq)
+	}
+	return g, nil
+}
+
+func find(all []entry.Entry, seq int, key, kind string) (Grant, error) {
 	if seq < 0 || seq >= len(all) {
 		return Grant{}, fmt.Errorf("%s %d is not in the log", SeqArg, seq)
 	}
@@ -77,49 +111,62 @@ func Find(all []entry.Entry, seq int, kind string) (Grant, error) {
 	in, _ := all[rs]["input"].(map[string]any)
 	req, _ := in["request"].(map[string]any)
 	ctx, _ := req["context"].(map[string]any)
-	prop, _ := ctx[ProposalKey].(map[string]any)
+	prop, _ := ctx[key].(map[string]any)
 	if prop == nil || prop["kind"] != kind {
-		return Grant{}, fmt.Errorf("the request at seq %d holds no %q proposal (context.%s.kind)", rs, kind, ProposalKey)
+		return Grant{}, fmt.Errorf("the request at seq %d holds no %q proposal (context.%s.kind)", rs, kind, key)
 	}
 	return Grant{Seq: seq, RequestSeq: rs, Proposal: prop}, nil
 }
 
-// Used reports an earlier use of the grant at seq by the manager tool named tool: a call that
-// cited it and did not fail. A call with no result yet counts as a use (it may have acted), except
-// the call being made now, whose intent hash is self.
+// ErrNotDispatched can only be returned for a local refusal before any
+// external effect. Provider errors, including timeouts, never imply this.
+var ErrNotDispatched = errors.New("not dispatched")
+
+// Used checks every manager write that cited this grant, regardless of tool.
+// An unanswered intent, an unknown result and old unclassified failures all
+// consume the grant. Only a recorded pre-dispatch refusal releases it.
 func Used(all []entry.Entry, seq int, tool, self string) error {
-	action := toolPrefix + tool
-	outcome := map[int]any{}
+	results := map[int]entry.Entry{}
 	for _, e := range all {
-		if e["kind"] != "result" || e["action"] != action {
+		if e["kind"] != "result" || !strings.HasPrefix(entry.Str(e["action"]), toolPrefix) {
 			continue
 		}
 		ref, _ := e["refers_to"].(map[string]any)
-		if is, ok := entry.Int(ref["seq"]); ok {
-			outcome[is] = e["outcome"]
+		if is, ok := entry.Int(ref["seq"]); ok && ref["relation"] == "completes" {
+			if _, duplicate := results[is]; duplicate {
+				results[is] = nil // conflicting completions never release an approval
+			} else {
+				results[is] = e
+			}
 		}
 	}
 	for _, e := range all {
-		if e["kind"] != "intent" || e["action"] != action || (self != "" && e["entry_sha256"] == self) {
+		name, manager := strings.CutPrefix(entry.Str(e["action"]), toolPrefix)
+		if !manager || e["kind"] != "intent" || e["operation"] == "read" || (self != "" && name == tool && e["entry_sha256"] == self) {
 			continue
 		}
 		in, _ := e["input"].(map[string]any)
-		var args map[string]any
-		if json.Unmarshal([]byte(entry.Str(in["arguments_text"])), &args) != nil {
-			continue
+		n, ok := entry.Int(in[SeqArg])
+		if !ok { // Older intents only recorded the argument text.
+			var args map[string]any
+			if json.Unmarshal([]byte(entry.Str(in["arguments_text"])), &args) != nil {
+				continue
+			}
+			n, ok = entry.Int(args[SeqArg])
 		}
-		if n, ok := args[SeqArg].(float64); !ok || int(n) != seq || n != float64(int(n)) {
+		if !ok || n != seq {
 			continue
 		}
 		is, _ := entry.Int(e["seq"])
-		switch outcome[is] {
-		case "failure":
-			continue
-		case nil:
-			return fmt.Errorf("the approval at seq %d was already cited by %s at seq %d, which has no result", seq, tool, is)
-		default:
-			return fmt.Errorf("the approval at seq %d was already used by %s at seq %d", seq, tool, is)
+		res := results[is]
+		if res == nil {
+			return fmt.Errorf("the approval at seq %d was already cited by %s at seq %d, which has no result", seq, name, is)
 		}
+		out, _ := res["output"].(map[string]any)
+		if res["role"] == "manager" && res["action"] == e["action"] && res["outcome"] == "failure" && out["not_dispatched"] == true {
+			continue
+		}
+		return fmt.Errorf("the approval at seq %d was already used by %s at seq %d", seq, name, is)
 	}
 	return nil
 }

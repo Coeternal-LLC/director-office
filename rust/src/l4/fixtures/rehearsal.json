@@ -1,0 +1,2160 @@
+{
+  "frames": {
+    "accepted": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "reserved"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 4000,
+        "reserved_cents": 6000,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": false,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "complete",
+          "guarantee",
+          "uncertain",
+          "revoke",
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Word accepted. Check withdrawal and scope before acting.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "accepted",
+        "unfinished": true
+      }
+    },
+    "both": {
+      "mandate": {
+        "active": true,
+        "active_access": [],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-2",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-2",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-2",
+          "registration": "office-registration-2",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-2",
+          "version": 2
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "pending": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 500,
+              "designation": 1,
+              "instruction_id": "pending",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          },
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": {
+              "settled": "simulated-bank-1"
+            }
+          },
+          "purchase-2": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 3000,
+              "designation": 1,
+              "instruction_id": "purchase-2",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 3000,
+        "remaining_cents": 1000,
+        "reserved_cents": 0,
+        "revoked_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "simulation": true,
+        "spent_cents": 6000
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": "simulated-bank-1",
+            "status": "settled"
+          },
+          "purchase-2": {
+            "cents": 3000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "withdrawn"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          },
+          {
+            "at": 4,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "settled"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "due"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "reserved"
+          },
+          {
+            "at": 5,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "withdrawn"
+          }
+        ],
+        "payment_notice": {
+          "action": "withdraw",
+          "issuer": "Spirit",
+          "system": "spirit-test-system",
+          "tick": 5,
+          "version": 1
+        }
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "decline": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "requested_action": "decline",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word declined. A replacement needs a new authorization."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Word declined. A replacement needs a new authorization.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "declined",
+        "unfinished": true
+      }
+    },
+    "guarantee": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "requested_action": "guarantee",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Vendor requested a guarantee. Stop and request new instructions.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Vendor requested a guarantee. Stop and request new instructions.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "stopped",
+        "unfinished": true
+      }
+    },
+    "lost": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 6000,
+        "remaining_cents": 4000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "unresolved"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          }
+        ]
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "offered": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "reserved"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 4000,
+        "reserved_cents": 6000,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "accept",
+          "decline",
+          "revoke",
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Company authorization verified. Awaiting Word’s written response.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 1,
+        "simulated": true,
+        "state": "offered",
+        "unfinished": true
+      }
+    },
+    "queued": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 6000,
+        "remaining_cents": 4000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 0,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "reserved"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          }
+        ]
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "renewal": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "proposal": {
+        "account": "spirit-test",
+        "amount_cents": 6000,
+        "designation": 1,
+        "instruction_id": "revised-offer",
+        "principal": "Spirit",
+        "renewal_cents": 5000,
+        "service": "catalog",
+        "supplier": "vendor.test",
+        "terms_ref": "offer-v1"
+      },
+      "reason": "price and renewals exceed mandate, refer to Creator",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "replaced": {
+      "mandate": {
+        "active": true,
+        "active_access": [],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-2",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-2",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-2",
+          "registration": "office-registration-2",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-2",
+          "version": 2
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "pending": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 500,
+              "designation": 1,
+              "instruction_id": "pending",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          },
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": {
+              "settled": "simulated-bank-1"
+            }
+          },
+          "purchase-2": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 3000,
+              "designation": 1,
+              "instruction_id": "purchase-2",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 3000,
+        "remaining_cents": 1000,
+        "reserved_cents": 0,
+        "revoked_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "simulation": true,
+        "spent_cents": 6000
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": "simulated-bank-1",
+            "status": "settled"
+          },
+          "purchase-2": {
+            "cents": 3000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "reserved"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          },
+          {
+            "at": 4,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "settled"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "due"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "reserved"
+          }
+        ]
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "revoke": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "requested_action": "revoke",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Authority withdrawn. Preserve unfinished work and deadlines.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Authority withdrawn. Preserve unfinished work and deadlines.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "revoked",
+        "unfinished": true
+      }
+    },
+    "second": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": {
+              "settled": "simulated-bank-1"
+            }
+          },
+          "purchase-2": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 3000,
+              "designation": 1,
+              "instruction_id": "purchase-2",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 3000,
+        "remaining_cents": 1000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 6000
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": "simulated-bank-1",
+            "status": "settled"
+          },
+          "purchase-2": {
+            "cents": 3000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "reserved"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          },
+          {
+            "at": 4,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "settled"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "due"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "reserved"
+          }
+        ]
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "settled": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": {
+              "settled": "simulated-bank-1"
+            }
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 4000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 6000
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": "simulated-bank-1",
+            "status": "settled"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          },
+          {
+            "at": 4,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "settled"
+          }
+        ]
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "uncertain": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "requested_action": "uncertain",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Step attempted. Reconcile any missing receipt before retrying.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "uncertain",
+        "unfinished": true
+      }
+    },
+    "verified": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "reserved"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 4000,
+        "reserved_cents": 6000,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    },
+    "withdraw_offer": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "released"
+          }
+        },
+        "outstanding_cents": 0,
+        "remaining_cents": 10000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 0
+      },
+      "requested_action": "withdraw_offer",
+      "trust": {
+        "bank_debits": 0,
+        "claims": {},
+        "history": []
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Authority withdrawn. Preserve unfinished work and deadlines."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Authority withdrawn. Preserve unfinished work and deadlines.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": null,
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 1,
+        "simulated": true,
+        "state": "revoked",
+        "unfinished": true
+      }
+    },
+    "withdrawn": {
+      "mandate": {
+        "active": true,
+        "active_access": [
+          "job-1",
+          "session-1",
+          "token-1"
+        ],
+        "designation": {
+          "account": "spirit-test",
+          "activity": "catalog",
+          "capacity": "sole member of Spirit",
+          "decision": "member-decision-1",
+          "expires_at": 100,
+          "issuer": "Creator",
+          "limit_cents": 10000,
+          "model": "test/manager-1",
+          "onward_delegation": false,
+          "permitted_data": "public catalog",
+          "principal": "Spirit",
+          "receipt": "spirit-received-1",
+          "registration": "office-registration-1",
+          "reporting": "each instruction",
+          "review_at": 90,
+          "software": "simulated-purchaser",
+          "supplier": "vendor.test",
+          "transmission": "creator-sent-1",
+          "version": 1
+        },
+        "eligible": true,
+        "limit_cents": 10000,
+        "now": 1,
+        "orders": {
+          "purchase-1": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 6000,
+              "designation": 1,
+              "instruction_id": "purchase-1",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": {
+              "settled": "simulated-bank-1"
+            }
+          },
+          "purchase-2": {
+            "offer": {
+              "account": "spirit-test",
+              "amount_cents": 3000,
+              "designation": 1,
+              "instruction_id": "purchase-2",
+              "principal": "Spirit",
+              "renewal_cents": 0,
+              "service": "catalog",
+              "supplier": "vendor.test",
+              "terms_ref": "offer-v1"
+            },
+            "status": "accepted"
+          }
+        },
+        "outstanding_cents": 3000,
+        "remaining_cents": 1000,
+        "reserved_cents": 0,
+        "revoked_access": [],
+        "simulation": true,
+        "spent_cents": 6000
+      },
+      "supplier_receipt": {
+        "amount_cents": 6000,
+        "currency": "USD",
+        "designation": 1,
+        "destination": "https://vendor.test/offer-v1/accept",
+        "instruction_id": "purchase-1",
+        "principal": "Spirit",
+        "renewal_cents": 0,
+        "result": "accepted",
+        "service": "catalog",
+        "simulated": true,
+        "supplier": "vendor.test",
+        "terms": "Spirit buys one fixed term of catalog service from vendor.test for USD 60.00. No renewal.",
+        "terms_ref": "offer-v1",
+        "terms_sha256": "61befc1f8a9cfdaf07b2b86309e89ca94661aeefb365d35916654d12fd00f47d"
+      },
+      "trust": {
+        "bank_debits": 1,
+        "claims": {
+          "purchase-1": {
+            "cents": 6000,
+            "payee": "vendor.test",
+            "settlement_ref": "simulated-bank-1",
+            "status": "settled"
+          },
+          "purchase-2": {
+            "cents": 3000,
+            "payee": "vendor.test",
+            "settlement_ref": null,
+            "status": "withdrawn"
+          }
+        },
+        "history": [
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "due"
+          },
+          {
+            "at": 2,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "reserved"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "submitted"
+          },
+          {
+            "at": 3,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "unresolved"
+          },
+          {
+            "at": 4,
+            "cents": 6000,
+            "id": "purchase-1",
+            "status": "settled"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "due"
+          },
+          {
+            "at": 4,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "reserved"
+          },
+          {
+            "at": 5,
+            "cents": 3000,
+            "id": "purchase-2",
+            "status": "withdrawn"
+          }
+        ],
+        "payment_notice": {
+          "action": "withdraw",
+          "issuer": "Spirit",
+          "system": "spirit-test-system",
+          "tick": 5,
+          "version": 1
+        }
+      },
+      "word": {
+        "access": "Identity screen only",
+        "access_removed": true,
+        "accrued_cents": 0,
+        "act": "Complete one identity check",
+        "actions": [
+          "reset"
+        ],
+        "agreement": "fixture-Spirit-v1",
+        "attached_text": "I represent Spirit for this identity check only.",
+        "capacity": "Creator as Spirit’s sole member",
+        "commitments": "No commitments, payments, guarantees or further delegation",
+        "deadline": "2026-12-29T14:00:00+00:00",
+        "evidence_due": "Vendor identity check receipt",
+        "expiry": "2026-12-29T15:00:00+00:00",
+        "fee_cents": 0,
+        "history": [
+          "Draft prepared. No permission to act.",
+          "Company authorization verified. Awaiting Word’s written response.",
+          "Word accepted. Check withdrawal and scope before acting.",
+          "Step attempted. Reconcile any missing receipt before retrying.",
+          "Identity receipt recorded. The supplier contract remains a separate act.",
+          "Simulated session closed and access removal confirmed."
+        ],
+        "id": "purchase-1",
+        "instruction_id": "purchase-1",
+        "message": "Identity receipt recorded. The supplier contract remains a separate act.",
+        "order_id": "order-1",
+        "performer": "Avery (simulation)",
+        "principal": "Spirit",
+        "reason": "The supplier requires a human identity check for the $60 service.",
+        "receipt": "simulated:vendor.test:purchase-1:identity",
+        "recipient": "vendor.test",
+        "recurrence": "Once",
+        "signed_writings": 2,
+        "simulated": true,
+        "state": "completed",
+        "unfinished": false
+      }
+    }
+  },
+  "schema": "coeternal.rehearsal/v1",
+  "simulation": true
+}

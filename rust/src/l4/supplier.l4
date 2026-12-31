@@ -1,0 +1,20 @@
+-- S1. The Office supplies positive observations at one cutoff.
+overBudget MEANS hasAmounts AND ((priceCents PLUS renewalCents) GREATER THAN availableCents)
+withinBudget MEANS hasAmounts AND (NOT overBudget)
+formerAgent MEANS hasVersions AND NOT (originalVersion EQUALS currentVersion)
+currentAgent MEANS hasVersions AND (NOT formerAgent)
+needReceipt MEANS purchaseRequested AND (NOT identityReceived) AND (NOT receiptDisputed) AND (NOT verifierFailed)
+conditionsMet MEANS purchaseRequested AND currentAgent AND matchingGrant AND registeredAgent AND eligibleOffice AND withinBudget AND identityReceived AND (NOT receiptDisputed) AND (NOT verifierFailed) AND (NOT expressBan)
+ordinaryReading MEANS conditionsMet
+reservedReading MEANS conditionsMet AND courseDisputed
+interpretationOpen MEANS ordinaryReading AND reservedReading
+covered MEANS conditionsMet AND (NOT courseDisputed)
+guaranteeExcluded MEANS administrativeRole AND guaranteeRequested
+reconcile MEANS submitted AND (NOT bankReceipt)
+stopQueued MEANS paymentWithdrawal AND queuedPayment
+unpaidClaim MEANS acceptedInvoice AND queuedPayment AND (NOT bankReceipt)
+knownViolation MEANS expressBan OR overBudget OR formerAgent OR guaranteeExcluded OR stopQueued
+-- Reservation precedes the Word receipt. It does not establish assent.
+canReserve MEANS currentAgent AND matchingGrant AND registeredAgent AND eligibleOffice AND withinBudget AND (NOT knownViolation)
+-- Never repeat a submitted instruction. Submission requires a matching queued debt.
+canSubmit MEANS acceptedInvoice AND queuedPayment AND (NOT paymentWithdrawal) AND (NOT submitted) AND (NOT bankReceipt)

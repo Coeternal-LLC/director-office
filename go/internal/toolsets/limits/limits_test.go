@@ -40,6 +40,10 @@ func TestLimits(t *testing.T) {
 	log := &fakeLog{}
 	ts.UseLog(log)
 	ceilings := map[string]any{approval.CardMaxPrice: 50000.0}
+	log.entries = []entry.Entry{
+		{"kind": "intent", "role": "director", "operation": "decide", "input": map[string]any{"request": map[string]any{"context": map[string]any{"proposal": map[string]any{"kind": "operating_parameters", "tools": map[string]any{"set_shop_limit": ceilings}}}}}},
+		{"kind": "result", "role": "director", "operation": "decide", "outcome": "success", "refers_to": map[string]any{"seq": 0.0, "relation": "completes"}, "output": map[string]any{"content": "DECISION: authorize"}},
+	}
 	set := func(name string, cents float64, lim map[string]any) error {
 		_, err := log.call(ts, approval.ShopLimitTool, map[string]any{"name": name, "cents": cents}, lim)
 		return err

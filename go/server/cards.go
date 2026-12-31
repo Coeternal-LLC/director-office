@@ -26,8 +26,8 @@ package server
 //	GET  /cards/return?order=   a plain page saying the order's state; a usable success or cancel URL
 
 import (
-	"encoding/json"
 	"errors"
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"html/template"
 	"io"
 	"log"
@@ -70,7 +70,7 @@ func newCards(o *office.Office, env tools.Env) (*office.Cards, string, string) {
 	}
 	client, err := stripe.New(env("STRIPE_SECRET_KEY"))
 	if err != nil {
-		return nil, "", "STRIPE_SECRET_KEY: " + err.Error()
+		return nil, "", "STRIPE_SECRET_KEY failed"
 	}
 	if !strings.HasPrefix(env("STRIPE_WEBHOOK_SECRET"), "whsec_") {
 		return nil, "", "STRIPE_WEBHOOK_SECRET is not set"
@@ -104,7 +104,7 @@ func newCards(o *office.Office, env tools.Env) (*office.Cards, string, string) {
 		}
 		p, err := printorder.New(env("PRINTIFY_API_TOKEN"), env("PRINTIFY_SHOP_ID"))
 		if err != nil {
-			return nil, "", "CARDS_PRINT: " + err.Error()
+			return nil, "", "CARDS_PRINT failed"
 		}
 		c.Printer = p
 	default:
@@ -146,7 +146,7 @@ func (s *server) cardCheckout(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			PriceID string `json:"price_id"`
 		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body) != nil {
+		if raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10)); err != nil || jcs.Exact(raw, &body) != nil {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": `body must be {"price_id": string}`})
 			return
 		}
@@ -161,8 +161,8 @@ func (s *server) cardCheckout(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &ce):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": ce.Msg})
 	case err != nil:
-		log.Printf("cards: checkout %s: %v", id, err)
-		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not open checkout; nothing was charged", "order_id": id})
+		log.Print("cards: checkout unconfirmed, reconcile before retry")
+		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "payment unconfirmed, check the order before retrying", "order_id": id})
 	default:
 		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
@@ -174,7 +174,7 @@ func (s *server) cardWebhook(w http.ResponseWriter, r *http.Request) {
 	if !s.cardsReady(w) {
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "read error", http.StatusBadRequest)
 		return
@@ -185,7 +185,7 @@ func (s *server) cardWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cards.HandleEvent(ev); err != nil {
-		log.Printf("cards: event %s (%s): %v", ev.ID, ev.Type, err)
+		log.Print("cards: authenticated event not processed, check journal and redelivery")
 		http.Error(w, "not processed; retry", http.StatusServiceUnavailable)
 		return
 	}

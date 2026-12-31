@@ -110,6 +110,14 @@ func buildRegistry(es []entry.Entry, signatures bool) (*registry, []string) {
 		w := Writer(e)
 		l := label(w, e)
 		at := recordedAt(e)
+		if at.IsZero() || i > 0 && !recordedAt(changes[i-1]).Before(at) {
+			p = append(p, l+": invalid or ambiguous registry time")
+			continue
+		}
+		if h, err := entry.BodyHash(e); signatures && (err != nil || e["entry_sha256"] != h) {
+			p = append(p, l+": registry hash mismatch")
+			continue
+		}
 		if !nameRE.MatchString(name) {
 			p = append(p, fmt.Sprintf("%s: registry operator %q is not a valid name", l, name))
 			continue
@@ -196,6 +204,25 @@ func SignedByOperator(es []entry.Entry, e entry.Entry) bool {
 	if e["schema"] != OperatorSchema || len(Sigs(e)) == 0 {
 		return false
 	}
-	r, _ := buildRegistry(es, true)
+	r, problems := buildRegistry(es, true)
+	h, err := entry.BodyHash(e)
+	if len(problems) > 0 || err != nil || e["entry_sha256"] != h || recordedAt(e).IsZero() {
+		return false
+	}
 	return len(checkSigs("", e, r.active(entry.Str(e["operator"]), recordedAt(e)))) == 0
+}
+
+// MatchesRoot compares the first registry act with an independently
+// obtained digest. Callers must still verify signatures and continuity.
+func MatchesRoot(es []entry.Entry, pin string) bool {
+	var first entry.Entry
+	for _, e := range es {
+		if _, _, _, ok := RegistryChange(e); !ok {
+			continue
+		}
+		if first == nil || recordedAt(e).Before(recordedAt(first)) {
+			first = e
+		}
+	}
+	return len(pin) == 64 && first != nil && first["entry_sha256"] == pin
 }

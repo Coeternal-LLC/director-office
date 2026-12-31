@@ -1,0 +1,69 @@
+{{- define "item" -}}
+<img alt="{{.Title}}" src="{{picture .Picture}}">
+<span class="eyebrow">{{label .}}</span>
+<h2>{{.Title}}</h2><p>{{.Description}}</p>
+{{- end -}}
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src {{if .Script}}'sha256-{{.Hash}}'{{else}}'none'{{end}}; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>{{.Title}} · {{.Name}}</title>
+<style>{{.Style}}</style>
+</head><body><main>
+<header><span class="brand">{{.Name}}</span><small>Sold by Coeternal Spirit LLC</small></header>
+{{if not .Script}}
+<section class="intro">
+{{range .Intro}}{{if .Heading}}<h1>{{.Text}}</h1>{{else}}<p>{{.Text}}</p>{{end}}{{end}}
+</section>
+{{if .Closed}}
+<h2>Closed for new orders</h2><p>Existing orders remain on file. Use your private link to check an order.</p>
+{{else if not .Listings}}
+<h2>No listings today</h2>
+{{else}}
+<section class="grid" aria-label="Products">
+{{range .Listings}}
+<article>
+{{template "item" .Offer}}
+<div class="row"><strong>{{price .Offer}}</strong>
+{{if .Available}}<a class="link" href="{{$.CheckoutOrigin}}/buy/{{.SKU}}/{{.OfferSHA256}}">Checkout</a>{{else}}<span>Sold out</span>{{end}}
+</div></article>
+{{end}}
+</section>
+{{end}}
+{{else}}
+<section class="panel"><noscript>This secure order form needs JavaScript.</noscript>
+{{with .Offer}}
+<article>{{template "item" .}}<strong>One item · {{price .}}</strong></article>
+<h2>Order terms</h2><p class="terms">{{.Terms}}</p>
+{{if .PaymentUntil}}<p>Payment is due before {{deadline .PaymentUntil}}. If payment cannot complete, the seller may release the hold after that time.</p>{{end}}
+<form id="checkout" data-sku="{{.SKU}}" data-offer="{{.OfferSHA256}}" method="post">
+{{if eq .Kind "certificate"}}
+<label>Private inscription<textarea name="inscription" required rows="4" maxlength="280"></textarea></label>
+{{if eq .Currency "TEST_USDC"}}<p>For test checkout the inscription will also go to {{$.OfficeOrigin}}.</p>{{end}}
+{{else}}
+<h2>US shipping address</h2>
+<label>First name<input name="first_name" autocomplete="given-name" required maxlength="100"></label>
+<label>Last name<input name="last_name" autocomplete="family-name" required maxlength="100"></label>
+<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+<label>Street address<input name="address1" autocomplete="address-line1" required maxlength="100"></label>
+<label>Apartment or suite, if any<input name="address2" autocomplete="address-line2" maxlength="100"></label>
+<label>City<input name="city" autocomplete="address-level2" required maxlength="100"></label>
+<label>State or territory<input name="region" autocomplete="address-level1" required pattern="[a-zA-Z]{2}" maxlength="2" placeholder="CA"></label>
+<label>ZIP code<input name="zip" autocomplete="postal-code" required pattern="[0-9]{5}(-[0-9]{4})?" maxlength="10"></label>
+{{end}}
+<p class="note">Your private details are encrypted for the seller’s order handlers. Anyone with your private link can see the receipt and order status.</p>
+<label><input type="checkbox" required id="agree">I agree to these terms and the use of my details for this order.</label>
+<p><button id="submit">Place order</button></p>
+</form>
+<p hidden id="save"><a id="status-link">Open your order</a> · Save this private link to check status.</p>
+{{else}}
+<h1>Your order</h1>
+{{end}}
+<p role="status" id="message"></p><section aria-live="polite" id="result"></section>
+</section>
+{{end}}
+<footer>Coeternal Spirit LLC</footer></main>
+{{if .Script}}<script>{{.Script}}</script>{{end}}
+</body></html>

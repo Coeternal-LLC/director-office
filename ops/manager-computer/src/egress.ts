@@ -1,13 +1,12 @@
 // Every HTTP request on port 80 and HTTPS request on port 443 that leaves the sandbox reaches this
-// entrypoint (TLS is intercepted with a per-container CA). It decides, adds credentials for the
-// Cloudflare API, and records the request in the archive bucket: method, host, path, a hash of
+// entrypoint (TLS is intercepted with a per-container CA). It refuses provider API requests and records the request in the archive bucket: method, host, path, a hash of
 // the query, status, and the size and SHA-256 of both bodies. Headers are not recorded, so no
 // credential reaches the record.
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import type { Computer } from "./index.ts";
-import { changes, decide, parseAllow } from "./rules.ts";
+import { decide, parseAllow, finishRecord } from "./rules.ts";
 
 export interface EgressEnv {
   COMPUTER: DurableObjectNamespace<Computer>;
@@ -59,62 +58,43 @@ export class Egress extends WorkerEntrypoint<EgressEnv, EgressProps> {
       decision: decision.action,
     };
 
+    // An outgoing request needs both a durable count and a start record.
+    // Archive failure, lost completion or interrupted streams leave the
+    // step explicitly incomplete. Denied and read-only requests send no body.
+    if (step === null || !await computer.countEgress(step, decision.action))
+      return new Response("no active step", { status: 403 });
+    const key = `egress/${record.sandbox}/${time.slice(0, 10)}/${time}-${crypto.randomUUID()}`;
+    const save = async (part: string) => {
+      if (!await this.env.ARCHIVE.put(key+part, JSON.stringify(record),
+          { httpMetadata: { contentType: "application/json" } })) throw new Error("archive unavailable");
+    };
+    try {
+      await save(".start.json");
+      if (await computer.currentStep() !== step) return new Response(null, { status: 403 });
+    } catch { return new Response(null, { status: 503 }); }
     let response: Response;
-    let reqDone: Promise<{ bytes: number; sha256: string }> | null = null;
     if (decision.action === "deny") {
       record.reason = decision.reason;
-      response = new Response(`refused by the office's egress proxy: ${decision.reason}\n`, { status: 403 });
+      response = new Response("refused by the office's egress proxy", { status: 403 });
     } else {
-      const headers = new Headers(request.headers);
-      if (decision.action === "cloudflare") {
-        const token = await computer.managerToken();
-        if (token === null) {
-          record.reason = "no Manager token: the broker is not configured or issuance failed";
-          response = new Response(`${record.reason}\n`, { status: 503 });
-          return this.#finish(record, response, null, step);
-        }
-        // Whatever the sandbox sent is replaced; it never holds a real credential.
-        headers.delete("X-Auth-Key");
-        headers.delete("X-Auth-Email");
-        headers.set("Authorization", `Bearer ${token}`);
-        if (changes(request.method, url.pathname)) {
-          await computer.noteChange(step, `${request.method} ${url.pathname.replace(/^\/client\/v4/, "")}`);
-        }
-      }
-      let body: ReadableStream | null = null;
-      if (request.body !== null) {
-        const m = measure();
-        body = request.body.pipeThrough(m.stream);
-        reqDone = m.done;
-      }
+      const headers = new Headers();
+      for (const h of ["Accept", "Range", "User-Agent"]) if (request.headers.has(h)) headers.set(h, request.headers.get(h)!);
       try {
-        response = await fetch(new Request(request.url, { method: request.method, headers, body, redirect: "manual" }));
-      } catch (e) {
-        record.error = String(e);
-        response = new Response("upstream fetch failed\n", { status: 502 });
+        response = await fetch(new Request(request.url, { method: request.method, headers, redirect: "manual" }));
+      } catch {
+        record.error = "upstream fetch failed";
+        response = new Response("upstream fetch failed", { status: 502 });
       }
     }
-    return this.#finish(record, response, reqDone, step);
-  }
-
-  #finish(record: Record<string, unknown>, response: Response, reqDone: Promise<{ bytes: number; sha256: string }> | null,
-    step: string | null): Response {
     record.status = response.status;
-    let out = response;
-    let resDone: Promise<{ bytes: number; sha256: string }> | null = null;
-    if (response.body !== null) {
-      const m = measure();
-      out = new Response(response.body.pipeThrough(m.stream), response);
-      resDone = m.done;
-    }
-    const computer = this.env.COMPUTER.getByName(this.ctx.props.name);
-    this.ctx.waitUntil((async () => {
-      record.request_body = reqDone ? await reqDone.catch((e) => ({ error: String(e) })) : null;
-      record.response_body = resDone ? await resDone.catch((e) => ({ error: String(e) })) : null;
-      const key = `egress/${record.sandbox}/${String(record.time).slice(0, 10)}/${record.time}-${crypto.randomUUID()}.json`;
-      await this.env.ARCHIVE.put(key, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
-      await computer.countEgress(step, record.decision === "deny");
-    })());
+    record.request_body = null;
+    const m = response.body ? measure() : null;
+    const out = m ? new Response(response.body!.pipeThrough(m.stream), response) : response;
+    this.ctx.waitUntil(finishRecord(m?.done ?? Promise.resolve(null), async (result, complete) => {
+      record.response_body = result;
+      await save(".json");
+      if (complete) await computer.countEgress(step, "completed");
+    }));
     return out;
   }
 }

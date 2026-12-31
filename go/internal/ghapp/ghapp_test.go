@@ -45,7 +45,7 @@ func checkJWT(t *testing.T, h string) {
 
 func TestCheckScope(t *testing.T) {
 	ok := map[string]string{"contents": "write", "pull_requests": "write"}
-	if why := CheckScope([]string{"director-office"}, ok); why != "" {
+	if why := CheckScope([]string{"work-site"}, ok); why != "" {
 		t.Fatal(why)
 	}
 	for _, c := range []struct {
@@ -53,6 +53,10 @@ func TestCheckScope(t *testing.T) {
 		perms map[string]string
 	}{
 		{nil, ok},
+		{[]string{"Director-Office"}, ok},
+		{[]string{"a", "A"}, ok},
+		{[]string{"a"}, map[string]string{"actions": "write"}},
+		{[]string{"a"}, map[string]string{"workflows": "write"}},
 		{[]string{"Coeternal-LLC/director-office"}, ok},
 		{[]string{"a", "a"}, ok},
 		{[]string{"a"}, nil},
@@ -125,14 +129,14 @@ func TestMint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := a.Mint([]string{"director-office"}, map[string]string{"contents": "write"})
+	tok, err := a.Mint([]string{"work-site"}, map[string]string{"contents": "write"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tok.Value != "ghs_secret_token_value" || tok.Repositories[0] != "director-office" || tok.Permissions["contents"] != "write" {
+	if tok.Value != "ghs_secret_token_value" || tok.Repositories[0] != "work-site" || tok.Permissions["contents"] != "write" {
 		t.Fatal(tok)
 	}
-	if _, err := a.Mint([]string{"director-office"}, map[string]string{"administration": "write"}); err == nil {
+	if _, err := a.Mint([]string{"work-site"}, map[string]string{"administration": "write"}); err == nil {
 		t.Fatal("ceiling must refuse before GitHub is asked")
 	}
 }

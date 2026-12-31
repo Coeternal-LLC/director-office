@@ -3,6 +3,7 @@
 //
 //   POST /run          {step_key, command, timeout_s?, expect?}   one logged step
 //   POST /files/write  {step_key, path, content, expect?}          a step that writes one file
+//   POST /result       {step_key}                                    stored result only
 //   POST /files/read   {path, max_bytes?}                          read only, not a step
 //   POST /files/list   {path}                                      read only, not a step
 //   POST /checkpoint   {}                                          back up /workspace now
@@ -17,8 +18,8 @@ import { DirectoryBackup, type DirectoryBackupGatewayBinding, type DirectoryBack
 import { DurableObject } from "cloudflare:workers";
 
 import * as broker from "./broker.ts";
-import { Egress, type EgressEnv, type EgressProps, hex } from "./egress.ts";
-import { cut, shellQuote, validStepKey, workspacePath } from "./rules.ts";
+import { Egress, type EgressEnv, type EgressProps, hex, sha256 } from "./egress.ts";
+import { cut, validStepKey, workspacePath } from "./rules.ts";
 
 export { DirectoryBackupGateway } from "@cloudflare/sandbox";
 export { Egress };
@@ -32,9 +33,7 @@ const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 // exec() does not inherit start()'s environment; every step gets these.
 const STEP_ENV = {
   CURL_CA_BUNDLE: CA, SSL_CERT_FILE: CA, NODE_EXTRA_CA_CERTS: CA, GIT_SSL_CAINFO: CA,
-  // wrangler needs a token to be set; the egress proxy replaces it with the real one.
-  CLOUDFLARE_API_TOKEN: "added-by-the-egress-proxy",
-  HOME: "/root", PATH: "/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin",
+  HOME: "/home/node", PATH: "/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin",
 };
 const BACKUP_EXCLUDES = ["node_modules/", ".wrangler/", ".cache/", ".npm/"];
 
@@ -64,7 +63,7 @@ export class Computer extends DurableObject<Env> {
   readonly #files: Files;
   readonly #backups: DirectoryBackup;
   readonly #exports: State["exports"];
-  #groups: Map<string, string> | undefined;
+  #busy = false;
 
   constructor(ctx: State, env: Env) {
     super(ctx, env);
@@ -74,9 +73,14 @@ export class Computer extends DurableObject<Env> {
     this.#files = new Files(this.#container);
     this.#backups = new DirectoryBackup(this.#container, ctx.exports.DirectoryBackupGateway,
       { binding: "ARCHIVE", prefix: "workspace/" });
-    if (this.#container.running) {
-      void ctx.blockConcurrencyWhile(() => this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
-    }
+    // Quarantine an interrupted step before accepting more work.
+    void ctx.blockConcurrencyWhile(async () => {
+      if (this.currentStep() !== null) {
+        if (this.#container.running) await this.#container.destroy();
+        this.ctx.storage.kv.delete("step");
+      }
+      if (this.#container.running) await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    });
   }
 
   #get<T>(key: string): T | undefined { return this.ctx.storage.kv.get<T>(key); }
@@ -96,30 +100,24 @@ export class Computer extends DurableObject<Env> {
     this.#put(k, c);
   }
 
-  countEgress(step: string | null, denied: boolean): void {
-    if (step === null) return;
-    const k = `egress:${step}`;
-    const c = this.#get<{ requests: number; denied: number }>(k) ?? { requests: 0, denied: 0 };
-    c.requests++;
-    if (denied) c.denied++;
-    this.#put(k, c);
+  #egress(step: string) {
+    return this.#get<{ requests: number; denied: number; completed: number }>(`egress:${step}`) ??
+      { requests: 0, denied: 0, completed: 0 };
   }
 
-  /** The Manager token's value, issuing a new one when none is valid for ten more minutes. */
-  async managerToken(): Promise<string | null> {
-    if (!broker.configured(this.env)) return null;
-    const t = this.#get<broker.IssuedToken>("token");
-    if (t !== undefined && Date.parse(t.expires_on) - Date.now() > 10 * 60_000) return t.value;
-    this.#groups ??= await broker.permissionGroups(this.env);
-    const fresh = await broker.issue(this.env, this.#groups);
-    this.#put("token", fresh);
-    await this.#note("token issued", { token: broker.describe(fresh) });
-    if (t !== undefined) {
-      await broker.revoke(this.env, t.id).catch((e) => this.#note("token revoke failed", { id: t.id, error: String(e) }));
+  countEgress(step: string, event: "fetch" | "deny" | "completed"): boolean {
+    const c = this.#egress(step);
+    if (event === "completed") c.completed++;
+    else {
+      if (this.currentStep() !== step) return false;
+      c.requests++;
+      if (event === "deny") c.denied++;
     }
-    return fresh.value;
+    this.#put(`egress:${step}`, c);
+    return true;
   }
 
+  // Preserve withdrawal for old tokens. No new tokens are issued here.
   async revokeToken(): Promise<unknown> {
     const t = this.#get<broker.IssuedToken>("token");
     if (t === undefined) return { revoked: null };
@@ -132,22 +130,19 @@ export class Computer extends DurableObject<Env> {
   // --- for the office ---
 
   async step(stepKey: string, command: string, timeoutS: number, expect: string | null, upload?: { path: string; content: string }): Promise<unknown> {
-    const done = this.#get<unknown>(`result:${stepKey}`);
-    if (done !== undefined) return { ...(done as object), replayed: true };
-    if (this.#get<string>(`started:${stepKey}`) !== undefined) {
-      // Started before and never finished (the Durable Object restarted mid-step). Running it
-      // again could repeat its effects, so report instead; the next step's continuity check shows
-      // what it left.
-      return { step_key: stepKey, interrupted: true, note: "this step started earlier and did not finish; it was not run again" };
-    }
-    this.#put(`started:${stepKey}`, new Date().toISOString());
-    this.#put("step", stepKey);
+    if (this.#busy) throw new Error("workspace busy");
+    this.#busy = true;
     try {
+      const digest = await sha256(JSON.stringify([command, timeoutS, upload ?? null]));
+      const started = this.#get<string>(`started:${stepKey}`);
+      if (started !== undefined && started !== digest) throw new Error("step key conflict");
+      const done = this.#get<unknown>(`result:${stepKey}`);
+      if (done !== undefined) return { ...(done as object), replayed: true };
+      if (started !== undefined) return { step_key: stepKey, interrupted: true };
+      this.#put(`started:${stepKey}`, digest);
+      this.#put("step", stepKey);
       const cold = await this.#ensureRunning();
-      if (upload !== undefined) {
-        await this.#files.mkdir("/tmp/step", { recursive: true });
-        await this.#files.writeFile(`/tmp/step/upload-${stepKey}`, upload.content);
-      }
+      if (upload !== undefined) await this.#files.writeFile("/run/office-step/upload", upload.content);
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), (timeoutS + 60) * 1_000);
       let summary: any;
@@ -155,70 +150,89 @@ export class Computer extends DurableObject<Env> {
         const proc = await this.#container.exec(["/usr/local/bin/step"], {
           cwd: "/workspace", signal: abort.signal,
           env: { ...STEP_ENV, CLOUDFLARE_ACCOUNT_ID: this.env.SITES_ACCOUNT_ID ?? "",
-            STEP_KEY: stepKey, STEP_COMMAND: command, STEP_TIMEOUT_S: String(timeoutS), STEP_EXPECT: expect ?? "" },
+            STEP_KEY: stepKey, STEP_UPLOAD: upload?.path ?? "", STEP_COMMAND: command, STEP_TIMEOUT_S: String(timeoutS), STEP_EXPECT: expect ?? "" },
         });
         const out = await proc.output();
         const text = new TextDecoder().decode(out.stdout);
         try {
           summary = JSON.parse(text);
+          if (out.exitCode !== 0 || summary.step_key !== stepKey || summary.command_uid !== 1000) throw new Error("invalid step report");
         } catch {
-          throw new Error(`the step runner failed (exit ${out.exitCode}): ${new TextDecoder().decode(out.stderr).slice(0, 2000)}`);
+          throw new Error("step report unavailable");
         }
       } finally {
         clearTimeout(timer);
       }
-      const stdout = await this.#collect(`/tmp/step/stdout`, `outputs/${NAME}/${stepKey}/stdout`);
-      const stderr = await this.#collect(`/tmp/step/stderr`, `outputs/${NAME}/${stepKey}/stderr`);
+      const stdout = await this.#collect("/run/office-step/stdout", `outputs/${NAME}/${stepKey}/stdout`);
+      const stderr = await this.#collect("/run/office-step/stderr", `outputs/${NAME}/${stepKey}/stderr`);
       let backup: DirectoryBackupRecord | null = null;
       const last = this.#get<DirectoryBackupRecord>("backup");
-      if (last === undefined || summary.workspace.after !== summary.workspace.before) {
+      if (summary.workspace.continuity === true && (last === undefined || summary.workspace.after !== summary.workspace.before)) {
         backup = await this.#backup(stepKey);
       }
-      const token = broker.describe(this.#get<broker.IssuedToken>("token"));
+      const egress = this.#egress(stepKey);
       const result = {
         ...summary, stdout, stderr, cold_start: cold,
         backup: backup && { id: backup.id, sha256: backup.sha256, size: backup.size },
-        egress: this.#get(`egress:${stepKey}`) ?? { requests: 0, denied: 0 },
+        egress, egress_incomplete: egress.requests !== egress.completed,
         cloudflare_changes: this.#get(`changes:${stepKey}`) ?? { calls: [], count: 0 },
-        cloudflare_token: token && { id: token.id, name: token.name, expires_on: token.expires_on,
-          permissions: token.permissions },
+        cloudflare_token: null,
       };
       this.#put(`result:${stepKey}`, result);
       return result;
+    } catch (err) {
+      if (this.currentStep() === stepKey && this.#container.running) await this.#container.destroy();
+      throw err;
     } finally {
       this.ctx.storage.kv.delete("step");
+      this.#busy = false;
     }
   }
 
-  async readFile(path: string, maxBytes: number): Promise<unknown> {
-    await this.#ensureRunning();
-    const res = await this.#files.readFile(path);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const { text, truncated } = cut(bytes, maxBytes);
-    return { path, bytes: bytes.byteLength, sha256: hex(await crypto.subtle.digest("SHA-256", bytes)), text, truncated };
+  result(stepKey: string): unknown {
+    return this.#get(`result:${stepKey}`) ?? null;
   }
 
-  async listFiles(path: string): Promise<unknown> {
-    await this.#ensureRunning();
-    const entries = await this.#files.readDirectory(path);
-    return { path, entries: entries.filter((e) => !(path === "/workspace" && e.name === ".record")).slice(0, 500) };
+  async inspect(mode: "read" | "list", path: string, max = 65536): Promise<unknown> {
+    if (this.#busy) throw new Error("workspace busy");
+    this.#busy = true;
+    try {
+      await this.#ensureRunning();
+      const proc = await this.#container.exec(["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
+        "--no-new-privs", "--bounding-set=-all", "--", "/usr/local/bin/step", mode, path, String(max)], {
+        cwd: "/workspace", env: STEP_ENV,
+      });
+      const result = await proc.output();
+      if (result.exitCode !== 0) throw new Error("workspace file unavailable");
+      return JSON.parse(new TextDecoder().decode(result.stdout));
+    } finally {
+      this.#busy = false;
+    }
   }
 
   async checkpoint(): Promise<unknown> {
-    if (!this.#container.running) return { backup: this.#get("backup") ?? null, note: "the sandbox is stopped; nothing changed since" };
-    const b = await this.#backup("checkpoint");
-    return { backup: { id: b.id, sha256: b.sha256, size: b.size } };
+    if (this.#busy) throw new Error("workspace busy");
+    this.#busy = true;
+    try {
+      if (!this.#container.running) return { backup: this.#get("backup") ?? null, note: "the sandbox is stopped; nothing changed since" };
+      const b = await this.#backup("checkpoint");
+      return { backup: { id: b.id, sha256: b.sha256, size: b.size } };
+    } finally { this.#busy = false; }
   }
 
   async stop(): Promise<unknown> {
-    let backup: unknown = null;
-    if (this.#container.running) {
-      const b = await this.#backup("stop");
-      backup = { id: b.id, sha256: b.sha256, size: b.size };
-      await this.#container.destroy();
-    }
-    const revoked = await this.revokeToken().catch((e) => ({ error: String(e) }));
-    return { stopped: true, backup, revoked };
+    if (this.#busy) throw new Error("workspace busy");
+    this.#busy = true;
+    try {
+      let backup: unknown = null;
+      if (this.#container.running) {
+        const b = await this.#backup("stop");
+        backup = { id: b.id, sha256: b.sha256, size: b.size };
+        await this.#container.destroy();
+      }
+      const revoked = await this.revokeToken().catch(() => ({ error: "unconfirmed" }));
+      return { stopped: true, backup, revoked };
+    } finally { this.#busy = false; }
   }
 
   status(): unknown {
@@ -226,7 +240,7 @@ export class Computer extends DurableObject<Env> {
       running: this.#container.running,
       backup: this.#get("backup") ?? null,
       cloudflare_token: broker.describe(this.#get<broker.IssuedToken>("token")),
-      broker_configured: broker.configured(this.env),
+      broker_configured: false,
       step_in_progress: this.#get("step") ?? null,
     };
   }
@@ -261,12 +275,7 @@ export class Computer extends DurableObject<Env> {
   }
 
   async #collect(path: string, key: string): Promise<Stream> {
-    let bytes: Uint8Array;
-    try {
-      bytes = new Uint8Array(await (await this.#files.readFile(path)).arrayBuffer());
-    } catch {
-      bytes = new Uint8Array();
-    }
+    const bytes = new Uint8Array(await (await this.#files.readFile(path)).arrayBuffer());
     const kept = bytes.byteLength > OUTPUT_KEPT ? bytes.subarray(0, OUTPUT_KEPT) : bytes;
     const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
     let archive: string | null = null;
@@ -309,6 +318,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/status") return Response.json(await computer.status());
       if (request.method !== "POST") return bad("method not allowed", 405);
       const body: any = await request.json().catch(() => ({}));
+      if (body.expect != null && !validStepKey(body.expect)) return bad("invalid expected hash");
       const expect = typeof body.expect === "string" && /^[0-9a-f]{64}$/.test(body.expect) ? body.expect : null;
       switch (url.pathname) {
         case "/run": {
@@ -325,15 +335,20 @@ export default {
           if (typeof body.content !== "string" || body.content.length > 2 * 1024 * 1024) {
             return bad("content must be text of at most 2 MiB");
           }
-          const command = `install -D -m 0644 /tmp/step/upload-${body.step_key} ${shellQuote(path)} && rm -f /tmp/step/upload-${body.step_key}`;
+          const command = "";
           return Response.json(await computer.step(body.step_key, command, 60, expect, { path, content: body.content }));
+        }
+        case "/result": {
+          if (!validStepKey(body.step_key) || Object.keys(body).length !== 1) return bad("invalid report request");
+          const result = await computer.result(body.step_key);
+          return result === null ? bad("step report unavailable",404) : Response.json(result);
         }
         case "/files/read": {
           const max = Math.min(Math.max(Number(body.max_bytes ?? 65536) || 65536, 1), 1024 * 1024);
-          return Response.json(await computer.readFile(workspacePath(body.path), max));
+          return Response.json(await computer.inspect("read", workspacePath(body.path), max));
         }
         case "/files/list":
-          return Response.json(await computer.listFiles(workspacePath(body.path ?? "/workspace")));
+          return Response.json(await computer.inspect("list", workspacePath(body.path ?? "/workspace")));
         case "/checkpoint":
           return Response.json(await computer.checkpoint());
         case "/stop":
@@ -343,8 +358,7 @@ export default {
       }
       return bad("not found", 404);
     } catch (e) {
-      console.error({ event: "request failed", path: url.pathname, error: e instanceof Error ? e.stack : String(e) });
-      return bad(e instanceof Error ? e.message : String(e), 500);
+      return bad("workspace operation failed", 500);
     }
   },
 } satisfies ExportedHandler<Env>;

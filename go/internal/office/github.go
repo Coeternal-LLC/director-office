@@ -169,7 +169,7 @@ func Grants(all []entry.Entry, now time.Time) []Grant {
 			continue
 		}
 		g, ok := grantFrom(d.ctx)
-		if !ok || g.Until < today {
+		if !ok || g.Until < today || CheckGrant(g, []string{g.Requester}, now) != "" {
 			continue
 		}
 		g.Seq = d.resultSeq

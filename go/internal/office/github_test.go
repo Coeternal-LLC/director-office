@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/go/internal/private"
 )
@@ -59,7 +60,7 @@ func githubOffice(t *testing.T, answers ...string) (*Office, string, *int) {
 }
 
 func shipGrant() Grant {
-	return Grant{Requester: "ship", Repositories: []string{"director-office"},
+	return Grant{Requester: "ship", Repositories: []string{"work-site"},
 		Permissions: map[string]string{"contents": "write", "pull_requests": "write"},
 		Until:       time.Now().AddDate(0, 1, 0).Format("2006-01-02"), PerDay: 2, Purpose: "merge deploy pins"}
 }
@@ -212,6 +213,10 @@ func TestAdoptGitHubApp(t *testing.T) {
 	}
 	if _, _, refused, _ := o.AdoptGitHubApp("code3"); refused == "" {
 		t.Fatal("a second App must be refused")
+	}
+
+	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
+		t.Fatal(p)
 	}
 
 	// a restart reopens the sealed key; a different seal key cannot

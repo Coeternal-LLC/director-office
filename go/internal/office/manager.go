@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	priv "github.com/Coeternal-LLC/director-office/go/internal/private"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Coeternal-LLC/director-office/go/internal/approval"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/gateway"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/leaks"
 	"github.com/Coeternal-LLC/director-office/go/internal/model"
@@ -28,6 +30,7 @@ import (
 // of them; a toolset only says what its tools are, what system it talks to, and how to run a call.
 
 type Manager struct {
+	Eligible func([]entry.Entry) bool
 	// NewModel makes the manager model for an id at the manager endpoint. The id, and the step
 	// limit, come from the operating parameters in force (approval.ManagerKeys), not code or
 	// configuration: see current. When NewModel is nil, Model and MaxSteps are used as given.
@@ -44,6 +47,9 @@ const DefaultManagerSteps = 12
 // current is the manager as the operating parameters in force make it: their model and step limit.
 // With no manager model in force the manager cannot run.
 func (m *Manager) current(all []entry.Entry) (*Manager, error) {
+	if m.Eligible != nil && !m.Eligible(all) {
+		return nil, errors.New("no current independent appointment")
+	}
 	c := *m
 	p, ok, err := approval.InForce(all)
 	settings := map[string]any{}
@@ -65,6 +71,9 @@ func (m *Manager) current(all []entry.Entry) (*Manager, error) {
 	} else if m.NewModel != nil || c.MaxSteps < 1 {
 		c.MaxSteps = DefaultManagerSteps
 	}
+	if c.Model == nil {
+		return nil, errors.New("manager model unavailable")
+	}
 	return &c, nil
 }
 
@@ -73,7 +82,11 @@ func (o *Office) CurrentManager() (*Manager, error) {
 	if o.Manager == nil {
 		return nil, fmt.Errorf("manager is not configured")
 	}
-	return o.Manager.current(o.Store.All())
+	rows, err := o.Store.CheckedAll()
+	if err != nil {
+		return nil, err
+	}
+	return o.Manager.current(rows)
 }
 
 const (
@@ -164,7 +177,16 @@ func (o *Office) appendP(fields map[string]any, part *priv.Part) (entry.Entry, e
 // ManagerTask gives the manager a task and runs its tool loop to the end. It returns the task's
 // intent and result entries.
 func (o *Office) ManagerTask(caller, task string, context map[string]any) (intent, result entry.Entry, err error) {
-	m, err := o.CurrentManager()
+	o.managerMu.Lock()
+	defer o.managerMu.Unlock()
+	if o.Manager == nil {
+		return nil, nil, errors.New("manager is not configured")
+	}
+	rows, err := o.Store.CheckedAll()
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := o.Manager.current(rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,13 +198,17 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 		return nil, nil, err
 	}
 	sum := sha256.Sum256([]byte(text))
-	id, err := m.ID()
+	id, err := m.idForBrief(text)
 	if err != nil {
 		return nil, nil, err
 	}
 	// The operating parameters in force when the task starts decide which tools are offered; each
 	// call is checked again against those in force when it is made.
-	params, paramsOK, paramsErr := approval.InForce(o.Store.All())
+	params, paramsOK, paramsErr := approval.InForce(rows)
+	edition := -1
+	if paramsOK && paramsErr == nil {
+		edition = params.Seq
+	}
 	offered := m.permittedSchemas(params, paramsOK && paramsErr == nil)
 	paramsNote := map[string]any{"in_force": paramsOK && paramsErr == nil}
 	if paramsOK && paramsErr == nil {
@@ -206,15 +232,6 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 		return nil, nil, err
 	}
 	taskSeq, _ := entry.Int(intent["seq"])
-	// A manager the Director has replaced takes no more tasks; the refusal goes in the log, so the
-	// board's decision visibly stops it. A new manager (different model, brief or tools) has a new id.
-	if st := o.Standing(id); st.Replaced {
-		result, err = o.append(map[string]any{"kind": "result", "operation": "run", "action": ManagerTaskAction,
-			"role": "manager", "system": d["model"], "via": hostOf(entry.Str(d["base_url"])), "outcome": "failure",
-			"refers_to": map[string]any{"seq": taskSeq, "relation": "completes"},
-			"output":    map[string]any{"refused": fmt.Sprintf("the Director replaced this manager in the review at seq %d", st.ReviewSeq)}})
-		return intent, result, err
-	}
 	req, _ := jcs.Marshal(map[string]any{"task": task, "context": context})
 	messages := []map[string]any{{"role": "system", "content": text}, {"role": "user", "content": string(req)}}
 	finish := func(outcome string, output any, call model.Call) (entry.Entry, error) {
@@ -228,12 +245,29 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 		if len(offered) == 0 {
 			opts = nil // nothing permitted: the model can only report
 		}
+		// Check a single fresh snapshot before the first model call and
+		// every subsequent step. A changed ID cannot reopen old authority.
+		latest, readErr := o.Store.CheckedAll()
+		now, ok, pe := approval.InForce(latest)
+		refusal := ""
+		switch replaced := replacementSince(latest, edition); {
+		case readErr != nil:
+			refusal = "manager standing unavailable"
+		case replaced >= 0:
+			refusal = fmt.Sprintf("replacement at seq %d requires new operating parameters", replaced)
+		case pe != nil || ok != paramsOK || ok && now.Seq != edition || m.Eligible != nil && (!ok || !m.Eligible(latest)):
+			refusal = "appointment or parameters changed"
+		}
+		if refusal != "" {
+			result, err = finish("failure", map[string]any{"refused": refusal}, nil)
+			return intent, result, err
+		}
 		call, cerr := m.Model.CompleteWith(messages, opts)
 		if cerr != nil {
 			if ce, ok := cerr.(*model.CallError); ok {
 				call = ce.Call
 			}
-			result, err = finish("failure", map[string]any{"error": cerr.Error(), "tool_calls": done}, call)
+			result, err = finish("failure", map[string]any{"error": "manager call failed", "tool_calls": done}, call)
 			return intent, result, err
 		}
 		msg := firstMessage(call["response"])
@@ -257,6 +291,10 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			argErr := json.Unmarshal([]byte(entry.Str(fn["arguments"])), &args)
 			in := map[string]any{"task_seq": taskSeq, "tool": name, "arguments_text": entry.Str(fn["arguments"]),
 				"tool_call_id": tcm["id"]}
+			auth, cited := entry.Int(args[approval.SeqArg])
+			if cited {
+				in[approval.SeqArg] = auth
+			}
 			cp, cpOK, cpErr := approval.InForce(o.Store.All())
 			limits, _ := cp.Permits(name)
 			paramErr := approval.Refusal(cp, cpOK, cpErr, name)
@@ -281,6 +319,8 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 			}
 			var res tools.Result
 			var runErr error
+			recorded, _ := ti["input"].(map[string]any)
+			called := false
 			switch {
 			case argErr != nil:
 				runErr = fmt.Errorf("arguments are not a JSON object: %v", argErr)
@@ -288,16 +328,30 @@ func (o *Office) ManagerTask(caller, task string, context map[string]any) (inten
 				runErr = fmt.Errorf("no such tool %q", name)
 			case paramErr != nil:
 				runErr = paramErr
+			case cited && recorded[approval.SeqArg] != float64(auth), !o.managerDelegationCurrent(taskSeq, ti):
+				runErr = errors.New("manager delegation unavailable, replaced or approval already spent")
 			default:
-				res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: entry.Str(ti["entry_sha256"]),
-					Limits: limits})
+				key := entry.Str(ti["entry_sha256"])
+				if runErr == nil {
+					called = true
+					res, runErr = ts.Run(tools.Call{Name: name, Args: args, IdempotencyKey: key, Limits: limits})
+				}
 			}
 			// Only send the public result. Anything the model receives can reappear in
 			// reasoning, reports, or later tool calls, all of which are public.
 			pubOut, _, openings := tools.WithholdOpen(res.Output)
 			outcome, output := "success", map[string]any{"result": pubOut}
 			if runErr != nil {
-				outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				switch {
+				case errors.Is(runErr, gateway.ErrUnknown):
+					outcome, output = "unknown", map[string]any{"error": gateway.ErrUnknown.Error()}
+				case !called || errors.Is(runErr, approval.ErrNotDispatched):
+					outcome, output = "failure", map[string]any{"error": runErr.Error(), "not_dispatched": true}
+				case op == "read":
+					outcome, output = "failure", map[string]any{"error": runErr.Error()}
+				default:
+					outcome, output = "unknown", map[string]any{"error": "unconfirmed tool outcome. Reconcile before any retry"}
+				}
 			}
 			tseq, _ := entry.Int(ti["seq"])
 			var amount any
@@ -413,4 +467,32 @@ func assistantTurn(msg map[string]any) map[string]any {
 		out["content"] = ""
 	}
 	return out
+}
+
+// A Manager can be replaced while the model is answering. Check the logged
+// task and the individual tool intent against the same current delegation.
+// The gateway rechecks its own authorization immediately before dispatch.
+func (o *Office) managerDelegationCurrent(taskSeq int, intent entry.Entry) bool {
+	rows, err := o.Store.CheckedAll()
+	if err != nil || taskSeq < 0 || taskSeq >= len(rows) {
+		return false
+	}
+	current, ok, err := approval.InForce(rows)
+	if err != nil || !ok || current.Seq >= taskSeq || replacementSince(rows, current.Seq) >= 0 {
+		return false
+	}
+	if o.Manager != nil && o.Manager.Eligible != nil && !o.Manager.Eligible(rows) {
+		return false
+	}
+	in, _ := intent["input"].(map[string]any)
+	task, _ := rows[taskSeq]["input"].(map[string]any)
+	params, _ := task["operating_parameters"].(map[string]any)
+	if _, id := managerTaskOf(rows, taskSeq); id == "" || rows[taskSeq]["action"] != ManagerTaskAction ||
+		in["parameters_seq"] != float64(current.Seq) || params["in_force"] != true || params["seq"] != float64(current.Seq) {
+		return false
+	}
+	if auth, cited := entry.Int(in[approval.SeqArg]); cited && intent["operation"] != "read" {
+		return approval.Used(rows, auth, entry.Str(in["tool"]), entry.Str(intent["entry_sha256"])) == nil
+	}
+	return true
 }

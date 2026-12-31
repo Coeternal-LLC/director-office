@@ -62,7 +62,7 @@ func (s *server) setUpGitHub(cfg config.Config, dc *dstack.Client) {
 	if dc.Available() && s.startupErr == "" {
 		seal, err := dc.GetKey(githubSealDomain, "ed25519")
 		if err != nil {
-			s.githubErr = "cannot derive the GitHub key seal in the TEE: " + err.Error()
+			s.githubErr = "GitHub key seal unavailable from TEE"
 		} else {
 			s.office.Guard.AddBytes(seal)
 			setup.Seal = seal
@@ -78,7 +78,7 @@ func (s *server) setUpGitHub(cfg config.Config, dc *dstack.Client) {
 		}
 		v, err := ghapp.NewVerifier(cfg.GitHubOIDCAud, rules)
 		if err != nil {
-			s.githubErr = "GitHub OIDC: " + err.Error()
+			s.githubErr = "GitHub OIDC failed"
 			log.Print(s.githubErr)
 		} else {
 			s.oidc = v
@@ -88,7 +88,7 @@ func (s *server) setUpGitHub(cfg config.Config, dc *dstack.Client) {
 	held, err := s.office.LoadGitHubApp()
 	switch {
 	case err != nil:
-		s.githubErr = "GitHub App: " + err.Error()
+		s.githubErr = "GitHub App failed"
 		log.Print(s.githubErr)
 	case held == nil && s.githubErr == "":
 		s.githubErr = "the office holds no GitHub App yet; create one at /github/app/setup"
@@ -121,7 +121,11 @@ func page(w http.ResponseWriter, status int, title, body string) {
 }
 
 // githubAppSetup serves the button that asks GitHub to create the office's App.
-func (s *server) githubAppSetup(w http.ResponseWriter, _ *http.Request) {
+func (s *server) githubAppSetup(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticate(r.Header.Get("Authorization")); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	set := s.office.GitHubSetup
 	switch {
 	case s.githubHeld != nil:
@@ -155,7 +159,7 @@ func (s *server) githubAppCallback(w http.ResponseWriter, r *http.Request) {
 	case refused != "":
 		page(w, http.StatusConflict, "GitHub App not taken", "<p>"+html.EscapeString(refused)+"</p>")
 	case err != nil:
-		page(w, http.StatusInternalServerError, "GitHub App", "<p>"+html.EscapeString(err.Error())+"</p>")
+		page(w, http.StatusInternalServerError, "GitHub App", "<p>Setup unconfirmed. Check the record and installation before retrying.</p>")
 	default:
 		s.githubHeld, s.githubErr = held, ""
 		s.githubAppStatus(w, result)
@@ -195,7 +199,7 @@ func (s *server) requester(r *http.Request) (string, bool) {
 	}
 	name, err := s.oidc.Verify(strings.TrimSpace(tok))
 	if err != nil {
-		log.Printf("GitHub OIDC refused: %v", err)
+		log.Print("GitHub OIDC refused")
 		return "", false
 	}
 	return name, true
@@ -211,7 +215,7 @@ func (s *server) githubGrants(w http.ResponseWriter, _ *http.Request) {
 }
 
 func readJSON(r *http.Request, v any) error {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 1<<16))
 	if err != nil {
 		return err
 	}
@@ -264,7 +268,7 @@ func (s *server) decisionReply(w http.ResponseWriter, intent, result map[string]
 	case refused != "":
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": refused})
 	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": "operation unconfirmed, check the record before retrying"})
 	default:
 		out, _ := result["output"].(map[string]any)
 		writeJSON(w, http.StatusOK, map[string]any{"intent_seq": intent["seq"], "result_seq": result["seq"],
@@ -297,7 +301,7 @@ func (s *server) issueToken(w http.ResponseWriter, r *http.Request) {
 	case refused != "":
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": refused})
 	case err != nil:
-		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "provider outcome unconfirmed"})
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"token": tok.Value, "expires_at": tok.ExpiresAt,

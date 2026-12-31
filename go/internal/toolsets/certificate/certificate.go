@@ -74,6 +74,16 @@ func (t *Toolset) Specs() []tools.Spec {
 }
 
 func (t *Toolset) Run(c tools.Call) (tools.Result, error) {
+	// This toolset has no external dispatch. Only a logged successful
+	// result creates or delists a product.
+	res, err := t.local(c)
+	if err != nil {
+		return tools.Result{}, fmt.Errorf("%w: %w", approval.ErrNotDispatched, err)
+	}
+	return res, nil
+}
+
+func (t *Toolset) local(c tools.Call) (tools.Result, error) {
 	if t.log == nil {
 		return tools.Result{}, fmt.Errorf("certificate: the company log is not available")
 	}

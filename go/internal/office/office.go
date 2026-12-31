@@ -18,6 +18,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/Coeternal-LLC/director-office/go/internal/directorbrowser"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/ghapp"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
@@ -34,15 +35,16 @@ type Model interface {
 }
 
 type Office struct {
-	CharterPath string
-	Model       Model
-	Store       *store.Store
-	Signer      *signing.Signer // nil outside a TEE: entries are then unsigned
-	Service     map[string]any  // version, app_id, compose_hash
-	Anchorer    *Anchorer       // nil: no anchoring (outside a TEE, or turned off)
-	Manager     *Manager        // nil: no manager configured
-	Auditor     Model           // the auditor when AuditSetup is nil; nil: the office's checks only
-	AuditSetup  AuditSetup      // nil: every audit uses Auditor, with no limits
+	DirectorPages *directorbrowser.Snapshot
+	CharterPath   string
+	Model         Model
+	Store         *store.Store
+	Signer        *signing.Signer // nil outside a TEE: entries are then unsigned
+	Service       map[string]any  // version, app_id, compose_hash
+	Anchorer      *Anchorer       // nil: no anchoring (outside a TEE, or turned off)
+	Manager       *Manager        // nil: no manager configured
+	Auditor       Model           // the auditor when AuditSetup is nil; nil: the office's checks only
+	AuditSetup    AuditSetup      // nil: every audit uses Auditor, with no limits
 	// Private: where entries' private files go, encrypted to the record's readers. nil: private
 	// values are withheld from entries and not kept anywhere.
 	Private *PrivateFiles
@@ -55,6 +57,8 @@ type Office struct {
 	// GitHubNames: who may hold GitHub token grants (callers and Actions OIDC rule names).
 	GitHubNames []string
 	mu          sync.Mutex // one entry at a time keeps the chain linear
+	managerMu   sync.Mutex // serialize Manager tasks without holding the Office writer lock
+	boardMu     sync.Mutex // select and decide one board review page at a time
 	// screen, when set, checks each finished entry before it is signed and stored. Set only while
 	// mu is held, by a public chat turn (see chat.go).
 	screen func(entry.Entry) error
@@ -92,10 +96,17 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 	for _, f := range entry.Fields {
 		e[f] = nil
 	}
-	prev := o.Store.Last()
+	prev, err := o.Store.CheckedLast()
+	if err != nil {
+		return nil, err
+	}
 	e["schema"], e["seq"] = entry.Schema, 0
 	if prev != nil {
-		e["seq"] = o.Store.Len()
+		n, ok := entry.Int(prev["seq"])
+		if !ok {
+			return nil, fmt.Errorf("invalid journal tip")
+		}
+		e["seq"] = n + 1
 		e["prev_entry_sha256"] = prev["entry_sha256"]
 	}
 	e["time"], e["recorded_at"], e["service"] = entry.Now(), entry.Now(), o.Service
@@ -111,6 +122,14 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 		return nil, err
 	}
 	pe := plain.(map[string]any)
+	// Bind the public, screened intent. External identifiers belong in its
+	// input or the result. The independent verifier checks the same value.
+	if pe["kind"] == "intent" && pe["input"] != nil {
+		pe["reference"], err = jcs.Hash(pe["input"])
+		if err != nil {
+			return nil, err
+		}
+	}
 	pe["entry_sha256"], pe["signatures"] = "", []any{}
 	if p := entry.CheckFields(pe); len(p) > 0 {
 		return nil, fmt.Errorf("refusing to write a malformed entry: %v", p)
@@ -120,25 +139,34 @@ func (o *Office) appendEntryP(fields map[string]any, part *private.Part) (entry.
 			return nil, err
 		}
 	}
-	if err := entry.Seal(pe, o.Signer); err != nil {
-		return nil, err
+	var pending string
+	if !part.Empty() && o.Private != nil {
+		draft, _ := o.Guard.Clean(private.File("company", pe, part))
+		pending, err = o.Private.Save("pending", draft.(entry.Entry))
+		if err != nil {
+			return nil, fmt.Errorf("cannot stage opening: %w", err)
+		}
 	}
-	if err := o.Store.Append(pe); err != nil {
-		return nil, err
+	if o.Store.Managed() {
+		pe, err = o.Store.Commit(pe)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := entry.Seal(pe, o.Signer); err != nil {
+			return nil, err
+		}
+		if err := o.Store.Append(pe); err != nil {
+			return nil, err
+		}
 	}
 	if !part.Empty() && o.Private != nil {
 		file, _ := o.Guard.Clean(private.File("company", pe, part))
-		ct, err := private.Seal(file.(map[string]any), o.Private.Recipients)
-		if err != nil {
-			return pe, fmt.Errorf("entry %v written, but its private file could not be sealed: %w", pe["seq"], err)
-		}
 		seq, _ := entry.Int(pe["seq"])
-		if err := os.MkdirAll(o.Private.Dir, 0o700); err != nil {
-			return pe, err
+		if err := o.Private.write(o.Private.Path(seq), file.(entry.Entry)); err != nil {
+			return pe, fmt.Errorf("entry %d committed, private opening pending: %w", seq, err)
 		}
-		if err := os.WriteFile(o.Private.Path(seq), ct, 0o600); err != nil {
-			return pe, fmt.Errorf("entry %v written, but its private file was not: %w", pe["seq"], err)
-		}
+		_ = os.Remove(pending)
 	}
 	return pe, nil
 }
@@ -268,11 +296,19 @@ func (o *Office) Decide(caller string, request map[string]any) (intent, result e
 		if strings.TrimSpace(entry.Str(out["content"])) == "" {
 			outcome, out["problem"] = "failure", "the provider responded, but the response holds no answer"
 		}
+		if response, ok := call["response"].(map[string]any); ok {
+			if choices, ok := response["choices"].([]any); ok && len(choices) > 0 {
+				first, _ := choices[0].(map[string]any)
+				if reason, ok := first["finish_reason"]; len(choices) != 1 || ok && reason != "stop" {
+					outcome, out["problem"] = "failure", "incomplete or ambiguous response"
+				}
+			}
+		}
 		output = out
 	case *model.CallError:
 		call = ce.Call
 	default:
-		call = model.Call{"error": err.Error()}
+		call = model.Call{"error": "decision unavailable"}
 	}
 	ref2 := call["receipt_id"]
 	if ref2 == nil {

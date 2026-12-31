@@ -1,8 +1,7 @@
 package collect
 
 import (
-	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
@@ -10,7 +9,20 @@ import (
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
+	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 )
+
+// Recheck the preceding ten minutes for late vendor indexing. The previous
+// cursor stores IDs, so the overlap does not inflate reported activity.
+const overlap = 10 * time.Minute
+
+func terminal(status string) bool {
+	switch strings.ToLower(status) {
+	case "completed", "succeeded", "failed", "cancelled", "canceled":
+		return true
+	}
+	return false
+}
 
 // Phala collects the office's own CVM from Phala Cloud's API: its details and settings as Phala
 // reports them, and its operations log (compose updates, power on/off, resizes, who triggered
@@ -18,20 +30,20 @@ import (
 type Phala struct {
 	Base   string // https://cloud-api.phala.com/api/v1
 	Key    string
-	Header string // auth header name; X-API-Key unless set
+	Header string // X-API-Key (default), case insensitive
 	CVMs   []string
 	HTTP   *http.Client
 }
 
 func (p *Phala) Name() string   { return "phala" }
 func (p *Phala) System() string { return "Phala Cloud" }
-func (p *Phala) Host() string   { u, _ := url.Parse(p.Base); return u.Host }
+func (p *Phala) Host() string   { return host(p.Base) }
 func (p *Phala) Gaps() []string {
 	return []string{
 		"a workspace-wide audit log (sign-ins, members, API keys created or revoked): Phala's API documents none",
 		"credit balance and billing: Phala's API documents no endpoint for them; balance snapshots wait until it does",
 		"dashboard actions that are not CVM operations, such as editing a deploy draft that is never applied",
-		"operations from before Phala started recording correlation ids (early 2024)",
+		"Operations first reported more than ten minutes late may be absent. Previously observed nonterminal operations are revisited for up to 30 days.",
 	}
 }
 
@@ -47,198 +59,165 @@ func (p *Phala) auth() http.Header {
 func (p *Phala) Collect(cursor any) (*Record, error) {
 	c, _ := cursor.(map[string]any)
 	rec := &Record{Source: p.Name(), System: p.System(), Summary: map[string]any{}}
-	next := map[string]any{}
+	if (!LocalFixture(p.Base) && !endpoint(p.Base, "cloud-api.phala.com", "/api/v1")) ||
+		(p.Header != "" && !strings.EqualFold(p.Header, "X-API-Key")) || len(p.CVMs) == 0 {
+		return rec, errors.New("invalid Phala scope")
+	}
+	for _, id := range p.CVMs {
+		if !component(id) {
+			return rec, errors.New("invalid machine identifier")
+		}
+	}
+	recent := map[string]any{}
+	next := map[string]any{"_recent": recent}
+	rec.limit(40, 16<<20, 45*time.Second)
 	base := strings.TrimRight(p.Base, "/")
 	for _, id := range p.CVMs {
-		r, err := Get(p.HTTP, base+"/cvms/"+url.PathEscape(id), p.auth())
+		path := base + "/cvms/" + url.PathEscape(id)
+		r, err := rec.fetch(p.HTTP, path, p.auth())
 		if err != nil {
 			return rec, err
 		}
-		rec.Responses = append(rec.Responses, r)
-		if !CertainOK(r) {
-			return rec, Errorf(r)
+		cvm := object(r.data())
+		if !isString(cvm["status"]) {
+			return rec, errors.New("missing machine status")
 		}
-		var cvm map[string]any
-		json.Unmarshal(r.Body, &cvm)
 		since := entry.Str(c[id])
 		if since == "" {
 			since = time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
 		}
-		var ops []map[string]any
+		head, err := time.Parse(time.RFC3339, since)
+		if err != nil {
+			return rec, errors.New("invalid operations cursor")
+		}
+		prior := object(object(c["_recent"])[id])
+		floor := head.Add(-overlap)
+		for _, v := range prior {
+			old := object(v)
+			at, err := time.Parse(time.RFC3339, entry.Str(old["at"]))
+			if err != nil {
+				return rec, errors.New("invalid operation boundary")
+			}
+			if !terminal(entry.Str(old["status"])) && at.Before(floor) {
+				floor = at
+			}
+		}
+		since = floor.Add(-time.Second).UTC().Format(time.RFC3339)
+		type observed struct {
+			at  time.Time
+			op  map[string]any
+			key string
+		}
+		var ops []observed
+		seen := map[string]bool{}
 		cur := ""
-		for page := 0; page < 10; page++ {
+		pages := map[string]bool{}
+		for range 10 {
 			q := url.Values{"limit": {"200"}, "start_time": {since}}
 			if cur != "" {
 				q.Set("cursor", cur)
 			}
-			or, err := Get(p.HTTP, base+"/cvms/"+url.PathEscape(id)+"/operations?"+q.Encode(), p.auth())
+			response, err := rec.fetch(p.HTTP, path+"/operations?"+q.Encode(), p.auth())
 			if err != nil {
 				return rec, err
 			}
-			rec.Responses = append(rec.Responses, or)
-			if !CertainOK(or) {
-				return rec, Errorf(or)
+			out := object(response.data())
+			items, ok := out["items"].([]any)
+			if !ok {
+				return rec, errors.New("missing operations")
 			}
-			var out struct {
-				Items      []map[string]any `json:"items"`
-				NextCursor *string          `json:"next_cursor"`
-			}
-			json.Unmarshal(or.Body, &out)
-			for _, it := range out.Items {
-				if entry.Str(it["started_at"]) > since {
-					ops = append(ops, it)
+			for _, item := range items {
+				op := object(item)
+				started := entry.Str(op["started_at"])
+				at, err := time.Parse(time.RFC3339, started)
+				if err != nil || !isString(op["operation_type"]) || entry.Str(op["status"]) == "" {
+					return rec, errors.New("invalid operation")
 				}
+				if at.Before(floor) {
+					continue
+				}
+				key := entry.Str(op["correlation_id"])
+				if key == "" {
+					return rec, errors.New("operation missing correlation ID")
+				}
+				if seen[key] {
+					return rec, errors.New("duplicate operation identifier")
+				}
+				seen[key] = true
+				if at.After(head) {
+					head = at
+				}
+				ops = append(ops, observed{at, op, key})
 			}
-			if out.NextCursor == nil || *out.NextCursor == "" {
+			if v := out["next_cursor"]; v != nil && !isString(v) {
+				return rec, errors.New("invalid operations cursor")
+			}
+			cur = entry.Str(out["next_cursor"])
+			if cur == "" {
 				break
 			}
-			cur = *out.NextCursor
+			if pages[cur] {
+				return rec, errors.New("repeated operations cursor")
+			}
+			pages[cur] = true
 		}
-		sort.SliceStable(ops, func(a, b int) bool { return entry.Str(ops[a]["started_at"]) < entry.Str(ops[b]["started_at"]) })
-		next[id] = since
-		var list []any
-		for _, o := range ops {
-			next[id] = entry.Str(o["started_at"])
-			list = append(list, map[string]any{"operation_type": o["operation_type"], "status": o["status"],
-				"started_at": o["started_at"], "compose_hash": o["compose_hash"], "correlation_id": o["correlation_id"]})
+		if cur != "" {
+			return rec, errors.New("incomplete operations pages")
 		}
-		if list == nil {
-			list = []any{}
+		sort.SliceStable(ops, func(a, b int) bool { return ops[a].at.Before(ops[b].at) })
+		next[id] = head.UTC().Format(time.RFC3339Nano)
+		list := []any{}
+		window := map[string]any{}
+		bound := head.Add(-overlap)
+		for _, item := range ops {
+			if !terminal(entry.Str(item.op["status"])) && item.at.Before(bound) {
+				if item.at.Before(head.Add(-30 * 24 * time.Hour)) {
+					rec.Issues = append(rec.Issues, "old operation unresolved")
+					continue
+				}
+				bound = item.at
+			}
 		}
+		for k, v := range prior {
+			if !seen[k] && !terminal(entry.Str(object(v)["status"])) {
+				rec.Issues = append(rec.Issues, "pending operation no longer listed")
+				at, _ := time.Parse(time.RFC3339, entry.Str(object(v)["at"]))
+				if !at.Before(head.Add(-30 * 24 * time.Hour)) {
+					window[k] = v
+					if at.Before(bound) {
+						bound = at
+					}
+				}
+			}
+		}
+		// A page can temporarily omit an operation. Preserve observed
+		// terminal IDs inside the overlap until they age out.
+		for k, v := range prior {
+			at, _ := time.Parse(time.RFC3339, entry.Str(object(v)["at"]))
+			if !at.Before(bound) {
+				window[k] = v
+			}
+		}
+		for _, item := range ops {
+			op := item.op
+			stamp := item.at.UTC().Format(time.RFC3339Nano)
+			old := object(prior[item.key])
+			if old != nil && old["at"] != stamp {
+				return rec, errors.New("operation identity changed")
+			}
+			if old == nil || old["status"] != op["status"] {
+				list = append(list, fields(op, "operation_type", "status", "started_at", "compose_hash", "correlation_id"))
+			}
+			if !item.at.Before(bound) {
+				window[item.key] = map[string]any{"at": stamp, "status": op["status"]}
+			}
+		}
+		if len(window) > 2000 {
+			return rec, errors.New("too many outstanding operations")
+		}
+		recent[id] = window
 		rec.Summary[id] = map[string]any{"status": cvm["status"], "compose_hash": firstOf(cvm, "compose_hash", "app_compose_hash"),
-			"operations": list}
-	}
-	rec.Cursor = next
-	return rec, nil
-}
-
-// GitHub collects what the org's repos say about who can change them: deploy keys, branch
-// protection, the names of Actions secrets (never values), and Actions runs, each run's log
-// archive kept before GitHub expires it.
-type GitHub struct {
-	Base  string // https://api.github.com
-	Token string // fine-grained, read-only: Administration, Secrets (names), Actions, Metadata
-	Org   string
-	Repos []string
-	HTTP  *http.Client
-	// MaxLogs caps how many run log archives one run downloads.
-	MaxLogs int
-}
-
-func (g *GitHub) Name() string   { return "github" }
-func (g *GitHub) System() string { return "GitHub" }
-func (g *GitHub) Host() string   { u, _ := url.Parse(g.Base); return u.Host }
-func (g *GitHub) Gaps() []string {
-	return []string{
-		"the organization audit log (member and permission changes, settings, sign-ins): GitHub serves it by API only on Enterprise plans; a 403 or 404 here records that",
-		"secret values and when they were last read: GitHub shows names and update times only",
-		"web sign-ins and sessions of the people with access",
-	}
-}
-
-func (g *GitHub) get(path string) (*Response, error) {
-	return Get(g.HTTP, strings.TrimRight(g.Base, "/")+path, http.Header{"Authorization": {"Bearer " + g.Token},
-		"Accept": {"application/vnd.github+json"}, "X-GitHub-Api-Version": {"2022-11-28"}})
-}
-
-// Collect snapshots each repo's keys, protection and secret names, lists Actions runs created
-// since the cursor and keeps their log archives, and tries the org audit log.
-func (g *GitHub) Collect(cursor any) (*Record, error) {
-	c, _ := cursor.(map[string]any)
-	rec := &Record{Source: g.Name(), System: g.System(), Summary: map[string]any{}}
-	next := map[string]any{}
-	logs := 0
-	for _, repo := range g.Repos {
-		sum := map[string]any{}
-		for _, part := range []struct{ name, path string }{{"deploy_keys", "/keys"},
-			{"protection", "/branches/main/protection"}, {"secret_names", "/actions/secrets"}} {
-			r, err := g.get("/repos/" + repo + part.path)
-			if err != nil {
-				return rec, err
-			}
-			rec.Responses = append(rec.Responses, r)
-			s, _ := entry.Int(r.Evidence["http_status"])
-			switch {
-			case s == http.StatusNotFound && part.name == "protection":
-				sum[part.name] = "none"
-			case !CertainOK(r):
-				sum[part.name] = fmt.Sprintf("HTTP %d", s)
-			case part.name == "deploy_keys":
-				var keys []map[string]any
-				json.Unmarshal(r.Body, &keys)
-				var ks []any
-				for _, k := range keys {
-					ks = append(ks, map[string]any{"id": k["id"], "title": k["title"], "read_only": k["read_only"],
-						"created_at": k["created_at"]})
-				}
-				sum[part.name] = ks
-			case part.name == "secret_names":
-				var out struct {
-					Secrets []map[string]any `json:"secrets"`
-				}
-				json.Unmarshal(r.Body, &out)
-				var ns []any
-				for _, sct := range out.Secrets {
-					ns = append(ns, map[string]any{"name": sct["name"], "updated_at": sct["updated_at"]})
-				}
-				sum[part.name] = ns
-			default:
-				sum[part.name] = "set"
-			}
-		}
-		since := entry.Str(c[repo])
-		if since == "" {
-			since = time.Now().Add(-80 * 24 * time.Hour).UTC().Format(time.RFC3339) // GitHub keeps logs 90 days
-		}
-		r, err := g.get("/repos/" + repo + "/actions/runs?" + url.Values{"per_page": {"100"},
-			"created": {">" + since}}.Encode())
-		if err != nil {
-			return rec, err
-		}
-		rec.Responses = append(rec.Responses, r)
-		next[repo] = since
-		var runs struct {
-			Runs []map[string]any `json:"workflow_runs"`
-		}
-		if CertainOK(r) {
-			json.Unmarshal(r.Body, &runs)
-		}
-		sort.SliceStable(runs.Runs, func(a, b int) bool {
-			return entry.Str(runs.Runs[a]["created_at"]) < entry.Str(runs.Runs[b]["created_at"])
-		})
-		var rs []any
-		for _, run := range runs.Runs {
-			if run["status"] != "completed" {
-				break // later runs wait until this one finishes, so the cursor never skips one
-			}
-			if g.MaxLogs > 0 && logs >= g.MaxLogs {
-				break
-			}
-			id, _ := entry.Int(run["id"])
-			lr, err := g.get(fmt.Sprintf("/repos/%s/actions/runs/%d/logs", repo, id))
-			if err != nil {
-				return rec, err
-			}
-			rec.Responses = append(rec.Responses, lr)
-			logs++
-			rs = append(rs, map[string]any{"id": run["id"], "workflow": run["name"], "event": run["event"],
-				"head_sha": run["head_sha"], "conclusion": run["conclusion"], "created_at": run["created_at"],
-				"log_archive_sha256": lr.Evidence["response_sha256"]})
-			next[repo] = entry.Str(run["created_at"])
-		}
-		if rs == nil {
-			rs = []any{}
-		}
-		sum["runs"] = rs
-		rec.Summary[repo] = sum
-	}
-	if g.Org != "" {
-		r, err := g.get("/orgs/" + g.Org + "/audit-log?per_page=100")
-		if err == nil {
-			rec.Responses = append(rec.Responses, r)
-			s, _ := entry.Int(r.Evidence["http_status"])
-			rec.Summary["org_audit_log"] = fmt.Sprintf("HTTP %d", s)
-		}
+			"operations": list, "settings": fields(cvm, "vcpu", "memory", "disk_size", "enabled_ssh_access", "public_sysinfo", "public_logs", "managed_env")}
 	}
 	rec.Cursor = next
 	return rec, nil
@@ -255,10 +234,12 @@ type Cloudflare struct {
 
 func (cf *Cloudflare) Name() string   { return "cloudflare" }
 func (cf *Cloudflare) System() string { return "Cloudflare" }
-func (cf *Cloudflare) Host() string   { u, _ := url.Parse(cf.Base); return u.Host }
+func (cf *Cloudflare) Host() string   { return host(cf.Base) }
 func (cf *Cloudflare) Gaps() []string {
 	return []string{
 		"what the Worker did when it ran (dispatch results): those are in Workers logs, not the audit log, and in the GitHub runs it started",
+		"Audit records first visible more than ten minutes late can be absent. Older cursors without IDs receive a one-second transition overlap.",
+		"Large audit ranges are retried in smaller slices. Dense slices can shorten the overlap. A single over-budget second cannot be certified.",
 		"changes older than the audit log's retention (about 30 days on this plan) when first collected",
 	}
 }
@@ -270,34 +251,140 @@ func (cf *Cloudflare) Collect(cursor any) (*Record, error) {
 	if since == "" {
 		since = time.Now().Add(-29 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	}
-	before := time.Now().UTC().Format(time.RFC3339)
 	rec := &Record{Source: cf.Name(), System: cf.System()}
+	if !component(cf.Account) || (!LocalFixture(cf.Base) && !endpoint(cf.Base, "api.cloudflare.com", "/client/v4")) {
+		return rec, errors.New("invalid Cloudflare scope")
+	}
+	from, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		return rec, errors.New("invalid audit timestamp")
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	until := now
+	if hint := c["before"]; hint != nil {
+		until, err = time.Parse(time.RFC3339, entry.Str(hint))
+		if err != nil || !until.After(from) || until.After(now) {
+			return rec, errors.New("invalid audit retry interval")
+		}
+	}
+	if from.After(until) {
+		return rec, errors.New("audit clock moved backwards")
+	}
+	// A legacy cursor has no ID history. Preserve its inclusive edge.
+	old := object(c["recent"])
+	normal := from.Add(-overlap - time.Second)
+	begin := normal
+	if old == nil {
+		begin = from.Add(-time.Second)
+	}
+	if floor := c["floor"]; floor != nil {
+		t, err := time.Parse(time.RFC3339, entry.Str(floor))
+		if err != nil || !t.Before(from) {
+			return rec, errors.New("invalid audit overlap")
+		}
+		if t.After(begin) {
+			begin = t
+		}
+	}
+	since = begin.UTC().Format(time.RFC3339)
+	before := until.Format(time.RFC3339)
+	// Retain partial fetch evidence, but neither count rows nor move
+	// the coverage boundary until every page in a slice is verified.
+	split := func() (*Record, error) {
+		mid := from.Add(until.Sub(from) / 2).Truncate(time.Second)
+		if len(rec.Issues) > 0 || !mid.After(from) {
+			return rec, errors.New("audit slice cannot be subdivided")
+		}
+		next := map[string]any{"since": from.UTC().Format(time.RFC3339), "before": mid.UTC().Format(time.RFC3339)}
+		if old != nil {
+			next["recent"] = old
+		}
+		if mid.Sub(from) < overlap {
+			next["floor"] = from.Add(-time.Second).UTC().Format(time.RFC3339)
+		} else if begin.After(normal) {
+			next["floor"] = since
+		}
+		rec.Cursor = next
+		rec.Issues = append(rec.Issues, "audit budget reached, retrying a shorter slice")
+		return rec, nil
+	}
+	recent := map[string]any{}
+	for k, v := range old {
+		stamp, err := time.Parse(time.RFC3339, entry.Str(v))
+		if err != nil {
+			return rec, errors.New("invalid audit boundary")
+		}
+		if !stamp.Before(until.Add(-overlap - time.Second)) {
+			recent[k] = v
+		}
+	}
+	seen := map[string]bool{}
+	rec.limit(20, 16<<20, 45*time.Second)
 	auth := http.Header{"Authorization": {"Bearer " + cf.Token}}
+	path := strings.TrimRight(cf.Base, "/") + "/accounts/" + cf.Account + "/logs/audit"
 	var items []map[string]any
 	cur := ""
-	for page := 0; page < 20; page++ {
+	pages := map[string]bool{}
+	for range 20 {
 		q := url.Values{"since": {since}, "before": {before}, "direction": {"asc"}, "limit": {"1000"}}
 		if cur != "" {
 			q.Set("cursor", cur)
 		}
-		r, err := Get(cf.HTTP, strings.TrimRight(cf.Base, "/")+"/accounts/"+cf.Account+"/logs/audit?"+q.Encode(), auth)
+		r, err := rec.fetch(cf.HTTP, path+"?"+q.Encode(), auth)
 		if err != nil {
+			if errors.Is(err, exhausted) || !time.Now().Before(rec.budget.deadline) || r != nil && r.Evidence["truncated"] == true {
+				return split()
+			}
 			return rec, err
 		}
-		rec.Responses = append(rec.Responses, r)
-		if !CertainOK(r) {
-			return rec, Errorf(r)
+		out := object(r.data())
+		info := object(out["result_info"])
+		if success, ok := out["success"]; (ok && success != true) || info == nil || (info["cursor"] != nil && !isString(info["cursor"])) {
+			return rec, errors.New("invalid audit response")
 		}
-		var out struct {
-			Result     []map[string]any `json:"result"`
-			ResultInfo map[string]any   `json:"result_info"`
+		batch, ok := out["result"].([]any)
+		if !ok {
+			return rec, errors.New("missing audit records")
 		}
-		json.Unmarshal(r.Body, &out)
-		items = append(items, out.Result...)
-		cur = entry.Str(out.ResultInfo["cursor"])
-		if cur == "" || len(out.Result) == 0 {
+		for _, v := range batch {
+			item := object(v)
+			act := object(item["action"])
+			if !isString(act["type"]) || !isString(act["time"]) {
+				return rec, errors.New("malformed audit record")
+			}
+			key := entry.Str(item["id"])
+			if key == "" {
+				key, _ = jcs.Hash(item)
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			when, err := time.Parse(time.RFC3339, entry.Str(act["time"]))
+			if err != nil {
+				rec.Issues = append(rec.Issues, "unverified audit timestamp")
+				when = until
+			} else if when.Before(begin) || when.After(until) {
+				return rec, errors.New("audit record outside requested interval")
+			}
+			if !when.Before(until.Add(-overlap - time.Second)) {
+				recent[key] = when.UTC().Format(time.RFC3339Nano)
+			}
+			if old[key] == nil {
+				items = append(items, item)
+			}
+		}
+		cur = entry.Str(info["cursor"])
+		if cur == "" {
 			break
 		}
+		if len(batch) == 0 || pages[cur] {
+			return rec, errors.New("empty or repeated audit page")
+		}
+		pages[cur] = true
+	}
+	if cur != "" {
+		return split()
 	}
 	byType := map[string]any{}
 	var changes []any
@@ -317,8 +404,37 @@ func (cf *Cloudflare) Collect(cursor any) (*Record, error) {
 	if changes == nil {
 		changes = []any{}
 	}
+	next := map[string]any{"since": before, "recent": recent}
+	// If retaining ten minutes of IDs is too expensive, retain the last
+	// second and widen the overlap again as that boundary ages out.
+	if len(recent) > 4000 {
+		begin = until.Add(-time.Second)
+		for id, stamp := range recent {
+			when, _ := time.Parse(time.RFC3339, entry.Str(stamp))
+			if when.Before(begin) {
+				delete(recent, id)
+			}
+		}
+		if len(recent) > 4000 {
+			return split()
+		}
+	}
+	if begin.After(until.Add(-overlap - time.Second)) {
+		next["floor"] = begin.UTC().Format(time.RFC3339)
+	}
+	if next["floor"] != nil || c["floor"] != nil {
+		rec.Issues = append(rec.Issues, "reduced audit overlap")
+	}
+	if until.Before(now) {
+		rec.Issues = append(rec.Issues, "historical audit catch-up incomplete")
+		// Grow again after a busy stretch so a tiny slice need not
+		// become the maximum progress on every subsequent poll.
+		if end := until.Add(2 * until.Sub(from)); end.Before(now) {
+			next["before"] = end.UTC().Format(time.RFC3339)
+		}
+	}
 	rec.Summary = map[string]any{"count": float64(len(items)), "by_product_and_type": byType, "changes": changes}
-	rec.Cursor = map[string]any{"since": before}
+	rec.Cursor = next
 	return rec, nil
 }
 

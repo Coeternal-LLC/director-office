@@ -336,3 +336,20 @@ func TestEntityCapacityChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryPinAndInvalidTime(t *testing.T) {
+	es, _ := good(t)
+	for _, e := range es {
+		if _, _, _, ok := RegistryChange(e); ok {
+			if !MatchesRoot(es, entry.Str(e["entry_sha256"])) || MatchesRoot(es, strings.Repeat("0", 64)) {
+				t.Fatal("unbound registry")
+			}
+			e["recorded_at"] = "bad"
+			if SignedByOperator(es, e) || len(Verify(es, true)) == 0 {
+				t.Fatal("invalid registry accepted")
+			}
+			return
+		}
+	}
+	t.Fatal("no root")
+}

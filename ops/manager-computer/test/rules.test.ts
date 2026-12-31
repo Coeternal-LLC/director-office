@@ -8,13 +8,15 @@ const allow = ["registry.npmjs.org", "*.npmjs.org", "github.com"];
 test("allowlisted hosts are fetched, others refused", () => {
   assert.equal(decide(allow, new URL("https://registry.npmjs.org/wrangler"), "GET").action, "fetch");
   assert.equal(decide(allow, new URL("https://x.npmjs.org/"), "GET").action, "fetch");
+  assert.equal(decide(allow, new URL("https://github.com/"), "POST").action, "deny");
+  assert.equal(decide(allow, new URL("https://github.com:9999/"), "GET").action, "deny");
   assert.equal(decide(allow, new URL("https://npmjs.org/"), "GET").action, "deny");
   assert.equal(decide(allow, new URL("https://evil.example/"), "POST").action, "deny");
   assert.equal(decide(allow, new URL("https://github.com.evil.example/"), "GET").action, "deny");
 });
 
-test("the Cloudflare API gets credentials, except token and member APIs", () => {
-  assert.equal(decide([], new URL("https://api.cloudflare.com/client/v4/accounts/a/workers/scripts"), "PUT").action, "cloudflare");
+test("the Cloudflare API stays closed even if mistakenly on the allowlist", () => {
+  assert.equal(decide(["*"], new URL("https://api.cloudflare.com/client/v4/accounts/a/workers/scripts"), "GET").action, "deny");
   for (const p of ["/client/v4/accounts/a/tokens", "/client/v4/user/tokens/x", "/client/v4/accounts/a/members", "/client/v4/memberships"]) {
     assert.equal(decide([], new URL("https://api.cloudflare.com" + p), "GET").action, "deny", p);
   }
@@ -65,4 +67,15 @@ test("step keys are intent hashes", () => {
   assert.equal(validStepKey("a".repeat(64)), true);
   assert.equal(validStepKey("A".repeat(64)), false);
   assert.equal(validStepKey("a".repeat(63)), false);
+});
+
+test("cancelled, stalled and unarchived responses cannot count as complete",async()=>{
+  const {finishRecord}=await import("../src/rules.ts");
+  const completed: boolean[]=[];
+  const save=async (_:unknown,ok:boolean)=>{completed.push(ok)};
+  await finishRecord(Promise.resolve("test"),save,10);
+  await finishRecord(Promise.reject(new Error("cancelled")),save,10);
+  await finishRecord(new Promise(()=>{}),save,10);
+  await finishRecord(Promise.resolve("lost"),async()=>{throw new Error("archive failed")},10);
+  assert.deepEqual(completed,[true,false,false]);
 });

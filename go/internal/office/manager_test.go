@@ -58,7 +58,7 @@ func (b *fakeBank) Run(c tools.Call) (tools.Result, error) {
 	case "transfer":
 		amt, _ := tools.Int(c.Args, "amount_cents")
 		if amt < 1 || amt > 10000 {
-			return tools.Result{}, fmt.Errorf("amount_cents must be 1 to 10000")
+			return tools.Result{}, fmt.Errorf("%w: amount_cents must be 1 to 10000", approval.ErrNotDispatched)
 		}
 		if !b.idem[c.IdempotencyKey] {
 			b.idem[c.IdempotencyKey] = true
@@ -206,10 +206,11 @@ func TestManagerTaskAndReview(t *testing.T) {
 	if err != nil || res["outcome"] != "failure" || res["output"].(map[string]any)["refused"] == nil {
 		t.Fatalf("replaced manager not refused: %v %v", err, res["output"])
 	}
-	// A different brief is a different manager, which may work again.
+	// The replacement names only the original manager. The whole edition
+	// remains suspended, as checked separately in the board tests.
 	os.WriteFile(o.Manager.BriefPath, []byte("A new brief."), 0o644)
 	if id2, _ := o.Manager.ID(); id2 == id || o.Standing(id2).Replaced {
-		t.Fatal("new manager should have a new id and good standing")
+		t.Fatal("the replacement should name the original manager")
 	}
 	if p := entry.VerifyChain(o.Store.All(), false); len(p) > 0 {
 		t.Fatal(p)
@@ -474,5 +475,39 @@ func TestManagerModelFromParameters(t *testing.T) {
 	m, err := o.CurrentManager()
 	if err != nil || m.MaxSteps != 1 || len(ids) < 1 || ids[len(ids)-1] != "vendor/m1" {
 		t.Fatalf("steps %v ids %v err %v", m, ids, err)
+	}
+}
+
+type lostTransfer struct{ *fakeBank }
+
+func (b lostTransfer) Run(c tools.Call) (tools.Result, error) {
+	if _, err := b.fakeBank.Run(c); err != nil {
+		return tools.Result{}, err
+	}
+	return tools.Result{}, fmt.Errorf("timeout after synthetic transfer (private detail)")
+}
+
+func TestManagerTimeoutSpendsCitation(t *testing.T) {
+	const args = `{"authorization_seq":1,"amount_cents":5,"from_account_id":"account_ops","to_account_id":"account_res"}`
+	o, bank, seen := newManagerOffice(t, []map[string]any{
+		{"role": "assistant", "tool_calls": []any{toolCall("a", "transfer", args), toolCall("b", "transfer", args)}},
+		{"role": "assistant", "content": "finished"},
+	})
+	o.Manager.Toolsets = []tools.Toolset{lostTransfer{bank}}
+	if _, _, err := o.ManagerTask("test", "mock", nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range o.Store.All() {
+		if e["action"] == managerToolPrefix+"transfer" && e["kind"] == "result" {
+			got = append(got, entry.Str(e["outcome"]))
+		}
+	}
+	raw, _ := json.Marshal(seen)
+	if len(bank.transfers) != 1 || strings.Join(got, ",") != "unknown,failure" || strings.Contains(string(raw), "private detail") {
+		t.Fatalf("transfers %d, outcomes %v", len(bank.transfers), got)
+	}
+	if err := approval.Used(o.Store.All(), 1, "other", ""); err == nil {
+		t.Fatal("cross-tool reuse")
 	}
 }
