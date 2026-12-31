@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Coeternal-LLC/director-office/go/internal/config"
+	"github.com/Coeternal-LLC/director-office/go/internal/core"
 	"github.com/Coeternal-LLC/director-office/go/internal/entry"
 	"github.com/Coeternal-LLC/director-office/go/internal/jcs"
 	"github.com/Coeternal-LLC/director-office/go/internal/mirror"
@@ -444,5 +445,29 @@ func TestCannotReopenSignedLogWithoutSigner(t *testing.T) {
 	if unsigned, err := newServer(cfg); err == nil {
 		unsigned.close()
 		t.Fatal("signed journal reopened unsigned")
+	}
+}
+
+func TestReadOnlyScheduleVerifiesSignedPrefix(t *testing.T) {
+	socket, _ := fakeDstack(t)
+	s, _ := start(t, testConfig(t, t.TempDir(), socket, fakeModel(t)))
+	seed := map[string]any{"obligations": []any{map[string]any{
+		"id": "example", "entity": "spirit", "title": "Review sample", "owner": "manager", "due": "2027-01-01", "source": "Fixture schedule", "proof": "Test receipt",
+	}}}
+	rows, err := s.office.Store.CheckedAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := rows[0]["entry_sha256"]
+	view, err := core.Calendar(seed, "2027-01-01", rows)
+	if err != nil || view["log_head"] != head {
+		t.Fatalf("signed inspection: %v %v", view, err)
+	}
+	rows[0]["action"] = "substituted"
+	if _, err = core.Calendar(seed, "2027-01-01", rows); err == nil {
+		t.Fatal("modified history accepted")
+	}
+	if s.office.Store.Len() != 1 || s.office.Store.Last()["entry_sha256"] != head {
+		t.Fatal("read-only inspection changed the Office")
 	}
 }

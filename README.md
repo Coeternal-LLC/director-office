@@ -14,7 +14,7 @@ make test
 make check-gateway CADDY=/absolute/path/to/caddy
 ```
 
-`target/bin/` contains `director-office`, its sibling `office-core` and the independent Go `verify` command. Set `OFFICE_CORE` to an absolute path if you keep the pair in different directories. For manual `go test ./...` runs, build the pair first and set `OFFICE_CORE="$PWD/target/bin/office-core"`.
+`target/bin/` contains `director-office`, its sibling `office-core`, the Go verifier and the [offline review tools](docs/porting/README.md). Set `OFFICE_CORE` to an absolute path if you keep the pair in different directories. For manual `go test ./...` runs, build the pair first and set `OFFICE_CORE="$PWD/target/bin/office-core"`.
 
 The gateway checks use Python 3 and stock Caddy 2.11.9. They create temporary local services for the model, dstack and supplier and use synthetic credentials. They cover concurrent approval use, a dropped response, restart, withdrawal and expiry. They do not publish a product or place an order. See the [branch index](docs/branch-index.md) and [core limits](rust/README.md#limits) before reviewing a deployment.
 

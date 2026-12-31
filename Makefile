@@ -10,7 +10,7 @@ build: core
 	mkdir -p "$(BIN)"
 	cp "$(CORE)" "$(BIN)/office-core"
 	go build -trimpath -o "$(BIN)/director-office" ./cmd/director-office
-	go build -trimpath -o "$(BIN)/verify" ./cmd/verify
+	go build -trimpath -o "$(BIN)/" ./cmd/verify ./cmd/deadlines ./cmd/support-draft ./cmd/grant-check
 
 core:
 	cargo build $(CARGO_FLAGS)
