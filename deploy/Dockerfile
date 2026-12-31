@@ -32,12 +32,16 @@ RUN set -eu; mkdir /out; \
 COPY rust/Cargo.lock rust/Cargo.toml ./
 COPY rust/src/ src/
 RUN cargo fetch --locked --target x86_64-unknown-linux-musl
+# age embeds translation file metadata. Give rust-embed the same epoch
+# as the image exporter so a fresh Cargo extraction cannot change it.
+ARG SOURCE_DATE_EPOCH=0
 ENV CARGO_INCREMENTAL=0 TZ=UTC LC_ALL=C \
     CC_x86_64_unknown_linux_musl=musl-gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
 RUN --network=none set -eu; \
     cargo rustc --release --locked --offline --bin office-core --target x86_64-unknown-linux-musl \
       -- -C link-arg=-Wl,--no-dynamic-linker; \
     cp target/x86_64-unknown-linux-musl/release/office-core /out/; \
+    sha256sum /out/office-core; \
     for bin in office-core caddy; do \
       readelf -l /out/"$bin" >/headers; readelf -d /out/"$bin" >/dynamic; \
       if grep -q INTERP /headers || grep -q NEEDED /dynamic; then exit 1; fi; \

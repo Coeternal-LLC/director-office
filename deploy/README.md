@@ -27,8 +27,14 @@ docker buildx build --no-cache --provenance=false --sbom=false -f deploy/Dockerf
 mkdir image && tar -xf image.tar -C image && jq -r '.manifests[0].digest' image/index.json
 ```
 
-CI builds every change twice from scratch and fails if the digests differ, and fails if the
-pushed digest differs from the rebuilt one.
+Keep `SOURCE_DATE_EPOCH` exported. Buildx uses it for image metadata and passes
+it to the Rust stage through the declared build argument. The `age` library
+embeds translations with file creation and modification times. This argument
+makes those values depend on the build revision instead of the time Cargo
+extracted a dependency. The build log also shows the Rust executable digest.
+
+CI builds twice from scratch and requires identical image digests. If publication
+is enabled, the pushed image must also match.
 
 ## Previously recorded production target
 
